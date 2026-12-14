@@ -16,3 +16,11 @@ playwright-report
 test-results
 *.tsbuildinfo
 .DS_Store
+
+# Tests are not part of the running app.
+tests
+e2e
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx

@@ -252,6 +252,63 @@ Anna cannot join a video call. A meeting stage is a conversation between a recru
 
 An import is refused unless three things hold: the platform is switched on in settings, the candidate's consent is current, and no decision is recorded. A warning appears if the meeting happened more than three hours from its plan.
 
+# Planned: invitations, reminders and the funnel
+
+**Status: designed, not built.** Today the recruiter copies each link and sends it by hand, and the app sends no email of its own. The only message the app can send is a calendar invitation, and only when a calendar is connected.
+
+## The problem
+
+A link that never reaches the candidate means no interview, and today nobody can tell. The recruiter cannot see whether a link was opened, who stopped halfway, or which scorecards have waited longest for a person to read them. Chasing is done by memory.
+
+## What it would do
+
+**Send the invitation.** When a link is created, the app emails it from the agency's own address. The email carries the private link, the date and time if there is one, the length, and who to contact with questions.
+
+**Send at most two reminders.** One goes out three days after an invitation that has not been opened. One goes out 24 hours before a scheduled interview. Reminders stop as soon as the candidate starts, the link expires, or the recruiter switches them off for that job.
+
+**Record the funnel.** Each step of an invitation leaves a small event with a time, so the recruiter can see where people stop.
+
+**Show who is waiting.** A board lists candidates by how long they have waited at their current step, oldest first. It includes scorecards that are ready but have no human rating yet.
+
+## The steps it records
+
+| Step | Triggered by | What is recorded |
+|---|---|---|
+| Sent | The recruiter creates the link | That an email was sent, and when |
+| Delivered or bounced | The mail service reports back | Delivered, or bounced |
+| Opened | The candidate loads the link page | That the page was opened, and when |
+| Started | The candidate accepts the notice and joins | Started |
+| Finished | The interview ends normally | Finished |
+| Left early | The interview ends with the candidate gone | Left early, and the last stage reached |
+| Waiting for review | A scorecard is ready and nobody has rated it | Waiting since |
+
+"Opened" means the link page was loaded. The email contains no tracking pixel and no tracked links.
+
+## What is stored, and what is not
+
+An event holds the candidate, the step and the time. It holds no email text, no answers, no scores and no assessment of any kind. Events follow the same retention days as the candidate and are erased with them. A test checks the column list, so a content field cannot be added by accident.
+
+## Rules for the candidate
+
+- The email wording is new candidate-facing text. It needs the same approval as the notice before it is used, and it is never changed without a new approval.
+- The email says nothing about how the interview went. It never mentions a score, a rating or a decision.
+- A candidate who asks not to be contacted must stop receiving messages. The recruiter records the request, and the app sends nothing more to that person.
+- The sending address must belong to a domain the agency has verified with its mail service, so messages are not treated as spam.
+
+## What it needs from the owner
+
+1. **A mail service.** The project has none. Any transactional email provider that supports a verified sending domain would do. Adding one is a new dependency and may cost money, so it is the owner's decision.
+2. **Approved wording** for the invitation and the two reminders.
+3. **Counsel's view** on the basis for emailing candidates and on how a candidate can ask not to be contacted.
+
+## How we will know it works
+
+- **Delivery:** at least 95 of 100 test messages to a set of test mailboxes arrive, measured before any real candidate is invited.
+- **Completion:** the share of invitations that end in a finished interview, tracked from the first real use. A target is set after the first 30 interviews, because it cannot be judged earlier.
+- **Privacy:** a test confirms an event has no content columns, and another confirms erasing a candidate removes every event for them.
+- **Reminders:** a test confirms there are never more than two per invitation and that none is sent after the candidate has started.
+
+
 # Data model
 
 <!--FIG:data-model-->

@@ -5,7 +5,7 @@
 data
 node_modules
 .next
-.next-wave*
+.next-*
 .mission
 .impeccable
 screenshots

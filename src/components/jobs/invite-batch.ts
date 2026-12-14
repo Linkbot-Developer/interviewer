@@ -70,3 +70,8 @@ export async function createBatch(
   }
   return { created, failed };
 }
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A Date as the value a datetime-local field holds: the browser's local time, to the minute. */
+export const toLocalInputValue = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;

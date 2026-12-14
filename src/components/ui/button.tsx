@@ -81,8 +81,13 @@ export function LinkButton({
   children,
   href,
   onClick,
+  plain,
   ...rest
-}: ButtonOwnProps & { href: string } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
+}: ButtonOwnProps & {
+  href: string;
+  /** A real browser navigation, no client routing and no prefetch: for an address that is not a page (an API route that redirects away). */
+  plain?: boolean;
+} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
   const inert = Boolean(loading || disabled);
   const content = (
     <>
@@ -103,6 +108,13 @@ export function LinkButton({
         aria-describedby={join(describedBy, rest["aria-describedby"])}
         onClick={(e) => e.preventDefault()}
       >
+        {content}
+      </a>
+    );
+  }
+  if (plain) {
+    return (
+      <a {...rest} href={href} className={classes({ variant, size }, className)} aria-describedby={join(describedBy, rest["aria-describedby"])} onClick={onClick}>
         {content}
       </a>
     );

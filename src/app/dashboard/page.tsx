@@ -2,6 +2,7 @@ import { desc } from "drizzle-orm";
 import { JobList, type JobStats } from "@/components/jobs/job-list";
 import { getInterrupted, getReviewQueue, type QueueItem } from "@/components/jobs/review-queue";
 import { NeedsReviewList } from "@/components/jobs/review-queue-list";
+import Link from "next/link";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -10,6 +11,7 @@ import { Section, Sheet } from "@/components/ui/sheet";
 import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { jobs } from "@/lib/db/schema";
+import { upcomingInterviews } from "@/lib/meetings/upcoming";
 import { secondRatingQueue } from "@/lib/review/queue";
 import { loadImportWaiting, loadJobCounts } from "@/lib/stages/rollup";
 
@@ -58,12 +60,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   // One list for everything that needs a person. The heading's count is the ready-to-review interviews only;
   // second ratings, transcripts to import and interrupted interviews are rows after them, not part of the count.
+  const comingUp = (await upcomingInterviews(db, { limit: 100 })).length;
   const anything = reviewable.length + second.length + importWaiting.length + interrupted.length > 0;
 
   return (
     <PageShell width="wide">
       <PageHeader
         title="Review"
+        subtitle={comingUp > 0 ? <Link href="/dashboard/interviews" className="underline">{comingUp === 1 ? "1 interview coming up" : `${comingUp} interviews coming up`}</Link> : undefined}
         action={allJobs.length > 0 ? <LinkButton href="/dashboard/jobs/new" variant="primary">New job</LinkButton> : undefined}
       />
 

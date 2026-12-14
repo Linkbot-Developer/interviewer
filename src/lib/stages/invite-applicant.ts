@@ -25,6 +25,8 @@ const PAST_SLACK_MS = 5 * 60_000;
 
 export type InviteApplicantContext = {
   actor: string;
+  /** The person signed in to the calendar system on this device, when there is one: the calendar invitation goes on their calendar. */
+  organizer?: { provider: "lark" | "google" | "microsoft"; id: string; name: string };
   /** Public base URL for links, already resolved by the action. */
   base: string;
   now?: Date;
@@ -226,7 +228,7 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
     }
     const minutes = b.stage.lengthMin;
     const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link: `${ctx.base}/i/${b.token}`, minutes, invite: { kind: "meeting", providerLabel: MEETING_LABELS[b.stage.provider as keyof typeof MEETING_LABELS] ?? String(b.stage.provider), meetingUrl: /^https:\/\/\S+$/.test(b.row.meetingRef ?? "") ? b.row.meetingRef! : null } });
-    const sent = await sendInvitation(db, { provider, candidate: { id: b.row.id!, name, email, jobId }, text, when: { start: new Date(w.openAt), end: new Date(w.openAt + (minutes + 5) * 60_000), timeZone: input.candidateTimeZone ?? input.timeZone ?? "UTC" }, actor: ctx.actor });
+    const sent = await sendInvitation(db, { provider, candidate: { id: b.row.id!, name, email, jobId }, text, when: { start: new Date(w.openAt), end: new Date(w.openAt + (minutes + 5) * 60_000), timeZone: input.candidateTimeZone ?? input.timeZone ?? "UTC" }, actor: ctx.actor, organizer: ctx.organizer });
     calendar = sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error };
   }
 

@@ -8,6 +8,8 @@ import { Field, FieldError, Help } from "@/components/ui/field";
 import { Disclosure } from "@/components/ui/sheet";
 import { StatusChip } from "@/components/ui/status-chip";
 import { AdjustmentFields, timeFactorLabel } from "./adjustment-fields";
+import { AvailabilityNote } from "./availability-note";
+import { CalendarPersonLine } from "./calendar-person-line";
 import type { CreatedLinkData } from "./created-link";
 import { aiInviteInput, batchBlocker, blankRow, createBatch, type InviteRow } from "./invite-batch";
 
@@ -23,11 +25,14 @@ export function AiInviteRows({
   create,
   withAdjustments = true,
   calendarLabel = null,
+  calendarPerson = null,
 }: {
   /** False when the call that creates the link cannot carry extra time or typed answers (a staged invitation today). */
   withAdjustments?: boolean;
   /** Connected calendar, if any. Offers an invitation per person; ignored when `create` replaces the call. */
   calendarLabel?: string | null;
+  /** Present when the calendar is Lark: who is signed in to it on this device (null name: nobody), and where to sign in. */
+  calendarPerson?: { name: string | null; connectHref: string } | null;
   jobId: string;
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
   /** Replaces the call that creates one link (a staged job creates the stage 1 link through inviteApplicant). Today's call when omitted. */
@@ -151,6 +156,16 @@ export function AiInviteRows({
                   required
                 />
               )}
+              {withTime && calendarPerson && calendarLabel && (
+                <AvailabilityNote
+                  id={`inv-free-${row.id}`}
+                  jobId={jobId}
+                  startsAt={row.startsAt}
+                  timeFactor={row.timeFactor}
+                  calendarLabel={calendarLabel}
+                  onPick={(local) => patch(row.id, { startsAt: local })}
+                />
+              )}
               {withAdjustments && (
               <Disclosure
                 summary={
@@ -204,6 +219,7 @@ export function AiInviteRows({
             Send a calendar invitation through {calendarLabel}
           </label>
           <Help id="invite-cal-help">Each person gets an invitation for their own date and time, with their private link inside. Without it, you send the link yourself.</Help>
+          {sendCal && calendarPerson && calendarLabel && <CalendarPersonLine person={calendarPerson} calendarLabel={calendarLabel} />}
         </div>
       )}
 

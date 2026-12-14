@@ -9,6 +9,7 @@ import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { candidates, jobs, settings } from "@/lib/db/schema";
 import { activeCalendar, invitationText, sendInvitation } from "@/lib/meetings/calendar";
+import { currentOrganizer } from "@/lib/meetings/lark-identity";
 import { appUrl, interviewsEnabled, inviteTtlDays, isProduction } from "@/lib/env";
 import { inviteApplicantCore } from "@/lib/stages/invite-applicant";
 import { saveJobPlan } from "@/lib/stages/job-plan";
@@ -98,7 +99,7 @@ export async function sendNextLink(candidateId: string, opts?: { via?: SendVia }
   const minutes = Math.round(((job.stages?.[stage.stageIndex]?.lengthMin ?? job.lengthMinutes) * stage.timeFactor) / 100);
   const start = stage.openAt;
   const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: { kind: "ai" } });
-  const sent = await sendInvitation(db, { provider, candidate: stage, text, when: { start, end: new Date(start.getTime() + (minutes + 5) * 60_000), timeZone: "UTC" }, actor: who.email });
+  const sent = await sendInvitation(db, { provider, candidate: stage, text, when: { start, end: new Date(start.getTime() + (minutes + 5) * 60_000), timeZone: "UTC" }, actor: who.email, organizer: await currentOrganizer(provider) });
   return { ok: true, link, calendar: sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error } };
 }
 
@@ -137,7 +138,7 @@ export async function inviteApplicant(jobId: string, input: InviteApplicantInput
   const [cfg] = await db.select({ privacyContact: settings.privacyContact }).from(settings).where(eq(settings.id, 1));
   // Candidates are told who to ask about their data, so there has to be someone to ask.
   if (isProduction() && !cfg?.privacyContact) return { ok: false, error: "Add a contact for candidate data requests in Settings before inviting candidates." };
-  const result = await inviteApplicantCore(db, String(jobId), input, { actor: who.email, base });
+  const result = await inviteApplicantCore(db, String(jobId), input, { actor: who.email, base, organizer: await currentOrganizer(activeCalendar((await db.select().from(settings).where(eq(settings.id, 1)))[0]?.calendarProvider)) });
   if (result.ok) revalidatePath(`/dashboard/jobs/${jobId}`);
   return result;
 }

@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { callProvider, tokenCache } from "./http";
-import { CalendarError, type CalendarAdapter, type ScheduledEvent, type ScheduleInput } from "./types";
+import { CalendarError, ORGANIZER_UNKNOWN, type BusyWindow, type CalendarAdapter, type EventStatus, type Rsvp, type ScheduledEvent, type ScheduleInput } from "./types";
 
 const REQUIRED_ENV = ["LARK_APP_ID", "LARK_APP_SECRET"] as const;
 const DEFAULT_BASE = "https://open.larksuite.com";
@@ -27,6 +27,17 @@ const TokenBody = z.object({ tenant_access_token: z.string().min(1), expire: z.n
 const PrimaryData = z.object({ calendars: z.tuple([z.object({ calendar: z.object({ calendar_id: z.string().min(1) }) })], z.unknown()) });
 const CreatedData = z.object({ event: z.object({ event_id: z.string().min(1) }) });
 const UserIdData = z.object({ user_list: z.array(z.object({ user_id: z.string().optional() })) });
+const FreeBusyData = z.object({ freebusy_list: z.array(z.object({ start_time: z.string(), end_time: z.string() })).default([]) });
+const EventData = z.object({
+  event: z.looseObject({
+    status: z.string().optional(),
+    start_time: z.looseObject({ timestamp: z.string() }).optional(),
+    end_time: z.looseObject({ timestamp: z.string() }).optional(),
+  }),
+});
+const AttendeesData = z.object({ items: z.array(z.looseObject({ type: z.string(), rsvp_status: z.string().optional() })).default([]) });
+const OAuthToken = z.object({ access_token: z.string().min(1) });
+const UserInfo = z.object({ open_id: z.string().min(1), name: z.string().optional(), en_name: z.string().optional() });
 
 /** Recruiter-safe wording for the documented failure codes; anything else gets the generic sentence. */
 function explain(what: string, status: number, code: number | undefined): string {
@@ -134,7 +145,7 @@ async function organizerOpenId(token: string, email: string): Promise<string> {
     what: "look up the recruiter",
   });
   const id = read(UserIdData, answer.data).user_list.find((u) => u.user_id)?.user_id;
-  if (!id) throw fail("The recruiter's email is not a Lark user in this organisation.");
+  if (!id) throw new CalendarError("The recruiter's email is not a Lark user in this organisation.", "lark", undefined, ORGANIZER_UNKNOWN);
   return id;
 }
 
@@ -172,6 +183,53 @@ const idempotencyKey = (key: string) => createHash("sha256").update(`interviewer
 
 const eventPath = (event: ScheduledEvent) => `/open-apis/calendar/v4/calendars/${enc(event.calendarId)}/events/${enc(event.eventId)}`;
 
+// ---- Who is using the app: "Connect Lark" ---------------------------------------------------------------------
+// The app's own login can be shared by several people, so the person is identified by signing in with Lark. The
+// result is only a name and an id: it grants no access to the app and no access to anyone's calendar.
+
+/** Lark's sign-in pages live on the "accounts" host next to the "open" API host. */
+export const accountsBase = () => apiBase().replace("//open.", "//accounts.");
+
+// https://open.larksuite.com/document/authentication-management/access-token/obtain-oauth-code
+// GET <accounts host>/open-apis/authen/v1/authorize?client_id&redirect_uri&response_type=code&state
+export function larkAuthorizeUrl(state: string, redirectUri: string): string {
+  const query = new URLSearchParams({ client_id: env("LARK_APP_ID"), redirect_uri: redirectUri, response_type: "code", state });
+  return `${accountsBase()}/open-apis/authen/v1/authorize?${query}`;
+}
+
+/**
+ * Trades the one-time code for who the person is. The user access token is used once, to read their name and id,
+ * and is never stored or logged.
+ */
+export async function larkPersonFromCode(code: string, redirectUri: string): Promise<{ openId: string; name: string }> {
+  // https://open.larksuite.com/document/authentication-management/access-token/get-user-access-token
+  // POST /open-apis/authen/v2/oauth/token  {grant_type, client_id, client_secret, code, redirect_uri} -> {code, access_token, ...}
+  const granted = await request("POST", "/open-apis/authen/v2/oauth/token", {
+    body: { grant_type: "authorization_code", client_id: env("LARK_APP_ID"), client_secret: env("LARK_APP_SECRET"), code, redirect_uri: redirectUri },
+    what: "sign you in",
+  });
+  const { access_token } = read(OAuthToken, granted);
+  // https://open.larksuite.com/document/server-docs/authentication-management/login-state-management/get
+  // GET /open-apis/authen/v1/user_info (Bearer: the user's token) -> data {open_id, name, en_name, ...}
+  const answer = await request("GET", "/open-apis/authen/v1/user_info", { token: access_token, what: "read who you are" });
+  const user = read(UserInfo, answer.data);
+  return { openId: user.open_id, name: (user.name ?? user.en_name ?? "").trim() || "Lark user" };
+}
+
+function rsvp(value: string | undefined): Rsvp {
+  switch (value) {
+    case "accept":
+      return "accepted";
+    case "decline":
+    case "removed":
+      return "declined";
+    case "tentative":
+      return "tentative";
+    default:
+      return "pending";
+  }
+}
+
 export const larkCalendar: CalendarAdapter = {
   provider: "lark",
   label: "Lark Calendar",
@@ -182,7 +240,8 @@ export const larkCalendar: CalendarAdapter = {
     const token = await accessToken();
     const calendar = await calendarId(token);
     // Resolved before the event exists, so an unknown recruiter leaves nothing behind in the calendar.
-    const organizer = await organizerOpenId(token, input.organizerEmail);
+    // A recruiter who signed in with Lark already has an id; anyone else is found by email.
+    const organizer = input.organizerId ?? (await organizerOpenId(token, input.organizerEmail));
 
     // https://open.larksuite.com/document/server-docs/calendar-v4/calendar-event/create.md
     // POST /open-apis/calendar/v4/calendars/:calendar_id/events?idempotency_key=...  (scope calendar:calendar or calendar:calendar.event:create)
@@ -220,6 +279,47 @@ export const larkCalendar: CalendarAdapter = {
     }
 
     return { provider: "lark", eventId, calendarId: calendar };
+  },
+
+  // https://open.larksuite.com/document/server-docs/calendar-v4/free_busy/list.md
+  // POST /open-apis/calendar/v4/freebusy/list?user_id_type=open_id  {time_min, time_max, user_id, include_external_calendar, only_busy}
+  // (scope calendar:calendar:readonly). The answer holds start and end times only: no titles, no attendees.
+  async busy(who, from, to): Promise<BusyWindow[]> {
+    const token = await accessToken();
+    const id = who.id ?? (who.email ? await organizerOpenId(token, who.email) : "");
+    if (!id) throw new CalendarError("There is no Lark account to check.", "lark", undefined, ORGANIZER_UNKNOWN);
+    const answer = await request("POST", "/open-apis/calendar/v4/freebusy/list", {
+      token,
+      query: { user_id_type: "open_id" },
+      body: { time_min: from.toISOString(), time_max: to.toISOString(), user_id: id, include_external_calendar: true, only_busy: true },
+      what: "read the recruiter's availability",
+    });
+    const windows = read(FreeBusyData, answer.data).freebusy_list.map((w) => ({ start: new Date(w.start_time), end: new Date(w.end_time) }));
+    if (windows.some((w) => Number.isNaN(w.start.getTime()) || Number.isNaN(w.end.getTime()))) throw fail("Lark sent an answer we could not read.");
+    return windows;
+  },
+
+  // https://open.larksuite.com/document/server-docs/calendar-v4/calendar-event/get.md
+  // GET /open-apis/calendar/v4/calendars/:calendar_id/events/:event_id  -> data.event {status, start_time, end_time}
+  // https://open.larksuite.com/document/server-docs/calendar-v4/calendar-event-attendee/list.md
+  // GET .../events/:event_id/attendees?user_id_type=open_id -> data.items [{type, rsvp_status}]
+  async inspect(event): Promise<EventStatus> {
+    const token = await accessToken();
+    const gone: EventStatus = { gone: true, recruiter: null, candidate: null };
+    let found;
+    try {
+      found = read(EventData, (await request("GET", eventPath(event), { token, what: "read the calendar event" })).data).event;
+    } catch (e) {
+      if (e instanceof CalendarError && e.code !== undefined && EVENT_GONE_CODES.has(e.code)) return gone;
+      throw e;
+    }
+    if (found.status === "cancelled") return gone;
+    const answer = await request("GET", `${eventPath(event)}/attendees`, { token, query: { user_id_type: "open_id", page_size: "50" }, what: "read the invitation answers" });
+    const items = read(AttendeesData, answer.data).items;
+    const seconds = (t?: { timestamp: string }) => (t && /^\d+$/.test(t.timestamp) ? new Date(Number(t.timestamp) * 1000) : undefined);
+    const user = items.find((i) => i.type === "user");
+    const external = items.find((i) => i.type === "third_party");
+    return { gone: false, start: seconds(found.start_time), end: seconds(found.end_time), recruiter: user ? rsvp(user.rsvp_status) : null, candidate: external ? rsvp(external.rsvp_status) : null };
   },
 
   async update(event, input) {

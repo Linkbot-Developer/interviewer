@@ -19,6 +19,7 @@ import { generateAndStoreReport } from "@/lib/report/generate";
 import { deleteCandidateData, purgeExpired, recomputeRetention } from "@/lib/retention";
 import { firstRatingRefusal, saveRating } from "@/lib/review/ledger";
 import { activeCalendar, activeEvents, invitationText, sendInvitation, updateInvitations } from "@/lib/meetings/calendar";
+import { currentOrganizer } from "@/lib/meetings/lark-identity";
 import { importBlocked, importTranscript, MEETING_LABELS } from "@/lib/meetings/import";
 import { loadSessionGuide, loadSessionJob } from "@/lib/stages/guide";
 import { noticeVersionFor } from "@/lib/stages/notice";
@@ -183,7 +184,7 @@ export async function createInviteAction(jobId: string, input: { name: string; e
       // A stage session's invitation says the stage's length; any other session's says the job's, as before.
       const minutes = meeting ? job.lengthMinutes : Math.round(((await loadSessionJob(db, job, candidate)).lengthMinutes * candidate.timeFactor) / 100);
       const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: meeting ? { kind: "meeting", providerLabel: MEETING_LABELS[meeting.provider], meetingUrl: /^https:\/\/\S+$/.test(meeting.ref ?? "") ? meeting.ref : null } : { kind: "ai" } });
-      const sent = await sendInvitation(db, { provider, candidate, text, when: { start: startsAt, end: new Date(startsAt.getTime() + (minutes + 5) * 60 * 1000), timeZone: validZone(d.timeZone) }, actor: who.email });
+      const sent = await sendInvitation(db, { provider, candidate, text, when: { start: startsAt, end: new Date(startsAt.getTime() + (minutes + 5) * 60 * 1000), timeZone: validZone(d.timeZone) }, actor: who.email, organizer: await currentOrganizer(provider) });
       calendar = sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error };
     }
   }

@@ -173,6 +173,10 @@ export const calendarEvents = sqliteTable(
     startsAt: ts("starts_at").notNull(),
     endsAt: ts("ends_at").notNull(),
     timeZone: text("time_zone").notNull(),
+    /** Whose calendar the event was made for, as "<provider>:<their id there>". Null for events made before this was recorded. */
+    organizerRef: text("organizer_ref"),
+    /** That person's name as the calendar knows it, for the list of upcoming interviews. */
+    organizerName: text("organizer_name"),
     createdAt: ts("created_at").notNull(),
     cancelledAt: ts("cancelled_at"),
   },

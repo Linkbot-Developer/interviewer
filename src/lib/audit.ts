@@ -36,6 +36,8 @@ export type AuditAction =
   | "settings_updated"
   | "calendar_invite_sent"
   | "calendar_invite_failed"
+  | "calendar_account_connected"
+  | "calendar_account_disconnected"
   | "calendar_invite_updated"
   | "calendar_invite_cancelled"
   | "meeting_consent_given"

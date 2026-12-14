@@ -70,16 +70,26 @@ type When = { start: Date; end: Date; timeZone: string };
  */
 export async function sendInvitation(
   db: Db,
-  input: { provider: CalendarProvider; candidate: Pick<Candidate, "id" | "name" | "email" | "jobId">; text: { title: string; description: string; joinUrl: string; joinLabel?: string }; when: When; actor?: string },
+  input: {
+    provider: CalendarProvider;
+    candidate: Pick<Candidate, "id" | "name" | "email" | "jobId">;
+    text: { title: string; description: string; joinUrl: string; joinLabel?: string };
+    when: When;
+    actor?: string;
+    /** The person who signed in to the calendar system on this device. Without one, the configured organizer owns the event. */
+    organizer?: { provider: CalendarProvider; id: string; name: string };
+  },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // The person who sent it. The default is only for a caller that has not been updated to pass one.
   const actor = input.actor ?? "recruiter";
   const adapter = CALENDARS[input.provider];
+  const mine = input.organizer && input.organizer.provider === input.provider ? input.organizer : undefined;
   const scheduleInput: ScheduleInput = {
     ...input.text,
     ...input.when,
     candidate: { name: input.candidate.name, email: input.candidate.email },
     organizerEmail: organizerEmail(),
+    organizerId: mine ? mine.id : undefined,
     idempotencyKey: `iv-${input.candidate.id}-${input.when.start.getTime()}`,
   };
   let event: Awaited<ReturnType<CalendarAdapter["schedule"]>> | null = null;
@@ -94,6 +104,8 @@ export async function sendInvitation(
       startsAt: input.when.start,
       endsAt: input.when.end,
       timeZone: input.when.timeZone,
+      organizerRef: mine ? `${mine.provider}:${mine.id}` : null,
+      organizerName: mine ? mine.name : null,
       createdAt: new Date(),
     });
     await audit(db, { actor, action: "calendar_invite_sent", candidateId: input.candidate.id, jobId: input.candidate.jobId, detail: input.provider });

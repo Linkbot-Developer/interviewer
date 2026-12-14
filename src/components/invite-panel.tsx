@@ -19,6 +19,7 @@ type Kind = "ai" | "meeting";
 export function InvitePanel({
   jobId,
   calendarLabel = null,
+  calendarPerson = null,
   meetingProviders = [],
   stageJob,
   idempotencyKey = "",
@@ -30,6 +31,8 @@ export function InvitePanel({
   jobId: string;
   /** Connected calendar, if any. */
   calendarLabel?: string | null;
+  /** Who is signed in to the calendar on this device (Lark only), and where to sign in. */
+  calendarPerson?: { name: string | null; connectHref: string } | null;
   /** Platforms enabled for human-led interviews. */
   meetingProviders?: { id: string; label: string; refHint: string }[];
 }) {
@@ -68,7 +71,7 @@ export function InvitePanel({
         />
       )}
 
-      {!staged && (kind === "ai" ? <AiInviteRows jobId={jobId} onCreated={onCreated} calendarLabel={calendarLabel} /> : <HumanInviteForm jobId={jobId} calendarLabel={calendarLabel} meetingProviders={meetingProviders} onCreated={onCreated} />)}
+      {!staged && (kind === "ai" ? <AiInviteRows jobId={jobId} onCreated={onCreated} calendarLabel={calendarLabel} calendarPerson={calendarPerson} /> : <HumanInviteForm jobId={jobId} calendarLabel={calendarLabel} meetingProviders={meetingProviders} onCreated={onCreated} />)}
       <p role="status" className="sr-only">
         {said}
       </p>

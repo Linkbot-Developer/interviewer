@@ -15,6 +15,7 @@ export function InviteDialog({
   jobId,
   description,
   calendarLabel = null,
+  calendarPerson = null,
   meetingProviders = [],
   stageJob,
 }: {
@@ -23,6 +24,7 @@ export function InviteDialog({
   jobId: string;
   description: string;
   calendarLabel?: string | null;
+  calendarPerson?: { name: string | null; connectHref: string } | null;
   meetingProviders?: { id: string; label: string; refHint: string }[];
 }) {
   const [open, setOpen] = useState(false);
@@ -51,7 +53,7 @@ export function InviteDialog({
         Invite
       </Button>
       <DialogSheet open={open} onClose={() => setOpen(false)} title="Invite candidates" description={description}>
-        <InvitePanel jobId={jobId} calendarLabel={calendarLabel} meetingProviders={meetingProviders} stageJob={stageJob} idempotencyKey={idempotencyKey} />
+        <InvitePanel jobId={jobId} calendarLabel={calendarLabel} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} idempotencyKey={idempotencyKey} />
       </DialogSheet>
     </div>
   );

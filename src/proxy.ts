@@ -5,7 +5,7 @@ import { RECRUITER_COOKIE, verifySessionValue } from "@/lib/session-token";
 // routes also call requireRecruiter() themselves, which checks revocation), and
 // a per-request Content-Security-Policy with a nonce for every page.
 
-const PROTECTED = /^\/(dashboard|api\/jobs|api\/candidates|api\/audit|api\/review)(\/|$)/;
+const PROTECTED = /^\/(dashboard|api\/jobs|api\/candidates|api\/audit|api\/review|api\/lark)(\/|$)/;
 
 function contentSecurityPolicy(nonce: string): string {
   const dev = process.env.NODE_ENV !== "production";

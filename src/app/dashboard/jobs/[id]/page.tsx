@@ -25,6 +25,7 @@ import { comparison } from "@/lib/comparison";
 import { getDb } from "@/lib/db";
 import { candidates, jobs, settings } from "@/lib/db/schema";
 import { activeCalendar, CALENDAR_LABELS } from "@/lib/meetings/calendar";
+import { getLarkPerson } from "@/lib/meetings/lark-identity";
 import { MEETING_LABELS } from "@/lib/meetings/import";
 import { TRANSCRIPT_SOURCES } from "@/lib/meetings/transcripts";
 import { ROUND_LABELS, UNSCORED_ROUNDS, questionPlan, type Round } from "@/lib/guide/schema";
@@ -60,6 +61,8 @@ export default async function JobPage({
   if (!job) notFound();
   const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
   const calendar = activeCalendar(cfg?.calendarProvider);
+  // With Lark, invitations go on the calendar of whoever signed in to Lark on this device.
+  const calendarPerson = calendar === "lark" ? { name: (await getLarkPerson())?.name ?? null, connectHref: `/api/lark/connect?next=${encodeURIComponent(`/dashboard/jobs/${id}`)}` } : null;
   const meetingProviders = (cfg?.transcriptProviders ?? []).map((p) => ({ id: p, label: MEETING_LABELS[p], refHint: TRANSCRIPT_SOURCES[p].refHint }));
   const people = await db.select().from(candidates).where(eq(candidates.jobId, id)).orderBy(desc(candidates.createdAt));
   // Which scorecards came from demo scoring. Read through the comparison loader, without a viewer: no AI figure
@@ -116,7 +119,7 @@ export default async function JobPage({
             "Draft. Candidates cannot be invited until you publish."
           )
         }
-        action={published ? <InviteDialog jobId={job.id} description={inviteWhat} calendarLabel={calendar ? CALENDAR_LABELS[calendar] : null} meetingProviders={meetingProviders} stageJob={stageJob} /> : undefined}
+        action={published ? <InviteDialog jobId={job.id} description={inviteWhat} calendarLabel={calendar ? CALENDAR_LABELS[calendar] : null} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} /> : undefined}
       />
 
       {published ? (

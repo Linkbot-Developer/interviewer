@@ -37,6 +37,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   settings_updated: "Settings saved",
   calendar_invite_sent: "Calendar invitation sent",
   calendar_invite_failed: "Calendar invitation failed",
+  calendar_account_connected: "Calendar account connected",
+  calendar_account_disconnected: "Calendar account disconnected",
   calendar_invite_updated: "Calendar invitation updated",
   calendar_invite_cancelled: "Calendar invitation cancelled",
   meeting_consent_given: "Candidate agreed to transcript use",
@@ -65,7 +67,7 @@ export const AUDIT_GROUPS = {
 export type AuditGroup = keyof typeof AUDIT_GROUPS;
 
 const GROUP_OF: Record<AuditAction, AuditGroup> = {
-  login: "people", login_failed: "people", logout: "people",
+  login: "people", login_failed: "people", logout: "people", calendar_account_connected: "people", calendar_account_disconnected: "people",
   user_created: "people", user_disabled: "people", user_enabled: "people", user_role_changed: "people", user_password_reset: "people",
   interview_reopened: "candidates", interview_started: "candidates", interview_completed: "candidates", adjustment_requested: "candidates",
   typed_answers_allowed: "candidates", typed_answers_disallowed: "candidates", invite_created: "candidates", invite_adjusted: "candidates",

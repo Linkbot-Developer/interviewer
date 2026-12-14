@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { batchBlocker, blankRow, createBatch, NETWORK_ERROR, rowProblem, type InviteRow } from "@/components/jobs/invite-batch";
+import { aiInviteInput, batchBlocker, blankRow, createBatch, NETWORK_ERROR, rowProblem, type InviteRow } from "@/components/jobs/invite-batch";
 import type { InviteResult } from "@/app/dashboard/actions";
 
 const row = (id: string, name: string, email: string, extra: Partial<InviteRow> = {}): InviteRow => ({ ...blankRow(id), name, email, ...extra });
@@ -82,5 +82,30 @@ describe("createBatch", () => {
       { name: "Ben", timeFactor: 125, allowText: false },
       { name: "Chen", timeFactor: 100, allowText: true },
     ]);
+  });
+});
+
+describe("calendar invitation for an AI interview", () => {
+  const a = row("a", "  Aisha ", " a@example.com ", { startsAt: "2027-03-02T09:30" });
+
+  it("sends nothing about time unless an invitation is asked for", () => {
+    expect(aiInviteInput(a, false, "Asia/Singapore")).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, allowText: false, kind: "ai" });
+  });
+
+  it("sends the instant, the zone and the flag when it is asked for", () => {
+    const out = aiInviteInput(a, true, "Asia/Singapore");
+    expect(out).toMatchObject({ name: "Aisha", sendInvitation: true, timeZone: "Asia/Singapore", kind: "ai" });
+    expect(out).toHaveProperty("startsAt", new Date("2027-03-02T09:30").toISOString());
+  });
+
+  it("falls back to the link-only invite for a row without a time", () => {
+    expect(aiInviteInput({ ...a, startsAt: "" }, true, "UTC")).not.toHaveProperty("sendInvitation");
+  });
+
+  it("blocks the button, naming the person, when a time is missing", () => {
+    const rows = [a, row("b", "Ben", "b@example.com")];
+    expect(batchBlocker(rows, { needsTime: true })).toBe("Pick a date and time for person 2, or turn the calendar invitation off.");
+    expect(batchBlocker(rows)).toBeNull();
+    expect(batchBlocker([a, { ...rows[1]!, startsAt: "2027-03-02T10:30" }], { needsTime: true })).toBeNull();
   });
 });

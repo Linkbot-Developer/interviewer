@@ -76,6 +76,27 @@ describe("form contract of the invite forms", () => {
     expect(out).not.toContain("Remove person");
   });
 
+  it("AI rows: offers a calendar invitation when a calendar is connected, and says how to connect one when it is not", () => {
+    const on = html(h(AiInviteRows, { jobId: "j1", onCreated: noop, calendarLabel: "Google Calendar" }));
+    expect(on).toContain("Send a calendar invitation through Google Calendar");
+    expect(on).not.toContain("connect a calendar in Settings");
+    expect(on).not.toContain('type="datetime-local"'); // the time field appears once the box is ticked
+    const off = html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
+    expect(off).not.toContain("Send a calendar invitation");
+    expect(off).toContain("connect a calendar in Settings");
+    expect(off).toContain('href="/dashboard/settings"');
+  });
+
+  it("a staged invitation does not offer it (its create call has no time)", () => {
+    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop, calendarLabel: "Google Calendar", withAdjustments: false, create: async () => ({ ok: false as const, error: "x" }) }));
+    expect(out).not.toContain("calendar invitation");
+    expect(out).not.toContain("connect a calendar");
+  });
+
+  it("the invite panel passes the connected calendar to the AI rows", () => {
+    expect(read("src/components/invite-panel.tsx")).toMatch(/<AiInviteRows[^>]*calendarLabel=\{calendarLabel\}/);
+  });
+
   it("human-led form: the fields createInviteAction's meeting kind reads", () => {
     const out = html(h(HumanInviteForm, { jobId: "j1", calendarLabel: "Google Calendar", meetingProviders: [{ id: "zoom", label: "Zoom", refHint: "" }], onCreated: noop }));
     for (const name of ["name", "email", "meetingProvider", "startsAt", "meetingRef", "sendInvitation"]) expect(out).toContain(`name="${name}"`);
@@ -86,7 +107,9 @@ describe("form contract of the invite forms", () => {
 
   it("the sources call the existing actions with the unchanged payload keys", () => {
     const rows = read("src/components/jobs/ai-invite-rows.tsx");
-    expect(rows).toMatch(/createInviteAction\(jobId, \{ name: .*email: .*timeFactor: .*allowText: .*kind: "ai" \}\)/);
+    // The payload is built by aiInviteInput (its exact output is pinned in jobs-invite-batch.test.ts).
+    expect(rows).toMatch(/createInviteAction\(jobId, aiInviteInput\(r, withTime, /);
+    expect(read("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, allowText: row\.allowText, kind: "ai"/);
     const human = read("src/components/jobs/human-invite-form.tsx");
     for (const key of ["kind: \"meeting\"", "meetingProvider", "meetingRef", "startsAt", "timeZone", "sendInvitation"]) expect(human).toContain(key);
     expect(read("src/components/jobs/adjust-invite.tsx")).toContain('name="candidateId"');

@@ -1,0 +1,10 @@
+node_modules
+.next
+.next-wave2
+data
+.env*
+!.env.example
+.mission
+e2e/.results
+e2e/.report
+screenshots

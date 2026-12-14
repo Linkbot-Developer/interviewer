@@ -1,0 +1,1 @@
+ALTER TABLE `candidates` ADD `consent_withdrawn_at` integer;

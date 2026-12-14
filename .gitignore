@@ -1,0 +1,45 @@
+node_modules
+.next
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+data/
+
+.mission/
+e2e-results/
+playwright-report/
+test-results/
+.next-wave2/
+.next-wave3/
+.next-wave4/
+.next-wave5/
+.next-wave6/
+.next-wave7/
+.next-wave8/
+.vercel
+.env*
+
+# Secrets: every env file except the documented template
+!.env.example
+
+# Build output of every dist dir (missions, local servers)
+.next-*/
+
+# Tool caches and OS files
+.ruff_cache/
+.vitest/
+.DS_Store
+.impeccable/hook.cache.json
+
+# Generated screenshots (rebuilt by e2e/zz-screenshots.spec.ts)
+screenshots/
+
+# Design history stays local; the current design lives in docs/design/
+docs/system-design/
+
+# Load-test run output
+ops/loadtest/*.log
+ops/loadtest/*.out
+ops/loadtest/backups-w3/

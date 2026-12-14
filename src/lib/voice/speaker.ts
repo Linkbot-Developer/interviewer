@@ -1,0 +1,88 @@
+import type { AvatarProvider } from "@/lib/avatar/types";
+
+/** Splits streamed text into sentences so speech can start before the reply is complete. */
+export function createSentenceSplitter(onSentence: (sentence: string) => void) {
+  let buffer = "";
+  const boundary = /([.!?。！？]+["')\]]?)(\s+)/;
+  return {
+    push(delta: string) {
+      buffer += delta;
+      for (let m = boundary.exec(buffer); m; m = boundary.exec(buffer)) {
+        const end = m.index + m[1]!.length;
+        const sentence = buffer.slice(0, end).trim();
+        buffer = buffer.slice(end + m[2]!.length);
+        if (sentence) onSentence(sentence);
+      }
+    },
+    flush() {
+      const rest = buffer.trim();
+      buffer = "";
+      if (rest) onSentence(rest);
+    },
+  };
+}
+
+const TTS_TIMEOUT_MS = 12_000;
+
+async function fetchSpeech(text: string): Promise<ArrayBuffer | undefined> {
+  const res = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+  });
+  return res.ok ? res.arrayBuffer() : undefined;
+}
+
+/** Longest a sentence may take to speak before the queue moves on regardless. */
+const speakLimitMs = (text: string) => 8_000 + text.length * 110;
+
+/**
+ * Plays sentences through the avatar in order. Speech for later sentences is
+ * requested while earlier ones are still playing.
+ */
+export class SpeechQueue {
+  private chain: Promise<void> = Promise.resolve();
+  private generation = 0;
+
+  constructor(
+    private opts: {
+      avatar: () => AvatarProvider | null;
+      serverTts: boolean;
+      lang: string;
+      soundOn: () => boolean;
+      /** Called when a sentence starts being spoken. */
+      onSentenceStart?: (text: string) => void;
+    },
+  ) {}
+
+  enqueue(text: string) {
+    const generation = this.generation;
+    const silent = !this.opts.soundOn();
+    const audio = this.opts.serverTts && !silent ? fetchSpeech(text).catch(() => undefined) : Promise.resolve(undefined);
+    this.chain = this.chain
+      .then(async () => {
+        if (generation !== this.generation) return;
+        const data = await audio;
+        if (generation !== this.generation) return;
+        this.opts.onSentenceStart?.(text);
+        // A player that never reports the end of playback must not hold the interview.
+        let guard: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          this.opts.avatar()?.speak({ text, audio: data, lang: this.opts.lang, silent }),
+          new Promise<void>((resolve) => (guard = setTimeout(resolve, speakLimitMs(text)))),
+        ]).finally(() => clearTimeout(guard));
+      })
+      .catch(() => {});
+  }
+
+  /** Resolves when everything queued so far has been spoken. */
+  drained(): Promise<void> {
+    return this.chain;
+  }
+
+  cancel() {
+    this.generation += 1;
+    this.opts.avatar()?.interrupt();
+  }
+}

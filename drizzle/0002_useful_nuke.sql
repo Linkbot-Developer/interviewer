@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `privacy_contact` text;

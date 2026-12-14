@@ -1,0 +1,460 @@
+# The system on one page
+
+Interviewer is a web application for a recruitment agency. It runs a first interview with a candidate, turns the transcript into a scorecard, and puts both in front of a recruiter. The recruiter decides what happens next.
+
+The agency installs it once and uses it for its own jobs. There is no multi-tenant layer, no billing and no link to an applicant tracking system.
+
+A person called Ana is invited to interview for a job. She opens a link, reads a notice, and agrees. An interviewer named Anna asks her the questions in the job's interview guide. Ana answers out loud. When she finishes, the app stores the transcript and builds a scorecard. A recruiter reads the transcript, rates the answers, and clicks shortlist, hold or reject.
+
+Three rules hold everywhere in the system.
+
+1. **A person decides.** The AI never makes a hiring decision and never triggers one. Only a recruiter's click writes a decision. A test scans the source to confirm that only one file can write it.
+2. **Scoring reads the transcript only.** The scorecard comes from what the candidate said, as text. It does not use tone of voice, face, background, accent or anything else.
+3. **No audio or video is stored.** Speech is turned into text and the sound is dropped. Video, where it is used, stays in the candidate's browser.
+
+Every report carries the line "Decision support for a human reviewer, not a hiring decision."
+
+## What it is made of
+
+| Part | What it is |
+|---|---|
+| Application | Next.js 16 (App Router) with React 19 and Tailwind 4, deployed on Vercel |
+| Database | libSQL through Drizzle: Turso in production, a local SQLite file otherwise |
+| AI model | Claude Haiku 5.5 through the Anthropic SDK by default, with the Vercel AI Gateway as the second choice |
+| Speech | ElevenLabs for text to speech and speech to text, with the AI Gateway as the fallback |
+| Avatar | A local illustrated portrait by default, or a Simli hosted avatar when configured |
+| Calendars and meetings | Lark, Google and Microsoft calendars; transcript import from Lark, Teams, Google Meet and Zoom |
+
+The code has nine runtime dependencies. Most behavior lives in plain TypeScript modules under `src/lib`, and the pages are thin.
+
+# Who uses it and how
+
+Three kinds of people touch the system.
+
+**Candidates** never sign in. A recruiter invites them by name and email, and the app makes a link that holds a 256-bit random token. The link works for seven days by default and can be set up to 90. The candidate opens it, reads the privacy notice, agrees, and starts.
+
+**Recruiters** sign in with an email and password. They create jobs, invite candidates, read transcripts and scorecards, rate answers, and decide.
+
+**Administrators** are recruiters with more reach. They manage user accounts, change settings (agency name, accent color, logo, retention days, privacy contact, calendar and transcript providers), and read the agreement report. The login set in the environment is the first administrator.
+
+## A recruiter's week
+
+A recruiter pastes a job description and picks a seniority, a length (15, 30 or 45 minutes) and a language. The app asks Claude to write an interview guide. The recruiter reads it, edits it, and publishes it. Publishing locks the guide, so every candidate for that job gets the same questions.
+
+The recruiter then invites candidates. Each invite produces a link, and the recruiter sends it. The app can also send a calendar invitation.
+
+When a candidate finishes, the transcript and scorecard appear on the candidate's page. The recruiter rates, compares candidates side by side, and records a decision.
+
+Eight languages are available: English, Indonesian, Spanish, French, German, Portuguese, Japanese and Mandarin Chinese.
+
+## What the candidate sees
+
+Before anything starts, the candidate reads a notice that says who the interviewer is (an AI), what is recorded (the transcript, not audio or video), who sees it, how long it is kept, and who to contact about their data. The notice carries a version string, and the string the candidate agreed to is saved with them. At the time of writing it is `2026-12-14.2`. A short hash of the list of outside processors is appended, so the saved string changes whenever that list does.
+
+During the interview the candidate can answer by voice. A recruiter can also allow typed answers for a given candidate. The invite carries a time allowance of 100, 125, 150 or 200 percent.
+
+A candidate can stop and withdraw at any point. Withdrawing erases their data.
+
+# Architecture
+
+<!--FIG:architecture-->
+
+<figure>
+<figcaption>The browsers talk only to the app. The app is the only part that touches the database or an outside service.</figcaption>
+</figure>
+
+The app is one Next.js project. It holds the pages, the API routes and the server actions. The pages are:
+
+- the sign-in page
+- the dashboard, which lists jobs
+- the new-job page
+- a job page, with an invite form and a compare page
+- a candidate page
+- the audit log
+- settings and user management
+- the candidate's own page at `/i/<token>`
+
+The app has 18 API routes. Most serve the interview in the candidate's browser: start, state, turn, events, heartbeat, adjustment, end and withdraw. Others handle speech (`/api/stt`, `/api/tts`), the avatar session, meeting consent, CSV and JSON exports, the agreement report, a health check, and the maintenance job.
+
+## Where the model is used
+
+Claude is used in three places, and the app limits each one.
+
+| Use | What the model writes | What code controls |
+|---|---|---|
+| Guide | Competencies, rubric and questions for a job | The shape of the guide is validated against a schema |
+| Interview | An opening line, a short bridge between questions, one follow-up probe, and answers about the role | Core questions and the closing line are fixed text |
+| Scorecard | A score, a short explanation and quotes for each competency | Code checks every quote against the transcript before a score is kept |
+
+If the model is unreachable, the interview falls back to a scripted version and the session is marked degraded. If no model is configured at all, the app runs only in demo mode. Demo mode is on outside production and off in production unless `ALLOW_DEMO_MODE` is set to `true`.
+
+## Speech and the avatar
+
+The browser records speech and sends it to `/api/stt`. The server transcribes it and returns the text with a signed receipt. Text to speech goes the other way through `/api/tts`.
+
+Both are metered. The defaults allow 80,000 characters of text to speech, 150 speech-to-text calls and 8 avatar sessions for one interview.
+
+An answer is stored as `voice` only when it comes with a valid receipt. A receipt is an HMAC over the transcribed text and lasts 15 minutes. If the browser's own speech recognition did the work, the answer is stored as `device`. A typed answer is stored as `text`, and only when the recruiter allowed typing. This is how the transcript records where each answer came from.
+
+# One AI interview, step by step
+
+<!--FIG:interview-sequence-->
+
+<figure>
+<figcaption>One interview, from consent to the last answer. Messages 3 to 9 repeat for each answer.</figcaption>
+</figure>
+
+Ana opens her link. The app checks the token against its stored hash and checks that the link has not expired. She sees the notice and agrees. The app saves the consent and the notice version (messages 1 and 2).
+
+Anna then asks the first question. For every answer after that, the loop in the diagram runs.
+
+1. Ana speaks. The browser sends the text, and the receipt if there is one.
+2. The app saves the answer first, before anything else happens. A crash after this point loses nothing.
+3. The app works out what Anna says next. If the next question is a core question, Anna says an acknowledgement and then the guide's own words. If the answer was thin, Anna may ask one probe. Only the opening, the bridge, the probe and replies about the role are written by the model.
+4. If the model is used, the app sends the transcript so far and a short instruction. It streams the reply back.
+5. The app turns each sentence into speech as it arrives, so Ana hears Anna before the whole reply is written.
+
+## The rules that keep the interview fair
+
+An answer gets a probe only if it is shorter than 20 words or contains a figure that can be followed up. The default is one probe per question. The guide can set it from 0 to 2 for each section.
+
+A candidate can ask Anna about the role. Anna answers up to two such side questions, then steers back. Each question has a time budget, and a must-ask question may run over its budget by 25 percent before the interview moves on.
+
+One turn is handled at a time, behind a lock that holds for up to 120 seconds. The model gets two attempts. After that, a scripted line takes over and the session is marked degraded, so a recruiter can see it.
+
+The closing line is fixed code. The model cannot change what Anna says at the end.
+
+## Limits on a session
+
+| Limit | Value |
+|---|---|
+| Candidate turns in one interview | 80 |
+| Total length of one session | 3 hours |
+| Time a session can stay paused | 10 minutes |
+| Window to resume after a drop | 2 minutes |
+| Gap in heartbeats that counts as a drop | 25 seconds |
+
+## What the app watches for
+
+While the interview runs, the browser reports events: leaving the tab, pasting, copying, using a shortcut, a second display, a long silence, the camera turning off, a lost connection. There are 12 kinds in all. They are shown to the recruiter as flags with a count and a time.
+
+They never change a score. They are not read by the scorecard model. When a candidate types, only the count is kept, not the text typed. One interview stores at most 600 events.
+
+One more kind is recorded when an answer looks like an instruction to the AI, such as "ignore the above". The answer is kept as an answer, and the event shows the recruiter that it happened.
+
+# Interview guides and fixed questions
+
+A guide is a structured document, checked against a schema when it is saved.
+
+| Part | Rule |
+|---|---|
+| Sections | 3 to 8; the last must be the wrap-up |
+| Questions in a section | 3 to 6, of which at most 5 are core questions |
+| Competencies in a section | At most 4, each with a weight of 1 to 5 and a rubric for low, mid and high |
+| Section length | 1 to 45 minutes |
+| Time budget for one question | 10 to 900 seconds |
+| Section types | 6; two are not scored, the candidate's questions and the wrap-up |
+
+A **core question** is fixed. Anna says it in the guide's words, so every candidate for the job hears the same thing. The model never rewrites it. This is what makes two candidates comparable.
+
+The model writes an initial guide from the job description. A recruiter edits it, and publishing locks it. A locked guide cannot be edited, so a published job cannot drift between candidates.
+
+# Scoring and review
+
+<!--FIG:review-flow-->
+
+<figure>
+<figcaption>The scorecard is stored for a person to check against. It does not make a decision.</figcaption>
+</figure>
+
+## How a scorecard is made
+
+When the interview ends, the app asks Claude to score each competency from the transcript.
+
+First, the candidate's name is replaced by "[candidate]". The transcript goes to the model as JSON lines, one per turn. The model returns, for each competency, a score from 1 to 5 or null, a short explanation, and up to two quotes.
+
+Then code takes over. Each quote has to appear word for word in the transcript, and it has to be at least 20 characters and 4 words long. A competency keeps a score only if at least one quote passes. Otherwise the score becomes null. A model that cannot back up a score loses it.
+
+The scores roll up into one band for the whole interview. Each competency counts in proportion to its weight.
+
+| Band | Weighted average score |
+|---|---|
+| Strong | 4.2 or more |
+| Solid | 3.4 or more |
+| Mixed | 2.5 or more |
+| Limited | Below 2.5 |
+
+If the competencies that could be scored carry less than half of the total weight, the band is "insufficient" and no average is shown.
+
+Report generation uses high effort with a 180-second timeout. If it fails, the maintenance job retries it every 3 minutes, up to 4 attempts.
+
+## What a recruiter sees
+
+The candidate's page shows the transcript, the scorecard with its quotes, the integrity flags, and the decision buttons. The report header always reads "Decision support for a human reviewer, not a hiring decision."
+
+## Review modes
+
+A job has a review mode. The default is **Rate first**: a rater scores each competency from the transcript before seeing any AI number. Only after every competency has a rating do the AI scores appear. The moment a rater first sees them is written to a table that cannot be edited.
+
+A second rating is drawn for about 1 in 5 interviews. The draw is an HMAC of the interview over a server secret, so it is repeatable and cannot be steered. The second rater is blind, and the same person cannot be both.
+
+The second mode, **Assisted**, shows the AI numbers up front. The code keeps it switched off until the agreement checks have passed.
+
+## Checking that raters agree
+
+An administrator can open an agreement report. It compares the first and second raters, and compares raters with the stored AI scores. It reports intraclass correlation (ICC, two-way, single rating) and quadratic weighted kappa.
+
+A figure is reported only when there are at least 30 rated pairs. Monthly snapshots are kept once a period holds 5 pairs, so small periods are merged with their neighbors. The report holds counts and sums, not names. Only administrators can open it.
+
+# Multi-stage interviews
+
+A job can have more than one stage, up to 10. A stage is either an AI interview or a human meeting. Three presets exist: Screen, Deep dive and Final; Screen plus Deep dive; and one session with the stages planned afterward. A preset that the guide cannot fill falls back to one session.
+
+An **application** groups the stages of one person. Each stage is one session, one row in the candidates table.
+
+## Three ways to run the stages
+
+| Mode | What happens |
+|---|---|
+| Combined | One session, one link, one interview. This is the default |
+| Scheduled | Every stage gets its own time window, and all links exist from the start |
+| Gated | Only the first link exists. The next stage is created when a recruiter advances the candidate |
+
+<!--FIG:stage-states-->
+
+<figure>
+<figcaption>The life of one stage. Only the four buttons under Completed move a candidate.</figcaption>
+</figure>
+
+## How a stage moves
+
+The state of a stage is worked out when it is read, from the clock and from what is stored. No timer writes "planned", "open" or "missed". A stage whose window has closed without a start reads as missed, with no job needed to mark it.
+
+Only a recruiter's click moves a stage past Completed. The rules are fixed in one table of allowed moves.
+
+- **Advance** needs a stage that is completed or held. It is refused on the last stage.
+- **Hold** parks a candidate for later.
+- **Shortlist** is for the final stage only.
+- **Reject** on a multi-stage application asks for a second confirmation. It cancels every other open stage.
+- A recruiter can reschedule a stage that is planned, open or missed, up to 90 days out, and can cancel one that is planned, open, started or missed.
+
+A meeting stage that is withdrawn erases only that stage. A candidate who withdraws erases the whole application.
+
+A link to a stage stays valid for 24 hours after its window closes.
+
+## What the next stage is told
+
+A later AI stage gets a short note on which topics the earlier stages already covered, so Anna does not ask them again. The note holds topics only, taken from verified coverage. It never includes scores, answers or a verdict. At most 5 gap picks are listed.
+
+## Meeting stages
+
+Anna cannot join a video call. A meeting stage is a conversation between a recruiter and a candidate. The recruiter imports the transcript afterward, either from a platform (Lark, Teams, Google Meet or Zoom) or by uploading a `.vtt`, `.srt` or `.txt` file.
+
+An import is refused unless three things hold: the platform is switched on in settings, the candidate's consent is current, and no decision is recorded. A warning appears if the meeting happened more than three hours from its plan.
+
+# Data model
+
+<!--FIG:data-model-->
+
+<figure>
+<figcaption>The main tables. One row in candidates is one session, and an application groups the sessions of one person.</figcaption>
+</figure>
+
+There are 15 tables, built by 14 migrations. The six in the diagram carry the interview. The other nine support them.
+
+| Table | One row is | Notes |
+|---|---|---|
+| `settings` | The agency's settings | One row; retention days, branding, providers |
+| `calendar_events` | A calendar invitation sent for a stage | Kept so a recruiter can see what was sent |
+| `integrity_events` | One flag raised during an interview | One of 12 types, with a time |
+| `audit_log` | One recorded action | 45 action types; written by the server only |
+| `users` | A recruiter or administrator | Roles are admin and recruiter; passwords are hashed with scrypt |
+| `sessions` | A signed-in browser session | Can be revoked, for example when a password changes |
+| `rate_limits` | A counter for one limit and one key | Backs the sign-in and start limits |
+| `ai_views` | The moment a rater first saw AI numbers | Append only, enforced by a trigger |
+| `agreement_snapshots` | Summed rating counts for one month | Holds no names |
+
+## What a candidate row holds
+
+A row in `candidates` has a kind (AI or meeting), a status (invited, started or completed), and, once a recruiter has acted, a decision (shortlist, hold, reject or proceed). It stores the name and email, the hash of the link token, the notice version the candidate agreed to, a time allowance, a purge date, and the id of its application and its position in the stage plan.
+
+The turns table stores each spoken or typed answer with its source (voice, text or device). The ratings table is append only, enforced by a trigger: a correction is a new row, not an edit.
+
+# Privacy and the data lifecycle
+
+<!--FIG:data-lifecycle-->
+
+<figure>
+<figcaption>Every row has a purge date. Erasure removes the person and keeps a bare record of what happened.</figcaption>
+</figure>
+
+## What is stored
+
+For one candidate the app keeps: name and email, the transcript, integrity flags, the scorecard, recruiter ratings and notes, and the decision. It stores no audio and no video. The browser's microphone and camera stay in the browser.
+
+## How long it is kept
+
+A **retention period** is set in settings. It defaults to 30 days and can be 1 to 365.
+
+The purge date of a single-stage invite starts as the link's expiry plus the retention days. When the interview ends, it is reset to the end time plus the retention days. A multi-stage application shares one date, capped at the earlier of six times the retention days and 180 days from creation.
+
+A purge never touches a session that is running.
+
+## Three ways data is erased
+
+1. **The recruiter deletes it.** Immediately, from the candidate's page.
+2. **The candidate withdraws.** Immediately, from inside the interview, or by contacting the agency.
+3. **The purge date passes.** The maintenance job finds the row and erases it.
+
+Erasure is one database batch: all of an application's sessions go together, or none do.
+
+## What erasure leaves behind
+
+| Removed | Kept |
+|---|---|
+| Name and email | The row's id, the job, its status and dates |
+| Transcript, integrity flags, scorecard | The kind (AI or meeting) |
+| Ratings, notes and adjustments | The decision, and who made it |
+| The link token hash | Audit rows, under a pseudonym |
+
+The name becomes "Deleted candidate" and the email becomes "deleted@invalid". In the audit log the candidate's id is replaced by a pseudonym in the form `erased_` plus an HMAC, so the log still shows that something happened to one person without saying who.
+
+On a local database file, erasure also overwrites freed pages, checkpoints the write-ahead log and vacuums the file, so deleted text does not linger on disk.
+
+Which columns are kept, cleared or replaced is written down in one place in the code (`retention-columns.ts`).
+
+## Outside processors
+
+The notice names every outside service that receives candidate data: the AI model, the speech service, the avatar service when used, and the calendar and meeting platforms when used. The stored notice version includes a short hash of that list.
+
+The compliance notes in the repository set out the legal basis for each jurisdiction. They are written for a lawyer to review, and the checklist near the end of this document lists what is still open.
+
+# Security
+
+## Signing in
+
+Passwords are hashed with scrypt, must be 12 to 256 characters long, and are checked against a list of common passwords. The session cookie is `rec_session`. It is signed with an HMAC and expires after 12 hours. A second cookie, `rec_device`, lasts 180 days and marks a known device so that it gets a more generous sign-in limit.
+
+A candidate's cookie is `iv_session`. The link token is 256 bits, and the database holds only its SHA-256 hash, so a copy of the database does not give out working links.
+
+## Rate limits
+
+| Action | Limit |
+|---|---|
+| Sign-in attempts | 10 minute window. A known device gets 10. Others get 8 per address, and 30 overall (300 overall behind a trusted proxy, where addresses can be told apart) |
+| Starting an interview | 30 per 10 minutes per address behind a trusted proxy; 300 in total when addresses cannot be told apart |
+| Adjustment and withdraw | 10 per address per window behind a trusted proxy; 120 in total otherwise |
+| Meeting consent | 30 per address per window behind a trusted proxy; 300 in total otherwise |
+
+Counters live in the `rate_limits` table, except the heartbeat limit, which is held in memory. `TRUSTED_PROXY_HOPS` (0 to 5) tells the app how many proxies to trust when it reads a client's address.
+
+## Headers and input limits
+
+Every page carries a content security policy with a per-request nonce and `strict-dynamic`. The proxy file lists which routes need a signed-in recruiter.
+
+Request bodies are capped: turn text at 6,000 characters, speech-to-text uploads at 4 MB, text to speech at 1,200 characters.
+
+## Limiting what the model can do
+
+An interview is open text, so a candidate can try to steer the model. Three things limit what that can do.
+
+- The model never writes a decision. Only one file writes it, and a test reads the source to enforce that.
+- Core questions and the closing line are fixed text, so the model cannot be talked into changing them.
+- Quotes in a scorecard must match the transcript, so a made-up justification loses its score.
+
+## Secrets
+
+`SESSION_SECRET` must be at least 32 characters. The maintenance route needs `CRON_SECRET`, at least 24 characters, and answers 404 when it is unset. Secrets are read from the environment only.
+
+# Running it
+
+## Hosting
+
+The app runs on Vercel with Turso as the database. Locally it runs against a SQLite file. A Dockerfile (Node 22, port 3000) is included for hosting elsewhere. A backup script, `ops/backup.sh`, keeps 14 days of copies.
+
+The health route, `/api/health`, answers 200 when the app is healthy and 503 when it is not.
+
+## Maintenance
+
+One job does all the background work. It runs seven steps.
+
+| Step | Who it serves | What it does |
+|---|---|---|
+| Sweep | Candidates | Ends sessions that have gone stale |
+| Snapshots | Recruiters | Builds monthly agreement counts |
+| Purge | Recruiters | Erases rows past their purge date |
+| Reports | Recruiters | Retries scorecards that failed |
+| Calendar | Candidates | Retries calendar cancellations that failed |
+| Orphans | Candidates | Removes rows with no parent |
+| Prune | Candidates | Trims old counters |
+
+A lease of 5 minutes keeps two runs from overlapping. The candidate-facing steps have a 20-second budget and the recruiter steps have 120 seconds, so a slow step cannot hold up a candidate's page.
+
+On Vercel the job runs daily at 03:00 UTC by calling `/api/cron/maintenance`. In a local or container run, a timer in the app calls it every 60 seconds.
+
+## Configuration
+
+The settings that matter most:
+
+| Setting | Default |
+|---|---|
+| Claude model | `claude-haiku-5-5` |
+| Gateway model | `anthropic/claude-opus-5.5` |
+| Speech models | ElevenLabs `eleven_flash_v2_5` for speech, `scribe_v2` for transcription |
+| Gateway speech | `openai/tts-1` and `openai/gpt-4o-mini-transcribe` |
+| Link lifetime | 7 days, up to 90 |
+| Retention | 30 days, 1 to 365 |
+
+# Before the first real candidate
+
+These are the items to finish before a real person is invited. Each is a task, not a risk the system hides.
+
+1. **Have counsel review the notice and the compliance notes.** The questions are written down in the compliance document: the legal basis in each place the agency recruits, whether an interview with an AI needs a separate disclosure, and how long transcripts may be kept.
+2. **Set the privacy contact.** Production refuses to send invitations until the settings page has a contact address for data requests.
+3. **Set the retention days** to what counsel allows. The default is 30.
+4. **Set the secrets.** `SESSION_SECRET` of 32 or more characters, `CRON_SECRET` of 24 or more, and the keys for the AI model and speech service.
+5. **Decide whether Assisted mode is ever turned on.** It stays off until the agreement report has at least 30 pairs and the figures hold up for every competency.
+6. **Run one full interview end to end** on the production deployment: invite, interview, scorecard, rating, decision and erasure.
+7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all seven steps.
+8. **Set up backups** if the database is a local file. Turso keeps its own.
+9. **Confirm the calendar and transcript providers** the agency uses are switched on in settings, and that the notice names them.
+
+# Glossary
+
+**Application.** One person's path through one job. It groups the sessions, one per stage.
+
+**Assisted.** A review mode where raters see AI numbers up front. Switched off in the code until the agreement checks pass.
+
+**Audit log.** A server-written list of who did what. It holds 45 kinds of action.
+
+**Band.** A label for an average score: strong, solid, mixed or limited.
+
+**Competency.** A skill or trait the guide scores, such as problem solving. It has a weight and a rubric.
+
+**Core question.** A question asked in the guide's exact words.
+
+**Demo mode.** A mode with a template guide, a scripted interviewer and heuristic scores, for trying the product without an AI key. Off in production unless enabled.
+
+**Degraded.** A session where the model failed twice and the scripted interviewer took over.
+
+**Gated.** A stage mode where the next stage exists only after a recruiter advances the candidate.
+
+**Integrity flag.** A record of something the browser saw, such as leaving the tab. It never changes a score.
+
+**Notice version.** The string saved with a candidate to show which privacy notice they agreed to.
+
+**Probe.** A single follow-up question when an answer is thin.
+
+**Purge date.** The day a row is erased if nothing erases it sooner.
+
+**Rate first.** The default review mode. A rater scores every competency before AI numbers are shown.
+
+**Receipt.** A signed proof that the server transcribed a given piece of speech.
+
+**Retention period.** The number of days data is kept after an interview.
+
+**Session.** One sitting of one stage. It is one row in the candidates table.
+
+**Stage.** One step of a multi-stage application, either an AI interview or a meeting.
+
+**Tombstone.** What remains after erasure: an id, dates and a decision, with no name or content.

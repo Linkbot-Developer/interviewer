@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-12T18:04:45.598Z",
+        "reason": "agent decided: the PDF stylesheet shares the diagram-design skill's default style guide (Geist, Geist Mono, Instrument Serif) so body text matches the embedded diagrams; the user asked for that skill but did not confirm the font itself"
+      }
+    ]
+  }
+}

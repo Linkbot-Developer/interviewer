@@ -1,0 +1,1 @@
+ALTER TABLE `candidates` ADD `adjustment_requested_at` integer;

@@ -1,0 +1,1 @@
+ALTER TABLE `candidates` ADD `time_factor` integer DEFAULT 100 NOT NULL;

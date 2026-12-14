@@ -1,0 +1,34 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  // Lets a second build live beside the running one (used for verification builds).
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  // The project lives inside a folder that has other lockfiles above it.
+  turbopack: { root: process.cwd() },
+  // Migrations are read from disk at runtime (src/lib/db/index.ts), which tracing cannot see.
+  // Without this, serverless functions ship without them and the first query fails.
+  outputFileTracingIncludes: { "/*": ["./drizzle/**/*"] },
+  // Keep the candidate link out of referrers and stop pages being framed.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+        ],
+      },
+      // Candidate pages and every API response carry personal data: never cache them.
+      { source: "/i/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+      { source: "/dashboard/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+      { source: "/api/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+    ];
+  },
+};
+
+export default nextConfig;

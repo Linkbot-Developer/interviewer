@@ -1,0 +1,25 @@
+{
+  "cookies": [
+    {
+      "name": "rec_session",
+      "value": "eyJlIjoicWFAZXhhbXBsZS5jb20iLCJ4IjoxNzk3MTQxMjUxNTM5LCJzIjoiVGVTNTZCQnNEcTdwN2FraEt4Rk44RW9oIiwiZiI6IjEtZnh3MG5kNFByQ3lobFBsZEFEM2MifQ.1mD_rc78lvx3gPnrwR6ceIxx3EQvbdpyB1Kg3B6oxZs",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1797141251.582962,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "rec_device",
+      "value": "OAxo59sh9d4D6Z6N6LDS3mSJ.efkWz9kePpibhxNbKG3C54AdzgHRENzO0E0aoxBAdX8",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1812650051.583013,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

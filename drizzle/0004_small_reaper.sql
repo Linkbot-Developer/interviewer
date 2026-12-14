@@ -1,0 +1,1 @@
+ALTER TABLE `candidates` ADD `allow_text` integer DEFAULT false NOT NULL;

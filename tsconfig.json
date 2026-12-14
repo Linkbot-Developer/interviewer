@@ -1,0 +1,72 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    ".next-wave2/types/**/*.ts",
+    ".next-wave2/dev/types/**/*.ts",
+    ".next-wave3/types/**/*.ts",
+    ".next-wave3/dev/types/**/*.ts",
+    ".next-wave4/types/**/*.ts",
+    ".next-wave4/dev/types/**/*.ts",
+    ".next-wave5/types/**/*.ts",
+    ".next-wave5/dev/types/**/*.ts",
+    ".next-wave6/types/**/*.ts",
+    ".next-wave6/dev/types/**/*.ts",
+    ".next-wave7/types/**/*.ts",
+    ".next-wave7/dev/types/**/*.ts",
+    ".next-wave8/types/**/*.ts",
+    ".next-wave8/dev/types/**/*.ts",
+    ".next-verify/types/**/*.ts",
+    ".next-verify/dev/types/**/*.ts",
+    ".next-ui/types/**/*.ts",
+    ".next-ui/dev/types/**/*.ts",
+    ".next-ui-f1/types/**/*.ts",
+    ".next-ui-f1/dev/types/**/*.ts",
+    ".next-ui-f2/types/**/*.ts",
+    ".next-ui-f2/dev/types/**/*.ts",
+    ".next-ui-f3/types/**/*.ts",
+    ".next-ui-f3/dev/types/**/*.ts",
+    ".next-ui-f4/types/**/*.ts",
+    ".next-ui-f4/dev/types/**/*.ts",
+    ".next-ui-judge/types/**/*.ts",
+    ".next-ui-judge/dev/types/**/*.ts",
+    ".next-sd/types/**/*.ts",
+    ".next-sd/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

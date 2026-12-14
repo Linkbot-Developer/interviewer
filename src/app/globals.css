@@ -1,0 +1,1112 @@
+@import "tailwindcss";
+/* The README of the primitives is prose: its class names must not generate CSS. */
+@source not "../components/ui/README.md";
+
+/*
+ * Wave 5: the Apple-style system (DESIGN.md "Calm system"). Reasons, with apple-design sections:
+ *  - Simplicity, not minimalism (s16): few sizes, one radius per role, one spacing scale, one primary action per screen.
+ *  - System font, size-specific tracking and leading inverse to size (s15).
+ *  - Materials only where useful: the sticky bar and the action bar (s12); never translucent on translucent.
+ *  - Press feedback 100 ms, restrained 200 ms transitions, reduced motion / transparency / contrast (s1, s4, s14).
+ */
+
+@theme {
+  /* Surfaces and text (contrast table in reports/w5-f1.md). */
+  --color-canvas: #f5f5f7;
+  --color-surface: #ffffff;
+  --color-tint: #ececf0; /* secondary button, segmented track */
+  --color-ink: #1d1d1f;
+  --color-ink-2: #515154;
+  --color-ink-3: #68686d;
+  --color-sheet: #ffffff; /* = surface (Wave 3 name) */
+  --color-desk: #f5f5f7; /* = canvas (Wave 3 name) */
+  --color-rule: rgb(0 0 0 / 0.08); /* decorative hairlines only */
+  --color-edge: #8a8a8f; /* the boundary of anything you can operate (3:1 on surface and canvas) */
+  --color-field-disabled: #f0f0f3;
+  --color-mark: #fbe98b; /* evidence wash: words the AI quoted, nothing else */
+
+  /* Status: text colour plus a tint at about 8% (solid, computed on white). Always an icon and a word. */
+  --color-ok: #1d7a46;
+  --color-ok-bg: #edf4f0;
+  --color-attn: #9a5b00;
+  --color-attn-bg: #f7f2eb;
+  --color-problem: #c0271b;
+  --color-problem-bg: #faeeed;
+  --color-info: #0a5cb8;
+  --color-info-bg: #ebf2f9;
+  --color-danger: #c0271b;
+
+  /* Interview room: unchanged values; restyled with the same radii and spacing. */
+  --color-room: #0f1217;
+  --color-room-tile: #1a1e26;
+  --color-room-quiet: #262b35;
+  --color-room-quiet-hover: #323846;
+  --color-room-quiet-active: #3a4150;
+  --color-room-scrim: #000000aa;
+  --color-room-warn: #fde9b0;
+  --color-room-ink: #f2f3f5;
+  --color-room-ink-2: #b9bec8;
+  --color-room-edge: #8a92a1;
+  --color-room-btn: #e9ebef;
+
+  /* One radius per role. */
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+  --radius-pill: 999px;
+  --radius-meter: 999px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-said: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Bitstream Charter", Georgia, "Noto Serif", serif;
+}
+
+/* The agency accent as derived tokens set per request by accentStyle() (accent.ts).
+   Inline so that a wrapper's own custom properties are what utilities read. */
+@theme inline {
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-on-dark: var(--accent-on-dark);
+}
+
+:root {
+  --accent-fill: #0f5c6e;
+  --accent-hover: #105768;
+  --accent-pressed: #105162;
+  --on-accent: #ffffff;
+  --accent-ink: #0f5c6e;
+  --accent-on-dark: #2e7181;
+
+  /* Spacing, 4-pt base in rem. Nothing else in new styles. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Content widths and control heights. */
+  --measure-narrow: 40rem;
+  --measure-reading: 46rem;
+  --measure-wide: 64rem;
+  --control-h: 2.75rem; /* 44px: touch, candidate side, phones */
+  --control-h-compact: 2.25rem; /* 36px: recruiter desktop tables and toolbars only */
+
+  /* One floating shadow, for layers that float (dialogs, menus, the action bar). */
+  --shadow-float: 0 8px 30px rgb(0 0 0 / 0.12);
+
+  /* Name of the enter animation; reduced motion swaps it for a plain fade. */
+  --ui-enter: ui-enter;
+}
+
+@keyframes ui-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html {
+  color-scheme: light;
+  /* Keeps the focused control clear of the sticky bar at the top and the action bar at the bottom. */
+  scroll-padding-top: 4.5rem;
+  scroll-padding-bottom: 6rem;
+}
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-wrap: pretty;
+}
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+/* A modal dialog stops the page behind it from scrolling. */
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+/* Anything counted, timed or compared. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Serif means "the transcript's words for what a person said or typed" (recruiter surfaces only). */
+.said {
+  font-family: var(--font-said);
+}
+/* The serif is thin at 16px for these scripts; the wash, speaker label and legend carry the cue. */
+.said:lang(ja),
+.said:lang(zh),
+.said:lang(ko) {
+  font-family: var(--font-sans);
+}
+/* The evidence wash, behind the exact words the AI quoted. Never the only cue. */
+.wash {
+  background: linear-gradient(transparent 14%, var(--color-mark) 14%, var(--color-mark) 90%, transparent 90%);
+  padding: 0 0.12em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@media (forced-colors: active) {
+  .wash,
+  mark {
+    background: none;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+}
+
+/* Focus: a 2px ring in the derived accent-ink (4.5:1 on surface and canvas by construction, accent.ts) with a 2px gap.
+   It appears instantly. In the room it is white (18:1 on room). */
+:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+.bg-room :focus-visible,
+[data-room] :focus-visible {
+  outline-color: #ffffff;
+}
+
+@layer components {
+  /* ---- Type scale: six sizes. Tracking is size-specific (negative on large, 0 on body), leading is inverse to size (s15). ---- */
+  .text-caption {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+  }
+  .text-body {
+    font-size: 1rem;
+    line-height: 1.5;
+    letter-spacing: 0;
+  }
+  .text-callout {
+    font-size: 1.0625rem;
+    line-height: 1.45;
+    font-weight: 500;
+  }
+  .text-title3 {
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .text-title2 {
+    font-size: 1.75rem;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .text-title1 {
+    font-size: 2.25rem;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+
+  /* ---- Shared primitives (src/components/ui) ---- */
+
+  /* Button: 44px; secondary is a tint, primary is the accent fill, quiet is plain accent text.
+     The press is felt at once: scale(0.97) in 100 ms (s1). */
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: var(--control-h);
+    padding: 0 var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--color-tint);
+    color: var(--color-ink);
+    font: 500 1rem/1.25 var(--font-sans);
+    letter-spacing: 0;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .ui-btn:hover {
+    background: #e3e3e8;
+  }
+  .ui-btn:active {
+    background: #d9d9df;
+    transform: scale(0.97);
+    transition-duration: 100ms;
+  }
+  .ui-btn-primary {
+    background: var(--accent-fill);
+    color: var(--on-accent);
+  }
+  /* Hover and press step the fill away from its on-colour (accent.ts), so 4.5:1 holds in every state. */
+  .ui-btn-primary:hover {
+    background: var(--accent-hover);
+  }
+  .ui-btn-primary:active {
+    background: var(--accent-pressed);
+  }
+  .ui-btn-quiet {
+    background: transparent;
+    color: var(--accent-ink);
+  }
+  /* The tint under the text lowers its contrast, so the text steps toward ink as the tint deepens:
+     4.5:1 holds for every agency accent (tests/uiux/system.test.ts checks ten fixtures and a sweep). */
+  .ui-btn-quiet:hover {
+    background: rgb(0 0 0 / 0.05);
+    color: color-mix(in srgb, var(--accent-ink) 60%, var(--color-ink));
+  }
+  .ui-btn-quiet:active {
+    background: rgb(0 0 0 / 0.09);
+    color: color-mix(in srgb, var(--accent-ink) 30%, var(--color-ink));
+  }
+  /* Red appears only on the one final, destructive button. */
+  .ui-btn-danger {
+    background: var(--color-danger);
+    color: #ffffff;
+  }
+  .ui-btn-danger:hover {
+    background: #a82015;
+  }
+  .ui-btn-danger:active {
+    background: #8f1b11;
+  }
+  /* Compact: recruiter desktop tables and toolbars only; 44px on a touch screen. */
+  .ui-btn-sm {
+    min-height: var(--control-h-compact);
+    padding: 0 var(--space-3);
+    font-size: 0.8125rem;
+    letter-spacing: 0.01em;
+  }
+  /* The single primary call to action on a candidate screen. Automatic in a candidate-density sheet. */
+  .ui-btn-pill,
+  .ui-sheet[data-density="candidate"] .ui-btn-primary {
+    min-height: 3rem;
+    padding-inline: var(--space-5);
+    border-radius: var(--radius-pill);
+    font-size: 1.0625rem;
+  }
+  .ui-btn[aria-disabled="true"] {
+    background: var(--color-field-disabled);
+    color: var(--color-ink-3);
+    cursor: not-allowed;
+    transform: none;
+    filter: none;
+  }
+  .ui-btn[aria-busy="true"] {
+    cursor: progress;
+  }
+  @media (pointer: coarse) {
+    .ui-btn-sm {
+      min-height: var(--control-h);
+    }
+  }
+  /* A long label wraps on a phone instead of running out of the sheet. */
+  @media (max-width: 480px) {
+    .ui-btn {
+      white-space: normal;
+      padding-block: var(--space-2);
+      text-align: center;
+    }
+  }
+
+  /* IconButton: a 44px round hit area with a 20px icon. */
+  .ui-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--control-h);
+    height: var(--control-h);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-tint);
+    color: var(--color-ink);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .ui-icon-btn:hover {
+    background: #e3e3e8;
+  }
+  .ui-icon-btn:active {
+    background: #d9d9df;
+    transform: scale(0.97);
+    transition-duration: 100ms;
+  }
+  .ui-icon-btn-quiet {
+    background: transparent;
+  }
+  .ui-icon-btn-quiet:hover {
+    background: rgb(0 0 0 / 0.05);
+  }
+  .ui-icon-btn-danger {
+    background: var(--color-danger);
+    color: #ffffff;
+  }
+  .ui-icon-btn-danger:hover {
+    background: #a82015;
+  }
+  .ui-icon-btn[aria-disabled="true"] {
+    background: var(--color-field-disabled);
+    color: var(--color-ink-3);
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  /* The dark room: Button and IconButton restyle themselves inside .bg-room or [data-room]. The primary
+     is a light button (18:1 on the room), whatever the agency accent is. */
+  .bg-room .ui-btn,
+  [data-room] .ui-btn,
+  .bg-room .ui-icon-btn,
+  [data-room] .ui-icon-btn {
+    background: var(--color-room-quiet);
+    color: var(--color-room-ink);
+  }
+  .bg-room .ui-btn:hover,
+  [data-room] .ui-btn:hover,
+  .bg-room .ui-icon-btn:hover,
+  [data-room] .ui-icon-btn:hover {
+    background: var(--color-room-quiet-hover);
+  }
+  .bg-room .ui-btn:active,
+  [data-room] .ui-btn:active,
+  .bg-room .ui-icon-btn:active,
+  [data-room] .ui-icon-btn:active {
+    background: var(--color-room-quiet-active);
+  }
+  .bg-room .ui-btn-primary,
+  [data-room] .ui-btn-primary {
+    background: var(--color-room-btn);
+    color: var(--color-ink);
+  }
+  .bg-room .ui-btn-primary:hover,
+  [data-room] .ui-btn-primary:hover {
+    background: #ffffff;
+  }
+  .bg-room .ui-btn-primary:active,
+  [data-room] .ui-btn-primary:active {
+    background: #d9dbe0;
+  }
+  .bg-room .ui-btn-quiet,
+  [data-room] .ui-btn-quiet,
+  .bg-room .ui-icon-btn-quiet,
+  [data-room] .ui-icon-btn-quiet {
+    background: transparent;
+    color: var(--color-room-ink);
+  }
+  .bg-room .ui-btn-quiet:hover,
+  [data-room] .ui-btn-quiet:hover,
+  .bg-room .ui-icon-btn-quiet:hover,
+  [data-room] .ui-icon-btn-quiet:hover {
+    background: var(--color-room-quiet);
+  }
+  .bg-room .ui-btn-danger,
+  [data-room] .ui-btn-danger,
+  .bg-room .ui-icon-btn-danger,
+  [data-room] .ui-icon-btn-danger {
+    background: var(--color-danger);
+    color: #ffffff;
+  }
+  .bg-room .ui-btn[aria-disabled="true"],
+  [data-room] .ui-btn[aria-disabled="true"],
+  .bg-room .ui-icon-btn[aria-disabled="true"],
+  [data-room] .ui-icon-btn[aria-disabled="true"] {
+    background: var(--color-room-quiet);
+    color: var(--color-room-ink-2);
+    opacity: 0.6;
+  }
+
+  /* Fields: 44px, 10px radius, 16px text (so iOS does not zoom), a 1px edge border that reaches 3:1.
+     Label above, help below. Invalid = problem border plus inset ring. */
+  .ui-label {
+    display: block;
+    margin-bottom: var(--space-2);
+    font: 500 0.8125rem/1.35 var(--font-sans);
+    letter-spacing: 0.01em;
+    color: var(--color-ink-2);
+  }
+  .ui-label-mark {
+    font-weight: 400;
+    color: var(--color-ink-3);
+  }
+  .ui-field {
+    display: block;
+    width: 100%;
+    min-height: var(--control-h);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-control);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font: 400 1rem/1.5 var(--font-sans);
+  }
+  .ui-field::placeholder {
+    color: var(--color-ink-3);
+  }
+  .ui-field:disabled {
+    background: var(--color-field-disabled);
+    border-color: var(--color-rule);
+    color: var(--color-ink-3);
+    cursor: not-allowed;
+  }
+  .ui-field[aria-invalid="true"] {
+    border-color: var(--color-problem);
+    box-shadow: inset 0 0 0 1px var(--color-problem);
+  }
+  textarea.ui-field {
+    min-height: 6rem;
+    resize: vertical;
+  }
+  .ui-help {
+    margin-top: var(--space-2);
+    font: 400 0.8125rem/1.35 var(--font-sans);
+    letter-spacing: 0.01em;
+    color: var(--color-ink-3);
+  }
+  .ui-error {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    font: 500 0.8125rem/1.35 var(--font-sans);
+    letter-spacing: 0.01em;
+    color: var(--color-problem);
+  }
+  .ui-error > svg {
+    margin-top: 1px;
+  }
+
+  /* Segmented control: one rounded track and a selected thumb. The track has a 1px edge ring (3:1) and the
+     selected thumb a 2px ink ring, so the state does not depend on colour or on a faint fill. Native radios. */
+  .ui-seg-group {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 2px;
+    border-radius: var(--radius-control);
+    background: var(--color-tint);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+  }
+  .ui-seg {
+    position: relative;
+    display: block;
+  }
+  .ui-seg > input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .ui-seg > span {
+    display: grid;
+    place-items: center;
+    min-width: var(--control-h);
+    min-height: 2.5rem;
+    padding: 0 var(--space-3);
+    border-radius: 8px;
+    font: 500 1rem/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .ui-seg > input:hover:not(:checked):not(:disabled) + span {
+    background: rgb(0 0 0 / 0.05);
+  }
+  .ui-seg > input:active:not(:disabled) + span {
+    transform: scale(0.97);
+    transition-duration: 100ms;
+  }
+  .ui-seg > input:checked + span {
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 2px var(--color-ink), 0 1px 3px rgb(0 0 0 / 0.12);
+  }
+  /* Forced colours replace author backgrounds: keep the selected segment visibly different. */
+  @media (forced-colors: active) {
+    .ui-seg > input:checked + span {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+  .ui-seg > input:disabled + span {
+    color: var(--color-ink-3);
+    cursor: not-allowed;
+  }
+  .ui-seg > input:disabled:checked + span {
+    background: var(--color-field-disabled);
+    box-shadow: inset 0 0 0 2px var(--color-edge);
+  }
+  .ui-seg > input:focus-visible {
+    outline: none;
+  }
+  .ui-seg > input:focus-visible + span {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+  }
+  .ui-cards {
+    display: grid;
+    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 480px) {
+    .ui-cards {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .ui-card-opt {
+    position: relative;
+    display: block;
+  }
+  .ui-card-opt > input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .ui-card-opt > span {
+    display: block;
+    min-height: var(--control-h);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    transition: background-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .ui-card-opt > input:hover:not(:checked):not(:disabled) + span {
+    background: var(--color-canvas);
+  }
+  .ui-card-opt > input:active:not(:disabled) + span {
+    transform: scale(0.99);
+    transition-duration: 100ms;
+  }
+  .ui-card-opt > input:checked + span {
+    box-shadow: inset 0 0 0 2px var(--accent-ink);
+    border-color: var(--accent-ink);
+  }
+  .ui-card-opt > input:disabled + span {
+    background: var(--color-field-disabled);
+    border-color: var(--color-rule);
+    color: var(--color-ink-3);
+    cursor: not-allowed;
+  }
+  .ui-card-opt > input:focus-visible {
+    outline: none;
+  }
+  .ui-card-opt > input:focus-visible + span {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+  }
+  .ui-card-selected {
+    display: none;
+  }
+  .ui-card-opt > input:checked + span .ui-card-selected {
+    display: inline-flex;
+  }
+
+  /* Status chip: an icon and a word in the status colour, no fill (the colour is never the only cue). */
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 1.5rem;
+    color: var(--color-ink-2);
+    font: 500 0.8125rem/1.2 var(--font-sans);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .ui-tone-ok {
+    color: var(--color-ok);
+  }
+  .ui-tone-attention {
+    color: var(--color-attn);
+  }
+  .ui-tone-problem {
+    color: var(--color-problem);
+  }
+  .ui-tone-info {
+    color: var(--color-info);
+  }
+
+  /* StageTrack: one 20px shaped step per stage (tick, dot, empty ring, cross) and a caption beside it. Strokes only. */
+  .ui-stage-track {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+  }
+  .ui-stage-steps {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ui-stage-step {
+    display: flex;
+    align-items: center;
+    color: var(--color-ink-3);
+  }
+  /* A short hairline joins the steps; decoration only (the words say the order). */
+  .ui-stage-step + .ui-stage-step::before {
+    content: "";
+    width: var(--space-3);
+    height: 2px;
+    margin-inline: 2px;
+    background: var(--color-rule);
+  }
+  .ui-stage-step[data-state="done"] {
+    color: var(--color-ok);
+  }
+  .ui-stage-step[data-state="current"] {
+    color: var(--accent-ink);
+  }
+
+  /* Note: info, attention, problem or plain. A tint at about 8%, an icon and words; small. */
+  .ui-note {
+    display: flex;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-control);
+    background: var(--color-info-bg);
+    color: var(--color-ink);
+    font: 400 0.8125rem/1.35 var(--font-sans);
+    letter-spacing: 0.01em;
+  }
+  .ui-note > svg {
+    color: var(--color-info);
+    margin-top: 1px;
+  }
+  .ui-note-attention {
+    background: var(--color-attn-bg);
+  }
+  .ui-note-attention > svg {
+    color: var(--color-attn);
+  }
+  .ui-note-problem {
+    background: var(--color-problem-bg);
+  }
+  .ui-note-problem > svg {
+    color: var(--color-problem);
+  }
+  .ui-note-plain {
+    background: var(--color-canvas);
+  }
+  .ui-note-plain > svg {
+    color: var(--color-ink-2);
+  }
+
+  /* "Setup needed (n)": one quiet line in the shell, linking to Settings. */
+  .ui-setup-line {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-h);
+    color: var(--color-attn);
+    font: 500 0.8125rem/1.35 var(--font-sans);
+    letter-spacing: 0.01em;
+    text-decoration: none;
+  }
+  .ui-setup-line:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .ui-setup-line[data-tone="problem"] {
+    color: var(--color-problem);
+  }
+  .ui-setup-line[data-tone="info"] {
+    color: var(--color-info);
+  }
+
+  /* Sheet: a borderless white surface on the canvas. Sections inside are divided by a hairline. */
+  .ui-sheet {
+    background: var(--color-surface);
+    border-radius: var(--radius-card);
+  }
+  .ui-sheet-pad {
+    padding: var(--space-5);
+  }
+  .ui-sheet[data-density="candidate"] {
+    font-size: 1.0625rem;
+    line-height: 1.5;
+  }
+  .ui-sheet[data-density="candidate"] .ui-help {
+    font-size: 0.8125rem;
+  }
+  @media (max-width: 640px) {
+    .ui-sheet-pad {
+      padding: var(--space-4);
+    }
+  }
+  .ui-section {
+    padding: var(--space-5) 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .ui-section:first-child {
+    border-top: 0;
+  }
+  .ui-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 3.5rem;
+    cursor: pointer;
+    list-style: none;
+  }
+  .ui-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ui-disclosure[open] > :not(summary) {
+    animation: var(--ui-enter) 200ms var(--ease-out);
+  }
+  .ui-chev {
+    flex: none;
+    transition: transform 200ms var(--ease-out);
+  }
+  .ui-disclosure[open] > summary .ui-chev {
+    transform: rotate(180deg);
+  }
+
+  /* List rows: a hairline between rows; the whole row is the link when there is one destination,
+     with a chevron at the end (the sign that it navigates). */
+  .ui-divide > li + li {
+    border-top: 1px solid var(--color-rule);
+  }
+  .ui-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
+    min-height: 3.5rem;
+    margin-inline: calc(var(--space-2) * -1);
+    padding: var(--space-2);
+    border-radius: var(--radius-control);
+    transition: background-color 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  /* A row with actions links from its primary text; the link covers the whole row, and the actions sit above it. */
+  .ui-row-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-control);
+  }
+  a.ui-row {
+    color: inherit;
+    text-decoration: none;
+  }
+  a.ui-row:hover {
+    background: var(--color-canvas);
+  }
+  a.ui-row:active {
+    background: var(--color-tint);
+    transform: scale(0.99);
+    transition-duration: 100ms;
+  }
+  .ui-row-meta {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    justify-content: flex-end;
+  }
+  .ui-row-chev {
+    margin-left: auto;
+    color: var(--color-edge);
+  }
+  /* Columns stack under the width of the list itself (a container query), as named by ListRow's stackBelow:
+     a row in a narrow column stacks even on a wide screen. */
+  .ui-divide {
+    container-type: inline-size;
+  }
+  @container (max-width: 639.98px) {
+    .ui-row-stack-640 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ui-row-stack-640 .ui-row-meta {
+      justify-content: flex-start;
+    }
+  }
+  @container (max-width: 759.98px) {
+    .ui-row-stack-760 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ui-row-stack-760 .ui-row-meta {
+      justify-content: flex-start;
+    }
+  }
+  @container (max-width: 899.98px) {
+    .ui-row-stack-900 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ui-row-stack-900 .ui-row-meta {
+      justify-content: flex-start;
+    }
+  }
+  @container (max-width: 999.98px) {
+    .ui-row-stack-1000 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ui-row-stack-1000 .ui-row-meta {
+      justify-content: flex-start;
+    }
+  }
+
+  /* ConfirmAction, armed: an inline sheet on the canvas tone. Red is only on the final button. */
+  .ui-confirm {
+    padding: var(--space-4);
+    border-radius: var(--radius-card);
+    background: var(--color-canvas);
+    animation: var(--ui-enter) 200ms var(--ease-out);
+  }
+
+  /* PageShell: the centred container with the vertical rhythm. --shell-pad is 0 where the layout already pads. */
+  .ui-shell {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    width: 100%;
+    margin-inline: auto;
+    padding-inline: var(--shell-pad, var(--space-5));
+  }
+  .ui-shell-narrow {
+    max-width: calc(var(--measure-narrow) + 2 * var(--shell-pad, var(--space-5)));
+  }
+  .ui-shell-reading {
+    max-width: calc(var(--measure-reading) + 2 * var(--shell-pad, var(--space-5)));
+  }
+  .ui-shell-wide {
+    max-width: calc(var(--measure-wide) + 2 * var(--shell-pad, var(--space-5)));
+  }
+
+  /* PageHeader: back link, title2 and at most one primary action. */
+  .ui-page-header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .ui-page-header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
+  }
+  .ui-back {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: var(--space-1);
+    min-height: var(--control-h);
+    margin-block: calc(var(--space-2) * -1);
+    color: var(--accent-ink);
+    font: 400 1rem/1.5 var(--font-sans);
+    text-decoration: none;
+  }
+  .ui-back:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* Materials (s12): the sticky app bar and the sticky action bar are translucent; never stacked translucent on translucent. */
+  .ui-bar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgb(255 255 255 / 0.72);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 0 1px 0 var(--color-rule);
+  }
+  .ui-actionbar {
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+    margin-top: var(--space-6);
+    background: rgb(255 255 255 / 0.72);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 0 -1px 0 var(--color-rule);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ui-actionbar-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
+    max-width: var(--measure-wide);
+    margin-inline: auto;
+    padding: var(--space-3) var(--space-5);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .ui-bar,
+    .ui-actionbar {
+      background: var(--color-surface);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .ui-bar,
+    .ui-actionbar {
+      background: var(--color-surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+  @media (prefers-contrast: more) {
+    .ui-bar,
+    .ui-actionbar {
+      background: var(--color-surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .ui-bar {
+      box-shadow: 0 1px 0 var(--color-ink);
+    }
+    .ui-actionbar {
+      box-shadow: 0 -1px 0 var(--color-ink);
+    }
+    .ui-sheet,
+    .ui-confirm {
+      outline: 1px solid var(--color-ink);
+    }
+    /* Controls get a real boundary and a solid fill; chips get a border in their own colour. */
+    .ui-btn,
+    .ui-icon-btn {
+      border: 1px solid var(--color-ink);
+    }
+    .ui-btn-quiet:hover,
+    .ui-btn-quiet:active {
+      background: var(--color-tint);
+    }
+    .bg-room .ui-btn,
+    .bg-room .ui-icon-btn,
+    [data-room] .ui-btn,
+    [data-room] .ui-icon-btn {
+      border-color: var(--color-room-edge);
+    }
+    .ui-chip {
+      padding: 0 var(--space-2);
+      border: 1px solid currentColor;
+      border-radius: var(--radius-control);
+    }
+  }
+
+  /* DialogSheet: a native <dialog>. A centred sheet on wide screens, a bottom sheet under 640px. */
+  .ui-dialog {
+    width: min(32rem, calc(100% - 2 * var(--space-4)));
+    max-height: calc(100dvh - 2 * var(--space-6));
+    /* The browser centres a modal dialog with margin:auto; Tailwind's preflight resets every margin to 0,
+       which pins the dialog to the top-left corner. Put the centring back (the phone rule below overrides it). */
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sheet);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+  }
+  .ui-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    animation: var(--ui-enter) 200ms var(--ease-out);
+  }
+  .ui-dialog::backdrop {
+    background: rgb(0 0 0 / 0.35);
+  }
+  .ui-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-5) var(--space-3);
+  }
+  .ui-dialog-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--space-5) var(--space-5);
+  }
+  .ui-dialog-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5) var(--space-5);
+  }
+  @media (max-width: 639.98px) {
+    .ui-dialog {
+      width: 100%;
+      max-width: 100%;
+      max-height: 90dvh;
+      margin: auto 0 0;
+      border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    }
+    .ui-dialog[open] {
+      animation-name: ui-enter-sheet;
+    }
+  }
+  @keyframes ui-enter-sheet {
+    from {
+      opacity: 0;
+      transform: translateY(2rem);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* Motion: movement stops under reduced motion; colour and opacity feedback stays (it carries state). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-enter: ui-fade;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-property: background-color, color, border-color, opacity !important;
+  }
+  .ui-dialog[open] {
+    animation-name: ui-fade;
+  }
+  .ui-btn:active,
+  .ui-icon-btn:active,
+  .ui-seg > input:active + span,
+  .ui-card-opt > input:active + span,
+  a.ui-row:active {
+    transform: none;
+  }
+  .ui-disclosure[open] > summary .ui-chev {
+    transform: none;
+  }
+}

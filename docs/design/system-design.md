@@ -405,6 +405,66 @@ The settings that matter most:
 | Link lifetime | 7 days, up to 90 |
 | Retention | 30 days, 1 to 365 |
 
+# What the paid services cost
+
+Three outside services bill by use: Claude writes the interviewer's replies and the scorecard, ElevenLabs turns text into speech and, in some browsers, speech into text, and Simli streams the video avatar. This section prices only those three. Hosting, the database and reviewer time are left out.
+
+All prices are in US dollars. They were read from each provider's public price page on 14 December 2026, and providers change them, so check the pages before you rely on a total.
+
+## The prices
+
+| Service | What the app uses it for | Price |
+|---|---|---|
+| Claude Haiku 5.5 | Interviewer replies and the scorecard | $0.10 per million input tokens and $0.50 per million output tokens. Cached input costs $0.01 per million to read and $0.125 per million to write (prompts up to 100,000 tokens). |
+| ElevenLabs Flash v2.5 | The interviewer's voice | $0.04 per 1,000 characters |
+| ElevenLabs Scribe v2 | Transcribing the candidate, only when the browser cannot do it | $0.20 per hour of audio |
+| Simli | The video avatar | Free for 50 minutes a month. Hobby $10 for 1,000 minutes ($0.01 a minute), Pro $49 for 5,500 ($0.0095), Scale $249 for 27,500 ($0.009). |
+
+Sources: platform.claude.com/docs/en/about-claude/pricing, elevenlabs.io/pricing/api, simli.com/pricing.
+
+Claude and ElevenLabs charge for what is used. Simli charges a monthly plan with minutes included. Each Simli plan also limits how many avatars can stream at the same time. That limit was not checked, so look at it before choosing a plan.
+
+## What one interview uses
+
+The figures below are estimates, not measurements. They assume a 30 minute interview in which the interviewer speaks for about a third of the time, which is roughly 9,000 characters across 20 replies.
+
+- **Claude.** Each reply reads the guide (cached) and the transcript so far, and writes about 120 tokens. The scorecard reads about 8,000 tokens and writes up to 6,000. Together that is about one cent.
+- **Speech out.** 9,000 characters at $0.04 per 1,000 is $0.36. This is the largest cost of the interview without an avatar.
+- **Speech in.** The app uses the browser's own speech recognition when there is one, and that costs nothing. Only a browser without it sends audio to ElevenLabs. Fifteen minutes of candidate speech would cost $0.05.
+- **Avatar.** The default is the local portrait, which is free. The Simli avatar streams for the whole interview: 30 minutes at $0.01 is $0.30.
+
+| Part of one 30 minute interview | Cost |
+|---|---|
+| Claude | $0.01 |
+| Speech out (ElevenLabs) | $0.36 |
+| Speech in (ElevenLabs), only if the browser cannot | $0.00 to $0.05 |
+| Avatar (Simli), only if switched on | $0.00 to $0.30 |
+| **Total** | **$0.37 to $0.72** |
+
+## The most one interview can cost
+
+The limits in the app cap each interview, so a leaked link cannot run up a large bill. At the ceilings:
+
+- Speech out is limited to 80,000 characters, which is $3.20.
+- An interview lasts 3 hours at most. Three hours of transcribed audio is $0.60, and three hours of avatar streaming at $0.01 a minute is $1.80.
+- At 80 answers, Claude would cost under $0.30 (an estimate).
+
+Together that is about $5.90. A normal interview costs a small fraction of it.
+
+## Cost per month
+
+The table assumes 30 minute interviews. "Voice only" uses the local portrait and browser speech recognition. "With avatar" adds the cheapest Simli plan whose included minutes cover the month.
+
+| Interviews a month | Voice only | Simli plan needed | With avatar |
+|---|---|---|---|
+| 50 | $19 | Pro, $49 (1,500 minutes) | about $68 |
+| 200 | $74 | Scale, $249 (6,000 minutes) | about $323 |
+| 1,000 | $370 | Scale, $249, plus overage (30,000 minutes) | about $640 |
+
+At 1,000 interviews the 30,000 minutes exceed the 27,500 that Scale includes. Simli's price page does not give an overage rate. The table assumes the Scale rate of $0.009 a minute for the extra 2,500 minutes, which adds about $23.
+
+Two things change these totals. Browsers without built-in speech recognition add up to $0.05 an interview for transcription, which is $2.50, $10 and $50 at the three volumes. And a Simli plan is a fixed fee, so at 50 and 200 interviews a month the avatar costs more than everything else combined. The free plan's 50 minutes cover fewer than two interviews.
+
 # Before the first real candidate
 
 These are the items to finish before a real person is invited. Each is a task, not a risk the system hides.

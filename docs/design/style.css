@@ -1,41 +1,51 @@
-/* Print stylesheet. System fonts only, so the build works offline. */
+@font-face { font-family:'Plus Jakarta Sans'; font-weight:600; font-style:normal; src:url('ASSETS/fonts/PlusJakartaSans-600-normal.woff2') format('woff2'); }
+@font-face { font-family:'Plus Jakarta Sans'; font-weight:700; font-style:normal; src:url('ASSETS/fonts/PlusJakartaSans-700-normal.woff2') format('woff2'); }
+@font-face { font-family:'Work Sans'; font-weight:400; font-style:normal; src:url('ASSETS/fonts/WorkSans-400-normal.woff2') format('woff2'); }
+@font-face { font-family:'Work Sans'; font-weight:600; font-style:normal; src:url('ASSETS/fonts/WorkSans-600-normal.woff2') format('woff2'); }
+@font-face { font-family:'Instrument Serif'; font-weight:400; font-style:normal; src:url('ASSETS/fonts/InstrumentSerif-400-normal.woff2') format('woff2'); }
+@font-face { font-family:'Instrument Serif'; font-weight:400; font-style:italic; src:url('ASSETS/fonts/InstrumentSerif-400-italic.woff2') format('woff2'); }
+/* Print stylesheet. Fonts are local files in fonts/, so the build works offline. */
 @page {
   size: A4;
-  margin: 18mm 17mm 20mm 17mm;
-  @bottom-left { content: "Interviewer · System design"; font-family: Menlo, ui-monospace, monospace; font-size: 7pt; color: #5a6580; letter-spacing: 0.08em; }
-  @bottom-right { content: counter(page) " / " counter(pages); font-family: Menlo, ui-monospace, monospace; font-size: 7pt; color: #5a6580; }
+  margin: 18mm 18mm 20mm 18mm;
+  background: #F3EEE3;
+  @bottom-left { content: "Linkbot · Interviewer system design"; font-family: Menlo, ui-monospace, monospace; font-size: 7pt; color: #69655A; letter-spacing: 0.08em; }
+  @bottom-right { content: counter(page) " / " counter(pages); font-family: Menlo, ui-monospace, monospace; font-size: 7pt; color: #69655A; }
 }
-@page :first { @bottom-left { content: ""; } @bottom-right { content: ""; } }
+@page :first { margin: 0; background: #1E212E; @bottom-left { content: ""; } @bottom-right { content: ""; } }
 
 :root {
-  --paper: #f5f5f5; --ink: #2d3142; --muted: #4f5d75; --soft: #5a6580; --accent: #bf4520; --link: #2e5aa8;
-  --rule: rgba(45,49,66,0.14);
-  --sans: 'Helvetica Neue', system-ui, -apple-system, Arial, sans-serif;
-  --serif: Georgia, 'Times New Roman', serif;
+  --paper: #F3EEE3; --paper-2: #E6DFCF; --navy: #1E212E; --ink: #1E212E; --muted: #4D4C48; --soft: #69655A; --accent: #F27A1A; --link: #1A5DB0;
+  --rule: #E6DFCF;
+  --sans: 'Work Sans', 'Helvetica Neue', Arial, sans-serif; --display: 'Plus Jakarta Sans', 'Work Sans', sans-serif;
+  --serif: 'Instrument Serif', Georgia, serif;
   --mono: Menlo, ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
 html { font-size: 10pt; }
+html { background: var(--paper); }
 body { font-family: var(--sans); color: var(--ink); line-height: 1.5; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
-.cover { height: 240mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
-.cover .eyebrow { font-family: var(--mono); font-size: 8pt; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
-.cover h1 { font-family: var(--serif); font-weight: 400; font-size: 52pt; line-height: 1.02; letter-spacing: -0.02em; margin: 10mm 0 6mm; border: 0; padding: 0; }
-.cover .sub { font-size: 13pt; color: var(--muted); max-width: 135mm; line-height: 1.4; }
-.cover .meta { font-family: var(--mono); font-size: 8pt; color: var(--soft); line-height: 1.9; border-top: 1px solid var(--rule); padding-top: 5mm; }
-.cover .meta b { color: var(--ink); font-weight: 600; }
+.cover { height: 297mm; width: 210mm; margin: 0; padding: 20mm 20mm 18mm; background: var(--navy); color: #F3EEE3; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+.cover img { width: 46mm; height: auto; display: block; }
+.cover .eyebrow { font-family: var(--display); font-weight: 600; font-size: 8.5pt; letter-spacing: 0.18em; text-transform: uppercase; color: #E6DFCF; margin-top: 30mm; }
+.cover h1 { font-family: var(--serif); font-weight: 400; font-size: 60pt; line-height: 1.02; letter-spacing: -0.02em; margin: 6mm 0 7mm; border: 0; padding: 0; color: #F3EEE3; }
+.cover .sub { font-size: 13.5pt; color: #E6DFCF; max-width: 135mm; line-height: 1.45; }
+.cover .meta { font-size: 8.5pt; color: #E6DFCF; line-height: 1.9; border-top: 1px solid rgba(243,238,227,0.28); padding-top: 5mm; }
+.cover .meta b { color: #F3EEE3; font-weight: 600; }
 
 h1 { font-family: var(--serif); font-weight: 400; font-size: 23pt; letter-spacing: -0.01em; line-height: 1.15; margin: 12mm 0 4mm; padding-top: 3.5mm; border-top: 1px solid var(--ink); break-after: avoid; }
 h1.chapter { break-before: page; margin-top: 0; }
-h2 { font-weight: 600; font-size: 12pt; margin: 7mm 0 2mm; break-after: avoid; }
-h3 { font-weight: 600; font-size: 10pt; margin: 5mm 0 1.5mm; break-after: avoid; }
+h2 { font-family: var(--display); font-weight: 700; font-size: 12pt; margin: 7mm 0 2mm; break-after: avoid; }
+h3 { font-family: var(--display); font-weight: 600; font-size: 10pt; margin: 5mm 0 1.5mm; break-after: avoid; }
 p { margin: 0 0 2.8mm; }
 ul, ol { margin: 0 0 3mm; padding-left: 5mm; }
 li { margin-bottom: 1.1mm; }
 strong { font-weight: 600; }
+th, .tag { font-family: var(--display); }
 a { color: var(--link); text-decoration: none; }
-code { font-family: var(--mono); font-size: 0.86em; background: rgba(45,49,66,0.06); padding: 0.2mm 1mm; border-radius: 2px; }
-pre { font-family: var(--mono); font-size: 7.6pt; line-height: 1.45; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; padding: 3mm; margin: 0 0 3mm; white-space: pre-wrap; break-inside: avoid; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--paper-2); padding: 0.2mm 1mm; border-radius: 2px; }
+pre { font-family: var(--mono); font-size: 7.6pt; line-height: 1.45; background: var(--paper-2); border: 1px solid var(--rule); border-radius: 4px; padding: 3mm; margin: 0 0 3mm; white-space: pre-wrap; break-inside: avoid; }
 pre code { background: none; padding: 0; font-size: inherit; }
 
 table { width: 100%; border-collapse: collapse; margin: 1mm 0 4.5mm; font-size: 8.6pt; line-height: 1.4; }
@@ -46,18 +56,18 @@ tr { break-inside: avoid; }
 td:last-child, th:last-child { padding-right: 0; }
 
 .lede { font-size: 11.6pt; line-height: 1.45; margin-bottom: 4mm; max-width: 160mm; }
-.note { border-left: 2px solid var(--accent); background: rgba(191,69,32,0.05); padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; break-inside: avoid; }
+.note { border-left: 2px solid var(--link); background: rgba(26,93,176,0.06); padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; break-inside: avoid; }
 .note p:last-child { margin-bottom: 0; }
-.example { border-left: 2px solid var(--muted); background: rgba(45,49,66,0.04); padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; break-inside: avoid; }
+.example { border-left: 2px solid var(--muted); background: var(--paper-2); padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; break-inside: avoid; }
 .example p:last-child { margin-bottom: 0; }
-.tag { font-family: var(--mono); font-size: 6.8pt; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); display: block; margin-bottom: 1mm; }
+.tag { font-family: var(--mono); font-size: 6.8pt; letter-spacing: 0.14em; text-transform: uppercase; color: var(--link); display: block; margin-bottom: 1mm; }
 .example .tag { color: var(--muted); }
 
 figure { margin: 2mm 0 5mm; break-inside: avoid; }
 figure svg { width: 100%; height: auto; display: block; border-radius: 4px; }
 figcaption { font-size: 8.4pt; color: var(--muted); margin-top: 1.6mm; }
 
-#TOC { break-after: page; }
+#TOC { break-after: page; padding-top: 18mm; }
 #TOC ul { list-style: none; padding-left: 0; margin: 0; }
 #TOC li { font-size: 10pt; margin-bottom: 1.8mm; }
 #TOC a { color: var(--ink); }

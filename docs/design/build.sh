@@ -17,7 +17,9 @@ python3 - "$TMP/body.html" "$TMP/doc.html" <<'PY'
 import re, sys, pathlib
 src, dst = sys.argv[1], sys.argv[2]
 html = pathlib.Path(src).read_text()
+assets = "file://" + str(pathlib.Path(".").resolve())
 html = html.replace("/*STYLE*/", pathlib.Path("style.css").read_text())
+html = html.replace("ASSETS", assets)
 def figure(m):
     page = pathlib.Path(f"diagrams/{m.group(1)}.html").read_text()
     return re.search(r"<svg.*?</svg>", page, re.S).group(0)

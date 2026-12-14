@@ -151,8 +151,9 @@ export async function createInvite(page: Page, jobId: string, who: { name: strin
   await page.goto(`/dashboard/jobs/${jobId}`);
   // w5: the invite panel is a modal dialog opened by the one "Invite" button.
   await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await page.getByLabel("Candidate name").fill(who.name);
-  await page.getByLabel("Email", { exact: true }).fill(who.email);
+  // The labels read "Candidate name (required)" and "Email (required)" since the redesign.
+  await page.getByLabel(/^Candidate name/).first().fill(who.name);
+  await page.getByLabel(/^Email/).first().fill(who.email);
   // Adjustments sit in a closed disclosure on each person's row; open it, then tick the box (by role: row buttons also say "Allow typed answers").
   if (opts.allowText !== false) {
     await page.locator("summary").filter({ hasText: /^Adjustments for / }).first().click();
@@ -226,7 +227,7 @@ export async function runInterview(page: Page, opts: { askRole?: boolean; maxAns
       break;
     }
     if (opts.stopAfter !== undefined && log.answers >= opts.stopAfter) break;
-    const part = await page.locator("ol[aria-label^='Part']").getAttribute("aria-label");
+    const part = await page.locator("[aria-label='Interview parts']").first().getAttribute("aria-label");
     if (part) log.rounds.add(part);
     const question = (await captionOf(page).innerText()).replace(/^Anna:\s*/, "");
     log.asked.push(question);

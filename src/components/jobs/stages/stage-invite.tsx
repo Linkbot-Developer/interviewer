@@ -13,6 +13,8 @@ import type { CreatedLinkData } from "../created-link";
 import { NETWORK_ERROR, type InviteRow } from "../invite-batch";
 import { asMode, MODE_OPTIONS, modeLabel, stageHeading, stageKindLine } from "./stage-plan";
 
+export const ADJUST_HINT = "Applies to the AI stages. Meeting stages are not adjusted.";
+
 /** One key per person: the row and the email both name them, so changing the email on a row never reuses another person's key. */
 export const gatedKey = (open: string, r: Pick<InviteRow, "id" | "email">) => `${open}:${r.id}:${r.email.trim().toLowerCase()}`;
 
@@ -24,7 +26,7 @@ export function FormatChoice({ jobMode, mode, onChange }: { jobMode: StageMode; 
       <p className="text-body flex flex-wrap items-center gap-x-2">
         <span>
           Format for this invitation: <strong className="font-semibold">{modeLabel(mode)}</strong>
-          {mode === jobMode && <span className="text-ink-3"> · job default</span>}
+          {mode === jobMode && <span className="text-ink-3 whitespace-nowrap"> (job default)</span>}
         </span>
         <Button type="button" size="sm" variant="quiet" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? "Done" : "Change"}
@@ -63,7 +65,7 @@ export function GatedInvite({
   const first = stages[0]!;
   const create = async (r: InviteRow): Promise<InviteResult> => {
     try {
-      const res = await inviteApplicant(jobId, { name: r.name.trim(), email: r.email.trim(), mode: "gated", stages, idempotencyKey: gatedKey(idempotencyKey, r) });
+      const res = await inviteApplicant(jobId, { name: r.name.trim(), email: r.email.trim(), mode: "gated", stages, timeFactor: r.timeFactor, allowText: r.allowText, idempotencyKey: gatedKey(idempotencyKey, r) });
       if (res.ok && res.firstLink) return { ok: true, link: res.firstLink, name: r.name.trim(), expiresAt: 0, duplicateOf: res.duplicateOf };
       return { ok: false, error: res.error ?? "The invitation could not be created." };
     } catch {
@@ -75,8 +77,8 @@ export function GatedInvite({
       <p className="text-body">
         <strong className="font-semibold">{stageHeading(1, stages.length, first.title)}</strong> · {stageKindLine(first)}. The links are created now.
       </p>
-      <AiInviteRows jobId={jobId} onCreated={onCreated} create={create} withAdjustments={false} />
-      <p className="text-caption text-ink-2">Extra time and typed answers can’t be set on a staged invitation yet.</p>
+      <AiInviteRows jobId={jobId} onCreated={onCreated} create={create} />
+      {stages.some((s) => s.kind === "meeting") && <p className="text-caption text-ink-2">{ADJUST_HINT}</p>}
       <div>
         <p className="text-callout mb-2">Locked until you advance a person</p>
         <ul className="text-caption flex flex-col gap-1 text-ink-2">

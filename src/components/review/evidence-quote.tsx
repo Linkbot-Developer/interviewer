@@ -45,7 +45,7 @@ export function EvidenceQuote({ text, verified, turnSeq, round, time }: Evidence
 export function EvidenceLegend() {
   return (
     <p className="text-caption text-ink-2">
-      <span className="said text-body">Serif text</span> is what the candidate said or typed, as the transcript has it. <span className="wash">Yellow</span> marks words the AI quoted as evidence.
+      <span className="said text-body">Serif</span>: what the candidate said. <span className="wash">Yellow</span>: quoted as evidence.
     </p>
   );
 }

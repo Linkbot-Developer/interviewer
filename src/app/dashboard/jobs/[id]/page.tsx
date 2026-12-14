@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { duplicateJob, unpublishJob } from "@/app/dashboard/actions";
 import { GuideEditor } from "@/components/guide-editor";
-import { CandidateList } from "@/components/jobs/candidate-list";
+import { CandidateList, needsYou, orderPeople } from "@/components/jobs/candidate-list";
 import { blindDecisionIds } from "@/components/jobs/blind-ids";
 import { InviteDialog } from "@/components/jobs/invite-dialog";
 import { ReviewModeSetting } from "@/components/jobs/review-mode-setting";
@@ -48,7 +48,7 @@ export default async function JobPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ published?: string; candidates?: string }>;
+  searchParams: Promise<{ published?: string; candidates?: string; show?: string }>;
 }) {
   const who = await requireRecruiter();
   const { id } = await params;
@@ -75,7 +75,12 @@ export default async function JobPage({
   const pipeline = loaded.staged;
   const staged = pipeline.length > 0;
   const plainIds = new Set(loaded.plain);
-  const listed = staged ? people.filter((p) => plainIds.has(p.id)) : people;
+  const everyone = staged ? people.filter((p) => plainIds.has(p.id)) : people;
+  // Who waits longest comes first; "Needs you" narrows to them. Everyone else follows, newest first.
+  const waitingN = everyone.filter((c) => needsYou(c, blindIds.has(c.id))).length;
+  const onlyYou = query.show === "you" && waitingN > 0;
+  const ordered = orderPeople(everyone, blindIds);
+  const listed = onlyYou ? ordered.slice(0, waitingN) : ordered;
   const shown = showAll ? listed : listed.slice(0, PREVIEW);
   const headCount = staged ? pipeline.length + listed.length : people.length;
   const stageJob = hasStages(job) ? { mode: jobStageMode(job), stages: jobStages(job)! } : undefined;
@@ -130,6 +135,16 @@ export default async function JobPage({
             ) : (
               listed.length > 0 && (
                 <div className={staged ? "mt-6" : undefined}>
+                  {everyone.length > 1 && waitingN > 0 && (
+                    <nav aria-label="Show" className="mb-4 flex flex-wrap gap-2">
+                      <Link href={`/dashboard/jobs/${job.id}#candidates-h`} aria-current={onlyYou ? undefined : "page"} className={`ui-btn ui-btn-sm ${onlyYou ? "ui-btn-quiet" : ""}`}>
+                        Everyone
+                      </Link>
+                      <Link href={`/dashboard/jobs/${job.id}?show=you#candidates-h`} aria-current={onlyYou ? "page" : undefined} className={`ui-btn ui-btn-sm ${onlyYou ? "" : "ui-btn-quiet"}`}>
+                        Needs you <span className="num">({waitingN})</span>
+                      </Link>
+                    </nav>
+                  )}
                   <CandidateList people={shown} demoIds={demoIds} blindIds={blindIds} />
                   {listed.length > shown.length && (
                     <p className="mt-3">
@@ -204,7 +219,7 @@ export default async function JobPage({
           </Section>
 
           <Section>
-            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}`.replace(/^./, (c) => c.toUpperCase())}>
+            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
               <div className="flex flex-col gap-6 pt-2">
                 {/* Only a job with stages has a format to choose; a combined job's settings are exactly as before. */}
                 {hasStages(job) && (

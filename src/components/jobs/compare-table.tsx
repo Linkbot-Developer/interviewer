@@ -59,7 +59,8 @@ export function CompareTable({ columns, rows }: { columns: Column[]; rows: Compa
   return (
     <>
       <div className="hidden min-[760px]:block">
-        <div tabIndex={0} role="region" aria-label="Comparison table, scrolls sideways" className="overflow-x-auto">
+        <p className="text-caption mb-2 text-ink-3">Scroll sideways to see every competency.</p>
+        <div tabIndex={0} role="region" aria-label="Comparison table, scrolls sideways" className="ui-fill overflow-x-auto border-r border-edge">
           <table className="text-body w-full text-left">
             <caption className="sr-only">Candidates and their scores for each competency</caption>
             <thead className="text-caption text-ink-2">
@@ -71,13 +72,13 @@ export function CompareTable({ columns, rows }: { columns: Column[]; rows: Compa
                   Decision
                 </th>
                 {columns.map((c) => (
-                  <th key={c.id} scope="col" className="min-w-36 px-3 py-3 font-medium">
+                  <th key={c.id} scope="col" className="min-w-28 px-3 py-3 font-medium">
                     {c.name}
                     <span className="block text-caption font-normal text-ink-3">weight {c.weight}</span>
                   </th>
                 ))}
                 {withAi && (
-                  <th scope="col" className="min-w-40 px-3 py-3 font-medium">
+                  <th scope="col" className="min-w-32 px-3 py-3 font-medium">
                     AI-prepared summary
                   </th>
                 )}

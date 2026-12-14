@@ -6,7 +6,7 @@ import type { CSSProperties } from "react";
  * The raw agency colour is never used directly; see `accentStyle` for the CSS variables.
  */
 
-export const DEFAULT_ACCENT = "#0f5c6e";
+export const DEFAULT_ACCENT = "#2f67e0"; // Linkbot blue-fill (wave 6 brand); white text on it is 5.08:1
 
 export type AccentTokens = {
   /** The agency value, #rrggbb (the default when the input was not a colour). */
@@ -31,8 +31,8 @@ const INK = "#171a21";
 const WHITE = "#ffffff";
 const SHEET = "#fcfcfb";
 const DESK = "#e9ecef";
-const ROOM = "#0f1217";
-const TILE = "#1a1e26";
+const ROOM = "#15182a"; // wave 6 brand: navy-2
+const TILE = "#1e212e"; // wave 6 brand: navy
 
 type Rgb = [number, number, number];
 

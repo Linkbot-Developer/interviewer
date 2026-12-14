@@ -24,11 +24,14 @@ export function createSentenceSplitter(onSentence: (sentence: string) => void) {
 
 const TTS_TIMEOUT_MS = 12_000;
 
-async function fetchSpeech(text: string): Promise<ArrayBuffer | undefined> {
+/** What the turn stream signed for one sentence: {"t":"s","q","n","sig"}. /api/tts speaks nothing without it. */
+export type SentenceAuth = { seq: number; n: number; sig: string };
+
+async function fetchSpeech(text: string, auth: SentenceAuth): Promise<ArrayBuffer | undefined> {
   const res = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, seq: auth.seq, n: auth.n, sig: auth.sig }),
     signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
   });
   return res.ok ? res.arrayBuffer() : undefined;
@@ -56,10 +59,11 @@ export class SpeechQueue {
     },
   ) {}
 
-  enqueue(text: string) {
+  /** Without `auth` (no signature from the server) the sentence is spoken by the browser's own voice, never fetched. */
+  enqueue(text: string, auth?: SentenceAuth) {
     const generation = this.generation;
     const silent = !this.opts.soundOn();
-    const audio = this.opts.serverTts && !silent ? fetchSpeech(text).catch(() => undefined) : Promise.resolve(undefined);
+    const audio = this.opts.serverTts && auth && !silent ? fetchSpeech(text, auth).catch(() => undefined) : Promise.resolve(undefined);
     this.chain = this.chain
       .then(async () => {
         if (generation !== this.generation) return;

@@ -116,7 +116,7 @@ describe("deriveAccent: input handling", () => {
   });
 
   it("reports the default accent for the default", () => {
-    expect(fromDefault.accent).toBe("#0f5c6e");
+    expect(fromDefault.accent).toBe("#2f67e0"); // the Linkbot blue-fill (wave 6 brand pass)
     expect(fromDefault.adjusted).toBe(false);
   });
 });

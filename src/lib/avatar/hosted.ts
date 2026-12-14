@@ -49,7 +49,9 @@ export class HostedAvatar implements AvatarProvider {
     video.autoplay = true;
     video.playsInline = true;
     video.muted = true; // the voice plays through the <audio> element
-    video.style.cssText = "width:100%;height:100%;object-fit:cover;display:block";
+    // contain, not cover: the Simli frame is near-square and the tile is wide, so cover cut off the head or chin.
+    // The bars beside the face show the tile's own background (bg-room-tile on the section).
+    video.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
     const audio = document.createElement("audio");
     audio.autoplay = true;
     container.replaceChildren(video, audio);

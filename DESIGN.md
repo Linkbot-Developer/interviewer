@@ -2,17 +2,17 @@
 name: Interviewer, Calm System
 description: A quiet, Apple-style system for reading what a person said: neutral canvas, one obvious action per screen, plain words, generous space; the transcript's words stay in a serif.
 colors:
-  ink: "#1d1d1f"
-  ink-2: "#515154"
-  ink-3: "#68686d"
+  ink: "#1e212e"
+  ink-2: "#4d4c48"
+  ink-3: "#625e54"
   surface: "#ffffff"
-  canvas: "#f5f5f7"
-  tint: "#ececf0"
-  tint-hover: "#e3e3e8"
-  tint-active: "#d9d9df"
-  rule: "#00000014"
-  edge: "#8a8a8f"
-  field-disabled: "#f0f0f3"
+  canvas: "#f3eee3"
+  tint: "#e6dfcf"
+  tint-hover: "#dfd7c5"
+  tint-active: "#d5ccb8"
+  rule: "#1e212e1a"
+  edge: "#85807a"
+  field-disabled: "#efeae0"
   mark: "#fbe98b"
   ok: "#1d7a46"
   ok-bg: "#edf4f0"
@@ -23,15 +23,16 @@ colors:
   info: "#0a5cb8"
   info-bg: "#ebf2f9"
   danger-fill: "#c0271b"
-  accent-default: "#0f5c6e"
-  accent-default-hover: "#105768"
-  accent-default-pressed: "#105162"
-  accent-default-on-dark: "#2e7181"
-  room: "#0f1217"
-  room-tile: "#1a1e26"
-  room-quiet: "#262b35"
-  room-quiet-hover: "#323846"
-  room-quiet-active: "#3a4150"
+  accent-default: "#2f67e0"
+  accent-default-hover: "#2d61d1"
+  accent-default-pressed: "#2b5bc1"
+  accent-default-ink: "#2e64d8"
+  accent-default-on-dark: "#2f67e0"
+  room: "#15182a"
+  room-tile: "#1e212e"
+  room-quiet: "#2a2e42"
+  room-quiet-hover: "#353a52"
+  room-quiet-active: "#3f4560"
   room-btn: "#e9ebef"
   room-btn-hover: "#ffffff"
   room-btn-active: "#d9dbe0"
@@ -42,36 +43,36 @@ colors:
   room-edge: "#8a92a1"
 typography:
   caption:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "0.8125rem"
     fontWeight: 400
     lineHeight: 1.35
     letterSpacing: "0.01em"
   body:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1rem"
     fontWeight: 400
     lineHeight: 1.5
     letterSpacing: "0"
   callout:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1.0625rem"
     fontWeight: 500
     lineHeight: 1.45
   title3:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1.25rem"
     fontWeight: 600
     lineHeight: 1.3
     letterSpacing: "-0.01em"
   title2:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1.75rem"
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: "-0.02em"
   title1:
-    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Work Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     fontSize: "2.25rem"
     fontWeight: 700
     lineHeight: 1.1
@@ -174,7 +175,7 @@ components:
 
 **Creative North Star: "The Calm Desk"**
 
-Interviewer is a reading tool before it is a workflow tool. A recruiter opens it to read what a person said and decide for themselves; a candidate opens it once, nervous, to say something to software that must not feel like a judge. Wave 5 (the owner's words: "The UI/UX is still confusing. Make it simple, more proportional, etc. Improve the overall UI/UX using the Apple design system.") turns the earlier dense reading desk into a calm one: fewer things per screen, one obvious action, whitespace instead of borders, the system font, and one agency accent used sparingly.
+Interviewer is a reading tool before it is a workflow tool. A recruiter opens it to read what a person said and decide for themselves; a candidate opens it once, nervous, to say something to software that must not feel like a judge. Wave 5 (the owner's words: "The UI/UX is still confusing. Make it simple, more proportional, etc. Improve the overall UI/UX using the Apple design system.") turns the earlier dense reading desk into a calm one: fewer things per screen, one obvious action, whitespace instead of borders, the Linkbot type (Plus Jakarta Sans headings, Work Sans text), a warm paper ground, and one agency accent used sparingly.
 
 The rules behind it, each from the Apple design principles (apple-design section 16) and kept because it answers a complaint of the owner:
 - **Purpose and simplicity (not minimalism).** Every screen has one job and at most one primary action. What is rare or advanced sits one level deeper (a disclosure, a sheet). Nothing is hidden that the user needs to act. *Reason: the owner is confused by screens that show everything at once.*
@@ -200,11 +201,11 @@ Three moods share one palette. The **recruiter surfaces** are calm and even: 16p
 A restrained palette: neutral canvas and white surfaces, near-black ink, one highlighter, four meaning colours that always travel with an icon and a word. The agency accent is not part of this palette; it is injected per agency (see "Agency accent rule").
 
 ### Neutral
-- **Ink** (#1d1d1f): body text, headings, the thumb ring of a selected segment. 16.8:1 on surface, 15.5:1 on canvas, 14.3:1 on tint.
+- **Ink** (#1E212E, Linkbot navy): body text, headings, the thumb ring of a selected segment. 16.0:1 on surface, 13.8:1 on canvas, 12.1:1 on tint.
 - **Ink 2** (#515154): secondary text, labels, AI rationale text. 7.9:1 on surface, 7.3:1 on canvas.
 - **Ink 3** (#68686d): tertiary text, captions, placeholders, disabled text. 5.5:1 on surface, 5.1:1 on canvas, 4.7:1 on tint, 4.9:1 on a disabled field. The floor for any text. (The brief proposed #6e6e73, which is 4.3:1 on tint; it was darkened so the quiet button's grey fill still reads.)
 - **Surface** (#ffffff): the white group, dialog and field fill. Legacy name `sheet`.
-- **Canvas** (#f5f5f7): the page behind the surfaces. Legacy name `desk`.
+- **Canvas** (#F3EEE3, warm paper): the page behind the surfaces. Legacy name `desk`.
 - **Tint** (#ececf0): secondary button fill, segmented track, skeleton bars. **Tint Hover** (#e3e3e8) and **Tint Active** (#d9d9df): the hover and pressed fill of the secondary button and the icon button (ink on them is 13.2:1 and 12.0:1; Ink 3 on Tint Hover is 4.3:1, so a disabled or caption text is never set on a hovered button).
 - **Rule** (rgba(0,0,0,.08)): the hairline between rows and under sticky bars. Decorative only; never the only edge of a control.
 - **Edge** (#8a8a8f): the boundary of anything you can operate: field borders, the segmented track ring. 3.4:1 on surface, 3.2:1 on canvas.
@@ -223,7 +224,7 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 - **Danger Fill** (#c0271b, white text 5.9:1; hover #a82015, press #8f1b11): the single destructive confirm. Never a resting button.
 
 ### Agency accent (injected)
-- **Accent default** (#0f5c6e, deep petrol): the fallback when an agency has not set one; white on it is 7.6:1, it is 7.0:1 as ink on the canvas, and its on-dark value is #2e7181 (3.4:1 on the room). Its hover is #105768 and its pressed fill #105162 (white 8.1:1 and 8.8:1), the same values `deriveAccent` gives. The raw agency value is never used directly: see "Agency accent rule" for the derived tokens (`--accent-fill` with `--on-accent`, `--accent-ink`, `--accent-on-dark`). The accent appears on the primary button, links, the focus ring and a selected state. Not on headings, decorative icons, borders of cards or backgrounds.
+- **Accent default** (#2F67E0, Linkbot blue): the fallback when an agency has not set one; white on it is 5.1:1. Its hover is #2d61d1; `deriveAccent` gives the pressed fill, the link ink for light grounds and the on-dark value, so every use passes AA. The raw agency value is never used directly: see "Agency accent rule" for the derived tokens (`--accent-fill` with `--on-accent`, `--accent-ink`, `--accent-on-dark`). The accent appears on the primary button, links, the focus ring and a selected state. Not on headings, decorative icons, borders of cards or backgrounds.
 
 ### Interview room
 - **Room** (#0f1217), **Room Tile** (#1a1e26), **Room Quiet** (#262b35; hover #323846, pressed #3a4150), **Room Button** (#e9ebef, the light primary button of the room; 14:1 with ink text; hover #ffffff, pressed #d9dbe0, 12.2:1 with ink), **Room Scrim** (#000000aa), **Room Warn** (#fde9b0), **Room Ink** (#f2f3f5, 16.9:1), **Room Ink 2** (#b9bec8, 10.1:1), **Room Edge** (#8a92a1, 6.0:1 on room, 5.3:1 on tile). Put `bg-room` (or `data-room`) on the room's root: Button and IconButton restyle themselves and the focus ring turns white (18.8:1).
@@ -239,7 +240,7 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 
 ## Typography
 
-**Font:** the platform UI sans: `ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif`. On Apple devices that is SF Pro, with its own optical sizing, tracking tables and legibility tuning. **Evidence font:** the platform's transitional serif: `"Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Bitstream Charter", Georgia, "Noto Serif", serif`. Both are already on every target device, so there is nothing to load and nothing to licence. (apple-design section 15: default to the system font; override only with a reason.)
+**Font:** Work Sans for the interface and body (`--font-sans`), Plus Jakarta Sans for headings (`--font-heading`, used by the title sizes), Instrument Serif held back for editorial moments (`--font-editorial`, not used on a screen yet). All three load through `next/font/google` in `src/app/layout.tsx` (self-hosted at build, no runtime request). **Evidence font:** the platform's transitional serif, unchanged: `"Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Bitstream Charter", Georgia, "Noto Serif", serif` (`--font-said`). The type scale is unchanged.
 
 ### Hierarchy (six classes, no other font sizes; sizes in rem so the user's text-size setting scales the layout)
 - **`text-caption`** (400-500, 13px/1.35, +0.01em, Ink 2 or 3): help, meta lines, timestamps, provenance. Never for anything needed to act.
@@ -264,7 +265,19 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 
 ## Layout
 
-One calm column on a canvas. `PageShell` centres the content: **narrow** 40rem (forms, login, closing, candidate pages), **reading** 46rem (review, transcript; the default), **wide** 64rem (lists, compare), with 1.5rem side padding on phones and 2rem between its children. Every page starts with `PageHeader` (title, optional "Back to X", at most one primary action at the right). Inside the dashboard the layout pads the page, so a PageShell adds none (`--shell-pad: 0`).
+**Recruiter pages fill the window** (Wave 6, owner: "make the screen full width"). The dashboard shell, its header, its setup notes and its pages have no maximum width and are never centred: they share one fluid gutter (`.ui-gutter`: 1.5rem, 2rem from 640px, 3rem from 1024px), so every edge lines up at every window size. A line of text is not the width of the window, though, so only running text and forms keep a measure, always aligned left. The extra width is used for more columns and denser rows, never for thinner stretched rows. *Reason (apple-design 16, flexibility and craft): the layout adapts to the window instead of floating in it, and nothing is stretched past what the eye can follow.*
+
+| Width | Value | Where |
+|---|---|---|
+| Shell, header, setup notes, lists, tables, pipeline, queue, compare | none (the window, inside the gutter) | all recruiter pages (`PageShell width="fill"`, the default) |
+| Running text (`.ui-measure-prose`) | 46rem, left | job description, help paragraphs |
+| Form (`.ui-measure-form`) | 40rem, left | settings, new job, add person |
+| Card grid (`.ui-tiles`) | columns of 20rem or more, as many as fit | job cards, summaries |
+| Two columns (`.ui-split`) | from 64rem: 3fr and 2fr | dashboard: queue and jobs |
+| Main and aside (`.ui-main-aside`, `.ui-sticky`) | from 80rem: main and a 20 to 24rem aside, the aside sticky under the 3.25rem app bar | review: transcript and rating and decision |
+| Candidate side (outside `.ui-app`) | centred 40rem column (`PageShell width="narrow"`) | login, lobby, closing, interview pages |
+
+Every page starts with `PageHeader` (title, optional "Back to X", at most one primary action at the right), with 2rem between regions.
 
 Spacing is one scale in rem: `--space-1..8` = 4, 8, 12, 16, 24, 32, 48, 64px (Tailwind steps 1 2 3 4 6 8 12 16). Within a group use 1 to 3; between groups 5 to 6; between page regions 6 to 8. More space above a heading than below it. *Reason (apple-design 16, craft): every spacing value is a deliberate choice from one list.*
 
@@ -409,7 +422,7 @@ The accent constants in `accent.ts` (surface #fcfcfb, canvas #e9ecef) stay conse
 
 | Accent | Fill (adjusted?) | On-colour on fill | Ink (text on surface) | On-dark (room) | Raw accent as text on surface (old) |
 |---|---|---|---|---|---|
-| #0f5c6e (default) | same | white 7.56 | #0f5c6e 7.37 | #2e7181 3.39 | 7.37 |
+| #2F67E0 (default) | #2d61d1 hover | white 5.08 | see deriveAccent | #2f67e0 | see deriveAccent |
 | #2f5bea | same | white 5.52 | #2f5bea 5.38 | #2f5bea 3.40 | 5.38 |
 | #f5d90a (yellow) | same | ink 12.28 | #766c17 5.21 | #f5d90a 13.23 | **1.38** |
 | #1a1a1a (near-black) | same | white 17.40 | #1a1a1a 16.95 | #6a6a6a 3.47 | 16.95 (on the room **1.08**) |

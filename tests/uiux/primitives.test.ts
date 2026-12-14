@@ -226,7 +226,9 @@ describe("ListRow", () => {
   it("with a href and no actions the whole row is the link", () => {
     const out = html(h("ul", null, h(ListRow, { href: "/dashboard/candidates/c1", ariaLabel: "Review Priya Raman", primary: "Priya Raman", secondary: "Backend engineer" })));
     expect(out).toMatch(/<li><a [^>]*href="\/dashboard\/candidates\/c1"/);
-    expect(out).toContain('aria-label="Review Priya Raman"');
+    // Wave 6: the whole-row link has no aria-label. axe "label-content-name-mismatch" (WCAG 2.5.3) flagged a name that began
+    // with "Review" while the visible text begins with the person's name; the row text now names the link.
+    expect(out).not.toContain("aria-label=");
     expect(out.match(/<a /g)).toHaveLength(1);
     expect(out).toContain("Backend engineer");
   });

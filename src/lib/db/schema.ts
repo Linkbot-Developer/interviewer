@@ -10,9 +10,9 @@ const ts = (name: string) => integer(name, { mode: "timestamp_ms" });
 
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
-  agencyName: text("agency_name").notNull().default("Your agency"),
+  agencyName: text("agency_name").notNull().default("Linkbot"),
   logo: text("logo"), // data URL (png/jpeg/webp), size-limited on upload
-  accentColor: text("accent_color").notNull().default("#2f5bea"),
+  accentColor: text("accent_color").notNull().default("#2F67E0"),
   retentionDays: integer("retention_days").notNull().default(30),
   /** Email address, phone number or URL candidates use for data requests. Shown in the lobby and closing screen. */
   privacyContact: text("privacy_contact"),

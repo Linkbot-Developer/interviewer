@@ -62,9 +62,12 @@ export function rejectConsequence(name: string, laterStages: number): string {
 export const INTERRUPTED_REASONS = ["connection_lost", "time_limit"] as const;
 export const isInterrupted = (endedReason: string | null | undefined): boolean => Boolean(endedReason && (INTERRUPTED_REASONS as readonly string[]).includes(endedReason));
 
-/** A stage's date window in the reader's own time zone, with the zone named. Client-side only (uses the browser zone). */
-export function windowText(w: { openAt: number; closeAt: number }, locale?: string): string {
-  const day = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-  const end = new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZoneName: "short" });
+/**
+ * A stage's date window as text. The locale is fixed (en-GB) and the zone is passed in, so the same instant reads the same on
+ * the server and in the browser. With no zone it is UTC, which is what the server can say truthfully; the browser swaps in its own zone after load.
+ */
+export function windowText(w: { openAt: number; closeAt: number }, timeZone = "UTC"): string {
+  const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone });
+  const end = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone });
   return `${day.format(w.openAt)} to ${end.format(w.closeAt)}`;
 }

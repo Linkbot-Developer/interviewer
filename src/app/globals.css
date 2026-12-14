@@ -12,17 +12,18 @@
 
 @theme {
   /* Surfaces and text (contrast table in reports/w5-f1.md). */
-  --color-canvas: #f5f5f7;
+  /* Wave 6 brand pass (.mission/BRAND-LINKBOT.md): the Linkbot warm paper ground and navy ink. */
+  --color-canvas: #f3eee3; /* paper */
   --color-surface: #ffffff;
-  --color-tint: #ececf0; /* secondary button, segmented track */
-  --color-ink: #1d1d1f;
-  --color-ink-2: #515154;
-  --color-ink-3: #68686d;
+  --color-tint: #e6dfcf; /* secondary button, segmented track (paper-2) */
+  --color-ink: #1e212e; /* navy */
+  --color-ink-2: #4d4c48;
+  --color-ink-3: #625e54;
   --color-sheet: #ffffff; /* = surface (Wave 3 name) */
-  --color-desk: #f5f5f7; /* = canvas (Wave 3 name) */
-  --color-rule: rgb(0 0 0 / 0.08); /* decorative hairlines only */
-  --color-edge: #8a8a8f; /* the boundary of anything you can operate (3:1 on surface and canvas) */
-  --color-field-disabled: #f0f0f3;
+  --color-desk: #f3eee3; /* = canvas (Wave 3 name) */
+  --color-rule: rgb(30 33 46 / 0.1); /* decorative hairlines only */
+  --color-edge: #85807a; /* the boundary of anything you can operate (3:1 on surface and canvas) */
+  --color-field-disabled: #efeae0;
   --color-mark: #fbe98b; /* evidence wash: words the AI quoted, nothing else */
 
   /* Status: text colour plus a tint at about 8% (solid, computed on white). Always an icon and a word. */
@@ -37,11 +38,11 @@
   --color-danger: #c0271b;
 
   /* Interview room: unchanged values; restyled with the same radii and spacing. */
-  --color-room: #0f1217;
-  --color-room-tile: #1a1e26;
-  --color-room-quiet: #262b35;
-  --color-room-quiet-hover: #323846;
-  --color-room-quiet-active: #3a4150;
+  --color-room: #15182a; /* navy-2 */
+  --color-room-tile: #1e212e; /* navy */
+  --color-room-quiet: #2a2e42;
+  --color-room-quiet-hover: #353a52;
+  --color-room-quiet-active: #3f4560;
   --color-room-scrim: #000000aa;
   --color-room-warn: #fde9b0;
   --color-room-ink: #f2f3f5;
@@ -57,7 +58,11 @@
   --radius-meter: 999px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  /* Fonts (next/font in layout.tsx sets --font-ui, --font-display, --font-serif): Work Sans for the UI and body,
+     Plus Jakarta Sans for headings, Instrument Serif for rare editorial lines. System stack as the fallback. */
+  --font-sans: var(--font-ui), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: var(--font-display), var(--font-ui), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-editorial: var(--font-serif), Georgia, "Times New Roman", serif;
   --font-said: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Bitstream Charter", Georgia, "Noto Serif", serif;
 }
 
@@ -70,12 +75,13 @@
 }
 
 :root {
-  --accent-fill: #0f5c6e;
-  --accent-hover: #105768;
-  --accent-pressed: #105162;
+  /* deriveAccent("#2F67E0"), the Linkbot default (accent.ts DEFAULT_ACCENT) */
+  --accent-fill: #2f67e0;
+  --accent-hover: #2d61d1;
+  --accent-pressed: #2b5bc1;
   --on-accent: #ffffff;
-  --accent-ink: #0f5c6e;
-  --accent-on-dark: #2e7181;
+  --accent-ink: #2e64d8;
+  --accent-on-dark: #2f67e0;
 
   /* Spacing, 4-pt base in rem. Nothing else in new styles. */
   --space-1: 0.25rem;
@@ -87,10 +93,13 @@
   --space-7: 3rem;
   --space-8: 4rem;
 
-  /* Content widths and control heights. */
+  /* Content widths and control heights. The recruiter shell has NO maximum width: it fills the window.
+     Only running text (--measure-reading) and forms (--measure-narrow) keep a readable measure, left-aligned.
+     The candidate side keeps its centred 40rem column (--measure-narrow). */
   --measure-narrow: 40rem;
   --measure-reading: 46rem;
-  --measure-wide: 64rem;
+  --bar-h: 3.25rem; /* height of the sticky app bar: sticky columns sit below it */
+  --split-aside: 24rem; /* the fixed side of .ui-main-aside: the review's rating and decision column */
   --control-h: 2.75rem; /* 44px: touch, candidate side, phones */
   --control-h-compact: 2.25rem; /* 36px: recruiter desktop tables and toolbars only */
 
@@ -206,18 +215,21 @@ body:has(dialog[open]) {
     font-weight: 500;
   }
   .text-title3 {
+    font-family: var(--font-heading);
     font-size: 1.25rem;
     line-height: 1.3;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
   .text-title2 {
+    font-family: var(--font-heading);
     font-size: 1.75rem;
     line-height: 1.2;
     font-weight: 600;
     letter-spacing: -0.02em;
   }
   .text-title1 {
+    font-family: var(--font-heading);
     font-size: 2.25rem;
     line-height: 1.1;
     font-weight: 700;
@@ -248,10 +260,10 @@ body:has(dialog[open]) {
     transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   }
   .ui-btn:hover {
-    background: #e3e3e8;
+    background: #dfd7c5;
   }
   .ui-btn:active {
-    background: #d9d9df;
+    background: #d5ccb8;
     transform: scale(0.97);
     transition-duration: 100ms;
   }
@@ -346,10 +358,10 @@ body:has(dialog[open]) {
     transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   }
   .ui-icon-btn:hover {
-    background: #e3e3e8;
+    background: #dfd7c5;
   }
   .ui-icon-btn:active {
-    background: #d9d9df;
+    background: #d5ccb8;
     transform: scale(0.97);
     transition-duration: 100ms;
   }
@@ -895,14 +907,94 @@ body:has(dialog[open]) {
     margin-inline: auto;
     padding-inline: var(--shell-pad, var(--space-5));
   }
+  /* Outside the recruiter app (the candidate side) PageShell is still one centred column. */
   .ui-shell-narrow {
     max-width: calc(var(--measure-narrow) + 2 * var(--shell-pad, var(--space-5)));
   }
   .ui-shell-reading {
     max-width: calc(var(--measure-reading) + 2 * var(--shell-pad, var(--space-5)));
   }
-  .ui-shell-wide {
-    max-width: calc(var(--measure-wide) + 2 * var(--shell-pad, var(--space-5)));
+  .ui-shell-wide,
+  .ui-shell-fill {
+    max-width: none;
+  }
+  /* Inside the recruiter app (.ui-app, the dashboard layout) the shell fills the window: no widths, no centring.
+     A "narrow" or "reading" shell is a left-aligned measure, never a floating centred column. */
+  .ui-app .ui-shell {
+    margin-inline: 0;
+  }
+  .ui-app .ui-shell-reading,
+  .ui-app .ui-shell-wide,
+  .ui-app .ui-shell-fill {
+    max-width: none;
+  }
+
+  /* The page edges. Header, setup notes and main all use this one class, so they align: 1.5rem, 2rem from
+     640px, 3rem from 1024px. The window is the only maximum. */
+  .ui-gutter {
+    padding-inline: var(--space-5);
+  }
+  @media (min-width: 40rem) {
+    .ui-gutter {
+      padding-inline: var(--space-6);
+    }
+  }
+  @media (min-width: 64rem) {
+    .ui-gutter {
+      padding-inline: var(--space-7);
+    }
+  }
+
+  /* Width helpers. Fill the width well (columns, denser rows); keep a measure only for text and forms. */
+  .ui-fill {
+    width: 100%;
+    min-width: 0;
+  }
+  .ui-measure-prose {
+    max-width: var(--measure-reading);
+  }
+  .ui-measure-form {
+    max-width: var(--measure-narrow);
+  }
+  /* A grid of cards (job cards, summaries): as many columns of at least 20rem as fit. */
+  .ui-tiles {
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  }
+  /* Two columns from 64rem (queue | jobs): 3 parts and 2 parts; one column below. */
+  .ui-split {
+    display: grid;
+    gap: var(--space-6);
+    align-items: start;
+    min-width: 0;
+  }
+  @media (min-width: 64rem) {
+    .ui-split {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    }
+  }
+  /* Main column plus a fixed side column from 80rem (transcript | rating and decision); one column below. */
+  .ui-main-aside {
+    display: grid;
+    gap: var(--space-6);
+    align-items: start;
+    min-width: 0;
+  }
+  @media (min-width: 80rem) {
+    .ui-main-aside {
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, var(--split-aside));
+    }
+  }
+  /* A column that stays in view under the sticky bar while the main column scrolls (from 80rem only). */
+  @media (min-width: 80rem) {
+    .ui-sticky {
+      position: sticky;
+      top: calc(var(--bar-h) + var(--space-4));
+      max-height: calc(100dvh - var(--bar-h) - var(--space-6));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
   }
 
   /* PageHeader: back link, title2 and at most one primary action. */
@@ -939,7 +1031,7 @@ body:has(dialog[open]) {
     position: sticky;
     top: 0;
     z-index: 30;
-    background: rgb(255 255 255 / 0.72);
+    background: rgb(243 238 227 / 0.78);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     backdrop-filter: blur(20px) saturate(180%);
     box-shadow: 0 1px 0 var(--color-rule);
@@ -949,7 +1041,7 @@ body:has(dialog[open]) {
     bottom: 0;
     z-index: 20;
     margin-top: var(--space-6);
-    background: rgb(255 255 255 / 0.72);
+    background: rgb(243 238 227 / 0.78);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     backdrop-filter: blur(20px) saturate(180%);
     box-shadow: 0 -1px 0 var(--color-rule);
@@ -961,8 +1053,6 @@ body:has(dialog[open]) {
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
-    max-width: var(--measure-wide);
-    margin-inline: auto;
     padding: var(--space-3) var(--space-5);
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1046,13 +1136,13 @@ body:has(dialog[open]) {
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-4);
-    padding: var(--space-5) var(--space-5) var(--space-3);
+    padding: var(--space-5) var(--space-5) var(--space-4);
   }
   .ui-dialog-body {
     flex: 1 1 auto;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 var(--space-5) var(--space-5);
+    padding: var(--space-2) var(--space-5) var(--space-5);
   }
   .ui-dialog-foot {
     display: flex;

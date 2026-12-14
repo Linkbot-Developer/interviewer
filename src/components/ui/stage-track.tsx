@@ -16,7 +16,8 @@ const SHAPE: Record<TrackState, ReactNode> = {
   current: (
     <>
       <circle cx="10" cy="10" r="8" />
-      <circle cx="10" cy="10" r="3" fill="currentColor" />
+      {/* A half-filled disc reads as progress under way; a centre dot read as a radio button. */}
+      <path d="M10 2a8 8 0 0 1 0 16z" fill="currentColor" />
     </>
   ),
   upcoming: <circle cx="10" cy="10" r="8" />,

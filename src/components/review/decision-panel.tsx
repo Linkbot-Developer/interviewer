@@ -101,17 +101,17 @@ export function DecisionControls({
   const reason = canDecide ? null : "You can decide once the interview has finished.";
 
   return (
-    <div id="decision" tabIndex={-1} className="ui-actionbar scroll-mt-4 outline-none" role="region" aria-label="Decision">
-      <div className="ui-actionbar-inner">
+    <div id="decision" tabIndex={-1} className="ui-actionbar scroll-mt-4 border-t border-edge bg-sheet! backdrop-blur-none! outline-none" role="region" aria-label="Decision">
+      <div className="ui-actionbar-inner flex-col items-stretch! gap-2! py-2! sm:flex-row sm:items-center!">
         <div className="min-w-0">
-          <p role="status" className="text-body font-medium">
+          <p role="status" className="text-caption truncate font-medium sm:text-body sm:whitespace-normal">
             {idle}
           </p>
           {reason && <Help id="decide-why">{reason}</Help>}
           {error && <FieldError live>Could not save the decision. Check your connection and try again.</FieldError>}
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Choose a decision" className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-3">
+          <div role="group" aria-label="Choose a decision" className="grid flex-1 grid-cols-3 gap-2 sm:flex sm:flex-none">
             {(["shortlist", "hold", "reject"] as const).map((d) => (
               <Button
                 key={d}
@@ -120,7 +120,7 @@ export function DecisionControls({
                 disabled={!canDecide}
                 describedBy={reason ? "decide-why" : undefined}
                 onClick={() => choose(d)}
-                className="min-w-24 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-white aria-pressed:hover:bg-ink"
+                className="min-w-0 sm:min-w-24 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-white aria-pressed:hover:bg-ink"
               >
                 {current === d && <Icon name="check" size={16} />}
                 {d === "shortlist" ? "Shortlist" : d === "hold" ? "Hold" : "Reject"}
@@ -132,7 +132,7 @@ export function DecisionControls({
               Undo
             </Button>
           )}
-          {current && (
+          {current && undoTo === undefined && (
             <Button type="button" variant="quiet" onClick={() => apply(null, current, (at) => `Decision cleared at ${at}.`, true)}>
               Clear decision
             </Button>

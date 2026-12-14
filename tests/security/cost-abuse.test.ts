@@ -26,6 +26,7 @@ import { jobs, turns } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
+import { signSentence } from "@/lib/voice/sentence";
 
 let db: Db;
 let candidateId = "";
@@ -34,6 +35,7 @@ const jobIn = { title: "Backend Engineer", description: "Build services.", senio
 const LONG = "The quick brown fox explains our deployment process in considerable detail. ".repeat(16).slice(0, 1190); // < 1200
 
 beforeAll(async () => {
+  process.env.SESSION_SECRET = "cost-abuse-test-secret-0123456789abcdef"; // sentences can only be signed with a usable secret
   process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key"; // capabilities().serverTts/serverStt become true; provider calls are mocked
   db = await openDb(":memory:");
   (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db);
@@ -52,14 +54,21 @@ describe("/api/tts is not a general-purpose speech service (CWE-770, LLM10)", ()
   it("does not synthesise text the interviewer never said", async () => {
     const { POST } = await import("@/app/api/tts/route");
     spoken.calls = 0;
-    const res = await POST(jsonReq({ text: "Read this attacker-chosen paragraph aloud in a natural voice, please." }));
+    // Even with a well-formed request (turn, index and a signature) the text must be one the server signed.
+    const res = await POST(jsonReq({ text: "Read this attacker-chosen paragraph aloud in a natural voice, please.", seq: 1, n: 0, sig: "forged-signature" }));
     expect(spoken.calls, `status ${res.status}; arbitrary text reached the paid TTS provider`).toBe(0);
   });
 
   it("caps the total characters one interview can synthesise (150 calls x ~1,190 chars attempted)", async () => {
     const { POST } = await import("@/app/api/tts/route");
     spoken.calls = 0; spoken.chars = 0;
-    for (let i = 0; i < 150; i++) await POST(jsonReq({ text: LONG }));
+    // Each request carries a signature the server really issued, so only the character budget can stop them.
+    for (let i = 0; i < 150; i++) {
+      const sig = signSentence({ candidateId, seq: 1, n: i, text: LONG });
+      expect(sig, "a signature must be issued so this test exercises the budget").toBeTruthy();
+      await POST(jsonReq({ text: LONG, seq: 1, n: i, sig }));
+    }
+    expect(spoken.chars, "the signed sentences must reach the provider until the budget stops them").toBeGreaterThan(0);
     expect(spoken.chars, `synthesised ${spoken.chars} characters from one session`).toBeLessThanOrEqual(100_000);
   });
 });

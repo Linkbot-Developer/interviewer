@@ -17,13 +17,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const db = await getDb();
   const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
   const accent = cfg?.accentColor ?? DEFAULT_ACCENT;
-  const agency = cfg?.agencyName ?? "Interviewer";
+  const agency = cfg?.agencyName ?? "Linkbot";
   const account = who.name ? `${who.name} (${who.email})` : who.email;
 
   return (
     <div
       style={accentStyle(accent)}
-      className="min-h-dvh"
+      className="ui-app min-h-dvh"
     >
       <a
         href="#content"
@@ -32,14 +32,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
         Skip to content
       </a>
       <header className="ui-bar">
-        <div className="mx-auto flex w-full max-w-[67rem] flex-wrap items-center gap-x-6 px-6 py-1">
+        <div className="ui-gutter flex w-full flex-wrap items-center gap-x-6 py-1">
           <Link href="/dashboard" className="text-callout flex min-h-11 items-center font-semibold">
-            {cfg?.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={cfg.logo} alt={agency} width={120} height={28} className="h-7 w-auto max-w-[120px] object-contain" />
-            ) : (
-              agency
-            )}
+            {/* The uploaded logo, else the Linkbot wordmark (navy, for the paper ground); the alt text is the agency name. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={cfg?.logo ?? "/brand/logo-navy.webp"} alt={agency} width={cfg?.logo ? 120 : 84} height={28} className="h-7 w-auto max-w-[120px] object-contain" />
           </Link>
           <MainNav />
           <form action={logout} className="ml-auto">
@@ -49,11 +46,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </form>
         </div>
       </header>
-      <div className="mx-auto w-full max-w-[67rem] px-6 empty:hidden">
+      <div className="ui-gutter w-full empty:hidden">
         <SetupNotes {...setupInput(cfg?.privacyContact)} />
       </div>
       {/* The layout pads the page, so a PageShell inside it adds none (--shell-pad). */}
-      <main id="content" style={{ "--shell-pad": "0px" } as React.CSSProperties} className="mx-auto w-full max-w-[67rem] px-6 pt-6 pb-24">
+      <main id="content" style={{ "--shell-pad": "0px" } as React.CSSProperties} className="ui-gutter w-full pt-6 pb-24">
         {children}
       </main>
     </div>

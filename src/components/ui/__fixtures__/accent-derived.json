@@ -7,7 +7,7 @@
   "on_ratio": 7.56,
   "best_on_raw": 7.56,
   "ink": "#0f5c6e",
-  "on_dark": "#2e7181"
+  "on_dark": "#337484"
  },
  "#2f5bea": {
   "accent": "#2f5bea",
@@ -17,7 +17,7 @@
   "on_ratio": 5.52,
   "best_on_raw": 5.52,
   "ink": "#2f5bea",
-  "on_dark": "#2f5bea"
+  "on_dark": "#3560eb"
  },
  "#f5d90a": {
   "accent": "#f5d90a",
@@ -37,7 +37,7 @@
   "on_ratio": 17.4,
   "best_on_raw": 17.4,
   "ink": "#1a1a1a",
-  "on_dark": "#6a6a6a"
+  "on_dark": "#6c6c6c"
  },
  "#0d9488": {
   "accent": "#0d9488",

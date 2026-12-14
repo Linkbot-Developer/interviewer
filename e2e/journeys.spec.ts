@@ -41,7 +41,7 @@ test("J1 recruiter logs in, creates, edits, drafts and publishes a job", async (
 
   // Wrong password rejected.
   await login(page, "not-the-password");
-  await expect(page.locator("form p[role='alert']")).toHaveText("Email or password is incorrect.");
+  await expect(page.getByRole("alert").filter({ hasText: "Email or password is incorrect." })).toHaveText("Email or password is incorrect.");
   await expect(page).toHaveURL(/\/login$/);
 
   // Right one accepted.
@@ -224,7 +224,8 @@ test("J6 review page: header, scores with quotes, transcript search, shortlist a
     if (scored) expect(await block.locator("blockquote").count(), `"${name}" has a score but no quote`).toBeGreaterThan(0);
   }
 
-  // Transcript search filters turns.
+  // Transcript search filters turns. The transcript is collapsed for a recruiter until opened.
+  await page.locator("summary").filter({ hasText: /^Transcript/ }).first().click();
   const search = page.getByLabel("Search the transcript");
   const status = page.getByRole("status").filter({ hasText: /turns/ });
   const total = Number((await status.innerText()).match(/(\d+) turns/)![1]);

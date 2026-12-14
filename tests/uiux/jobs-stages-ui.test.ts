@@ -7,7 +7,7 @@ import { InviteDialog } from "@/components/jobs/invite-dialog";
 import { PipelineList } from "@/components/jobs/stages/pipeline-list";
 import { gatedKey } from "@/components/jobs/stages/stage-invite";
 import { scheduleKey } from "@/components/jobs/stages/stage-schedule";
-import { StageEditor } from "@/components/jobs/stages/stage-editor";
+import { RoundStagePick, StageEditor } from "@/components/jobs/stages/stage-editor";
 import { stagePresets } from "@/components/jobs/stages/stage-plan";
 import { NewJobForm } from "@/components/new-job-form";
 import type { Guide } from "@/lib/guide/schema";
@@ -76,7 +76,9 @@ describe("invite dialog: combined regression and staged format", () => {
     expect(out).toContain("Only the Stage 1 link is created now.");
     expect(out).toContain("Locked until you advance a person");
     expect(out).toContain("Stage 2 of 3: Deep dive");
-    expect(out).not.toContain("Adjustments for");
+    expect(out).toContain("Adjustments for");
+    expect(out).toContain("Applies to the AI stages. Meeting stages are not adjusted.");
+    expect(out).not.toContain("can’t be set on a staged invitation");
   });
   it("a scheduled job asks for a date and time for every stage and explains the next links", () => {
     const out = html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "scheduled", stages } }));
@@ -101,12 +103,16 @@ describe("invite dialog: combined regression and staged format", () => {
     expect(gatedKey("open", { id: "r2", email: "a@x.com" })).not.toBe(a);
     // the scheduled form moves its key on after a success and when the email changes
     const src = read("src/components/jobs/stages/stage-schedule.tsx");
-    expect(src).toMatch(/setSeq\(\(n\) => n \+ 1\);\s*setName\(""\)/);
+    expect(src).toMatch(/setSeq\(\(n\) => n \+ 1\);\s*setTimeFactor\(100\);\s*setAllowText\(false\);\s*setName\(""\)/);
     expect(src).toMatch(/setEmail\(e\.target\.value\); setSeq/);
   });
-  it("says why a gated invitation has no adjustments", () => {
-    const out = html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "gated", stages } }));
-    expect(out).toContain("can’t be set on a staged invitation yet");
+  it("sends extra time and typed answers in the staged invite calls, and offers them when scheduling", () => {
+    expect(read("src/components/jobs/stages/stage-invite.tsx")).toContain("timeFactor: r.timeFactor, allowText: r.allowText");
+    expect(read("src/components/jobs/stages/stage-schedule.tsx")).toContain("timeZone: tz, timeFactor, allowText");
+    const sched = html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "scheduled", stages } }));
+    expect(sched).toContain("Adjustments");
+    const ai = stages.slice(0, 2);
+    expect(html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "gated", stages: ai } }))).not.toContain("Meeting stages are not adjusted");
   });
   it("keeps the pipeline row action at the default control size", () => {
     expect(read("src/components/jobs/stages/pipeline-list.tsx")).not.toMatch(/aria-label=\{`\$\{action\.label\}[^>]*size="sm"|size="sm"[^>]*aria-label=\{`\$\{action\.label\}/);
@@ -155,10 +161,19 @@ describe("pipeline", () => {
 describe("stage editor", () => {
   it("lists every round with a stage select, no dragging, and one issues note at most", () => {
     const out = html(h(StageEditor, { guide, mode: "gated", stages, onChange: () => undefined }));
-    for (let k = 0; k < guide.rounds.length; k++) expect(out).toContain(`id="round-stage-${k}"`);
+    // one list: the editor itself no longer repeats the rounds; each round row carries its own stage select
+    expect(out).not.toContain('id="round-stage-0"');
+    expect(out).not.toContain("Which stage runs each round");
     expect(out).not.toContain("draggable");
     expect(out.match(/Fix these before publishing/g)?.length ?? 0).toBeLessThanOrEqual(1);
-    expect(out).toContain("Which stage runs each round");
+    const pick = html(h(RoundStagePick, { guide, stages, roundId: "r3", index: 2, onChange: () => undefined }));
+    expect(pick).toContain('id="round-stage-2"');
+    expect(pick).toMatch(/<option value="1" selected[^>]*>Stage 2: Deep dive/);
+  });
+  it("keeps the chosen preset's name instead of Custom", () => {
+    const p = stagePresets(guide)[0]!;
+    const out = html(h(StageEditor, { guide, mode: "gated", stages: p.stages, onChange: () => undefined }));
+    expect(out).toMatch(new RegExp(`value="${p.id}"[^>]*checked|checked[^>]*value="${p.id}"`));
   });
   it("offers the server's presets plus Custom", () => {
     const out = html(h(StageEditor, { guide, mode: "gated", stages, onChange: () => undefined }));

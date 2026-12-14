@@ -1,4 +1,4 @@
-export const DEFAULT_ACCENT = "#2f5bea";
+export const DEFAULT_ACCENT = "#2F67E0";
 
 export function normalizeHex(input: string): string | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(input.trim());

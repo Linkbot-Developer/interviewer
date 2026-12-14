@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { sendNextLink } from "@/app/dashboard/stages/actions";
 import { Button } from "@/components/ui/button";
 import { DialogSheet } from "@/components/ui/dialog-sheet";
@@ -107,7 +107,7 @@ export function NextLinkSheet({ open, onClose, name, next, canInvite }: { open: 
           </p>
           {next.window && (
             <p className="text-body text-ink-2">
-              Planned for <span className="num" suppressHydrationWarning>{windowText(next.window)}</span>. Reschedule it from the pipeline if that needs to change.
+              Planned for <WindowInOwnZone window={next.window} />. Reschedule it from the pipeline if that needs to change.
             </p>
           )}
           {error && <FieldError live>{error}</FieldError>}
@@ -115,6 +115,13 @@ export function NextLinkSheet({ open, onClose, name, next, canInvite }: { open: 
       )}
     </DialogSheet>
   );
+}
+
+/** The window in UTC on the first render (same on server and client), then in the reader's own zone once the browser has loaded. */
+function WindowInOwnZone({ window: w }: { window: { openAt: number; closeAt: number } }) {
+  const [text, setText] = useState(() => windowText(w));
+  useEffect(() => setText(windowText(w, Intl.DateTimeFormat().resolvedOptions().timeZone)), [w.openAt, w.closeAt]);
+  return <span className="num">{text}</span>;
 }
 
 /** The quiet "Send link" button for a stage that was advanced but whose link is not made yet. */

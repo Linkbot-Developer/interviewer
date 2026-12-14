@@ -1,5 +1,5 @@
-import { HostedAvatar } from "./hosted";
 import { LocalAvatar } from "./local";
+import { ProgressiveAvatar } from "./progressive";
 import type { AvatarDeps, AvatarProvider } from "./types";
 
 export type { AvatarProvider, AvatarState } from "./types";
@@ -22,18 +22,9 @@ export async function mountAvatar(
   };
   if (kind !== "hosted") return useLocal();
 
-  const hosted = new HostedAvatar(deps);
-  try {
-    await hosted.mount(container);
-  } catch {
-    hosted.destroy();
-    const local = await useLocal();
-    onFallback(local);
-    return local;
-  }
-  hosted.onLost = () => {
-    hosted.destroy();
-    void useLocal().then(onFallback);
-  };
-  return hosted;
+  // The portrait is on screen and ready to speak at once; the hosted avatar connects behind it and takes over when live.
+  const avatar = new ProgressiveAvatar(deps);
+  avatar.onFallback = () => onFallback(avatar);
+  await avatar.mount(container);
+  return avatar;
 }

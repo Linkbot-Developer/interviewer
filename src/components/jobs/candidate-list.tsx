@@ -34,7 +34,7 @@ function endNote(c: Candidate): string | null {
  * link, typed answers and adjustments for an unused AI link, reopen for a lost connection. No AI band or
  * score is shown here; a reviewer reads those on the candidate page, under the job's review mode.
  */
-function CandidateRow({ c, demo, blind }: { c: Candidate; demo: boolean; blind: boolean }) {
+function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean; blind: boolean; primary: boolean }) {
   const status = inviteStatus(c);
   const deleted = Boolean(c.deletedAt);
   const lost = status === "completed" && c.endedReason === "connection_lost";
@@ -95,7 +95,7 @@ function CandidateRow({ c, demo, blind }: { c: Candidate; demo: boolean; blind: 
               <LinkButton
                 href={`/dashboard/candidates/${c.id}`}
                 size="sm"
-                variant={status === "completed" && !decided ? "primary" : "default"}
+                variant={primary ? "primary" : "default"}
                 aria-label={label(status === "completed" ? (decided ? "View" : "Review") : status === "started" ? "View progress for" : "View")}
               >
                 {status === "completed" ? (decided ? "View" : "Review") : status === "started" ? "View progress" : "View"}
@@ -103,10 +103,11 @@ function CandidateRow({ c, demo, blind }: { c: Candidate; demo: boolean; blind: 
             )}
             {lost && c.kind !== "meeting" && !decided && <ReopenInterview candidateId={c.id} />}
             {(status === "invited" || status === "expired") && <RegenerateLink candidateId={c.id} />}
-            {status === "invited" && c.kind !== "meeting" && (
+            {/* Once allowed, "Typed answers allowed" and Adjust above already say so and undo it: no second copy here. */}
+            {status === "invited" && c.kind !== "meeting" && !c.allowText && (
               <form action={setAllowText.bind(null, c.id, !c.allowText)}>
-                <Button size="sm" variant="quiet" aria-label={`${c.allowText ? "Typed answers: allowed (undo)" : "Allow typed answers"} for ${c.name}`}>
-                  {c.allowText ? "Typed answers: allowed (undo)" : "Allow typed answers"}
+                <Button size="sm" variant="quiet" aria-label={`Allow typed answers for ${c.name}`}>
+                  Allow typed answers
                 </Button>
               </form>
             )}
@@ -117,11 +118,23 @@ function CandidateRow({ c, demo, blind }: { c: Candidate; demo: boolean; blind: 
   );
 }
 
+/** Waiting for a decision from this viewer: finished, not deleted, and (for a blind rater) always. */
+export const needsYou = (c: Candidate, blind: boolean) => !c.deletedAt && inviteStatus(c) === "completed" && (c.decision === null || blind);
+
+/** Needs-you first, longest waiting first; then everyone else, newest first. The input is newest first. */
+export function orderPeople(people: Candidate[], blindIds: ReadonlySet<string>): Candidate[] {
+  const wait = people.filter((c) => needsYou(c, blindIds.has(c.id))).sort((a, b) => (a.completedAt?.getTime() ?? 0) - (b.completedAt?.getTime() ?? 0));
+  const rest = people.filter((c) => !needsYou(c, blindIds.has(c.id)));
+  return [...wait, ...rest];
+}
+
+/** ONE primary per list: the first person to review. Every other Review is a secondary button. */
 export function CandidateList({ people, demoIds, blindIds }: { people: Candidate[]; demoIds: ReadonlySet<string>; blindIds: ReadonlySet<string> }) {
+  const first = people.find((c) => needsYou(c, blindIds.has(c.id)))?.id;
   return (
     <ul className="ui-divide">
       {people.map((c) => (
-        <CandidateRow key={c.id} c={c} demo={demoIds.has(c.id)} blind={blindIds.has(c.id)} />
+        <CandidateRow key={c.id} c={c} demo={demoIds.has(c.id)} blind={blindIds.has(c.id)} primary={c.id === first} />
       ))}
     </ul>
   );

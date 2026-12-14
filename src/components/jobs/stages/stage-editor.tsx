@@ -28,8 +28,12 @@ const newStageId = () => `s_${Math.random().toString(36).slice(2, 8)}`;
  * check run early, so they inform and never block: what Save answers is what counts.
  */
 export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; mode: StageMode; stages: StageDef[]; onChange: (next: StageDef[]) => void }) {
-  const [source, setSource] = useState<string>(CUSTOM);
   const presets = stagePresets(guide);
+  // The chosen preset keeps its name while the grouping still matches it; the first match is what the new-job form picked.
+  const shape = (s: StageDef[]) => JSON.stringify(s.map((x) => x.roundIds));
+  const [picked, setSource] = useState<string | null>(null);
+  const matching = presets.find((p) => shape(p.stages) === shape(stages))?.id;
+  const source = picked && presets.find((p) => p.id === picked && shape(p.stages) === shape(stages)) ? picked : (matching ?? CUSTOM);
   const check = validateStagePlan(guide, mode, stages);
   const patch = (i: number, p: Partial<StageDef>) => onChange(relength(guide, stages.map((s, k) => (k === i ? { ...s, ...p } : s))));
   const competencies = (ids: string[]) => guide.rounds.filter((r) => ids.includes(r.id)).flatMap((r) => r.competencies);
@@ -160,26 +164,22 @@ export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; m
         {stages.length >= MAX_STAGES && <Help id="add-stage-why">A job can have at most {MAX_STAGES} stages.</Help>}
       </div>
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-callout">Which stage runs each round</legend>
-        {guide.rounds.map((r, k) => (
-          <Field
-            key={r.id}
-            as="select"
-            id={`round-stage-${k}`}
-            label={`Round ${k + 1}: ${r.title}`}
-            value={String(stageOfRound(stages, r.id))}
-            onChange={(e) => onChange(assignRound(guide, stages, r.id, Number(e.target.value)))}
-          >
-            {stageOfRound(stages, r.id) < 0 && <option value="-1">No stage</option>}
-            {stages.map((s, i) => (
-              <option key={s.id} value={i}>
-                Stage {i + 1}: {s.title || "Untitled"}
-              </option>
-            ))}
-          </Field>
-        ))}
-      </fieldset>
+      <p className="text-caption text-ink-2">Choose each round’s stage on its row below.</p>
     </div>
+  );
+}
+
+/** The one place a round is given a stage: a select on the round's own row in the guide editor (no second list of rounds). */
+export function RoundStagePick({ guide, stages, roundId, index, onChange }: { guide: Guide; stages: StageDef[]; roundId: string; index: number; onChange: (next: StageDef[]) => void }) {
+  const at = stageOfRound(stages, roundId);
+  return (
+    <Field as="select" id={`round-stage-${index}`} label="Stage" value={String(at)} onChange={(e) => onChange(assignRound(guide, stages, roundId, Number(e.target.value)))}>
+      {at < 0 && <option value="-1">No stage</option>}
+      {stages.map((s, i) => (
+        <option key={s.id} value={i}>
+          Stage {i + 1}: {s.title || "Untitled"}
+        </option>
+      ))}
+    </Field>
   );
 }

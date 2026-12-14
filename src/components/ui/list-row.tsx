@@ -54,7 +54,8 @@ export function ListRow({
     // The chevron is the sign that the row navigates.
     return (
       <li>
-        <Link href={href} aria-label={ariaLabel} className={cx("ui-row", stack)}>
+        {/* No aria-label: the row text (name first) is the link name, so the visible and spoken names match (WCAG 2.5.3). */}
+        <Link href={href} className={cx("ui-row", stack)}>
           {text}
           <div className="ui-row-meta">
             {meta}

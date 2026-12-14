@@ -194,7 +194,6 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         }
         subtitle={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {here && <StageTrack {...stageTrack(upcoming)} />}
             {completed ? (blind ? null : here ? (here.decision ? <span>{STAGE_DECISION_WORD[here.decision]}</span> : <StatusChip status="no_decision" />) : <StatusChip status={candidate.decision ?? "no_decision"} />) : <StatusChip status={status} />}
             {completed && (
               <span>
@@ -205,6 +204,11 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
           </span>
         }
       />
+      {here && (
+        <div className="-mt-4">
+          <StageTrack {...stageTrack(upcoming)} />
+        </div>
+      )}
       <p className="text-caption -mt-4 text-ink-3" role="note">{REPORT_HEADER}</p>
 
       {topNote && (
@@ -279,6 +283,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         </Sheet>
       )}
 
+      <div className="ui-main-aside">
+        <div className="ui-sticky min-w-0 min-[80rem]:col-start-2 min-[80rem]:row-start-1">
       {completed && (
         <Sheet labelledBy="scorecard">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -288,7 +294,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
 
           {view.hasReport && (
             <div className="text-caption space-y-1 text-ink-3">
-              {!view.aiVisible && !blind && <p>Score each competency from the evidence below. The AI scores are hidden in this job. An administrator can switch the job to Assisted to show them.</p>}
+              {!view.aiVisible && !blind && <p>Score each competency from the evidence below. The AI scores are hidden in this job.</p>}
               {!view.quotesWithheld && <EvidenceLegend />}
             </div>
           )}
@@ -344,6 +350,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
           )}
         </Sheet>
       )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-8 min-[80rem]:col-start-1 min-[80rem]:row-start-1">
 
       {here && (earlier.length > 0 || later.length > 0) && (
         <Sheet>
@@ -384,6 +392,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         </Sheet>
       )}
 
+      {blind ? (
       <Sheet labelledBy="transcript">
         <h2 id="transcript" className="text-title3 mb-3 scroll-mt-4">Transcript</h2>
         {history.length === 0 ? (
@@ -399,6 +408,24 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
           />
         )}
       </Sheet>
+      ) : (
+      <Sheet>
+        <Disclosure summary={<Title id="transcript">Transcript</Title>} meta={history.length ? `${history.length} turns` : undefined}>
+        {history.length === 0 ? (
+          <p className="text-body text-ink-3">Nothing was said yet.</p>
+        ) : (
+          <Transcript
+            interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
+            candidateName={candidate.name}
+            lang={job.language}
+            defaultSource={candidate.mode === "text" ? "text" : "voice"}
+            evidence={evidence}
+            lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
+          />
+        )}
+        </Disclosure>
+      </Sheet>
+      )}
 
       <Sheet>
         {!meeting && <IntegritySignals flags={flags} />}
@@ -507,6 +534,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
           </form>
         </Disclosure>
       </Sheet>
+        </div>
+      </div>
 
       {/* Last in the page so the sticky bar stays pinned to the foot of the screen the whole way down. Only a click here writes a decision. */}
       {!blind && here ? (

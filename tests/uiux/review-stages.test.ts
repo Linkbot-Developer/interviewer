@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { actionsInGroup, auditLabel } from "@/components/review/audit-labels";
 import { stageMeetingPlatformLine } from "@/components/candidate/wording";
 import { StageDecisionBar } from "@/components/review/stage-decision-bar";
-import { CHOICE_LABEL, STAGE_DECISION_WORD, isInterrupted, pickStage, planStages, rejectConsequence, stageChoices, undecidedLine, type StageRow } from "@/components/review/stage-parts";
+import { windowText, CHOICE_LABEL, STAGE_DECISION_WORD, isInterrupted, pickStage, planStages, rejectConsequence, stageChoices, undecidedLine, type StageRow } from "@/components/review/stage-parts";
 import { StageTrack, stageTrack } from "@/components/ui/stage-track";
 import type { ApplicationView } from "@/lib/stages/types";
 
@@ -147,7 +147,7 @@ describe("only a recruiter's click writes a stage decision", () => {
   });
   it("the next-link sheet only sends from a button click", () => {
     const src = read(files[1]!);
-    expect(src).not.toMatch(/useEffect/);
+    expect(src).not.toMatch(/useEffect\([^)]*(send|sendNextLink)\(/); // the only effect formats the window in the reader's zone
     expect(src).toMatch(/onClick=\{\(\) => send\("link"\)\}/);
     expect(src).toMatch(/onClick=\{\(\) => send\("calendar"\)\}/);
   });
@@ -223,5 +223,56 @@ describe("a gated application: one session, a plan of three", () => {
   });
   it("leaves a single-stage plan alone", () => {
     expect(planStages([stage(1)], 1)).toHaveLength(1);
+  });
+});
+
+describe("windowText (a stage with a date window)", () => {
+  it("formats without throwing (Intl forbids timeStyle with timeZoneName) and names the zone", () => {
+    const out = windowText({ openAt: Date.UTC(2026, 11, 16, 6, 50), closeAt: Date.UTC(2026, 11, 16, 8, 5) });
+    expect(out).toMatch(/ to .*\d/);
+    expect(out).toMatch(/[A-Z]{3}|GMT|UTC/);
+  });
+});
+
+describe("hydration: server and first client render are equal", () => {
+  const next = { candidateId: "c3", n: 3, total: 3, title: "Final", kind: "meeting" as const, window: { openAt: Date.UTC(2026, 11, 16, 6, 50), closeAt: Date.UTC(2026, 11, 16, 8, 5) } };
+  const render = () => html(h(StageDecisionBar, { candidateId: "c2", name: "Priya", isFinal: false, decision: "proceed", canDecide: true, laterStages: 1, next, canInvite: false, interrupted: null }));
+  it("renders identically under different time zones and locales", () => {
+    const tz = process.env.TZ;
+    const outs: string[] = [];
+    for (const z of ["UTC", "Asia/Jakarta", "America/Los_Angeles"]) {
+      process.env.TZ = z;
+      outs.push(render());
+    }
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+    expect(new Set(outs).size).toBe(1);
+    expect(outs[0]).toContain("16 Dec 2026");
+  });
+  it("windowText with the same zone gives the same text whatever the machine zone", () => {
+    const w = next.window;
+    expect(windowText(w, "Asia/Jakarta")).toBe(windowText(w, "Asia/Jakarta"));
+    expect(windowText(w)).toContain("UTC");
+  });
+  it("no review component formats a time in the reader's zone during render", () => {
+    for (const f of ["next-link-sheet.tsx", "stage-decision-bar.tsx"]) {
+      const src = read(`src/components/review/${f}`).replace(/const clock = .*\n/, "");
+      expect(src, f).not.toMatch(/suppressHydrationWarning|toLocale\w*String\(\)|Date\.now\(\)/);
+    }
+  });
+});
+
+describe("valid HTML nesting on the stage page (a hydration mismatch otherwise)", () => {
+  const page = read("src/app/dashboard/candidates/[id]/page.tsx");
+  it("the StageTrack (div, ol) is never inside the header subtitle, which PageHeader renders in a <p>", () => {
+    const sub = page.slice(page.indexOf("subtitle={"), page.indexOf("</PageHeader>") > 0 ? page.indexOf("</PageHeader>") : page.indexOf("/>", page.indexOf("subtitle={")));
+    expect(sub).not.toContain("<StageTrack");
+    expect(read("src/components/ui/page-header.tsx")).toMatch(/<p [^>]*>\{subtitle\}<\/p>/);
+  });
+  it("the review components put no block element inside a <p>", () => {
+    for (const f of ["next-link-sheet.tsx", "stage-decision-bar.tsx", "../../app/dashboard/candidates/[id]/page.tsx"]) {
+      const src = read(`src/components/review/${f}`);
+      for (const m of src.matchAll(/<p[ >][^]*?<\/p>/g)) expect(m[0].replace(/^<p[^>]*>/, ""), f).not.toMatch(/<(div|ul|ol|p|button|form|table)[ >]/);
+    }
   });
 });

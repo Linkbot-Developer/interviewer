@@ -7,6 +7,7 @@ import { openDb, type Db } from "@/lib/db";
 import { applications, candidates, jobs, settings } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { hashToken } from "@/lib/invite";
+import { decide } from "@/lib/stages/decide";
 import { checkWindows, inviteApplicantCore } from "@/lib/stages/invite-applicant";
 import { stagePresets } from "@/lib/stages/presets";
 import { utcMsToLocal, zonedLocalToUtc } from "@/lib/stages/time";
@@ -66,6 +67,17 @@ describe("combined and gated", () => {
     expect(app!.stages).toHaveLength(THREE.length);
     // one application date for the whole thing, equal on the application and its session
     expect(app!.purgeAfter!.getTime()).toBe(s[0]!.purgeAfter!.getTime());
+  });
+  it("a gated accessibility adjustment follows the candidate: the stage created by Advance has the same extra time and typed answers", async () => {
+    const j = await job("gated", THREE);
+    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 200, allowText: true }, ctx());
+    const [first] = await sessions(r.applicationId!);
+    await db.update(candidates).set({ status: "completed", completedAt: new Date(), tokenConsumedAt: new Date() }).where(eq(candidates.id, first!.id));
+    const adv = await decide(db, first!.id, "recruiter_advance", "r@example.com", { userId: null });
+    expect(adv.ok).toBe(true);
+    const s = await sessions(r.applicationId!);
+    expect(s).toHaveLength(2);
+    expect(s[1]).toMatchObject({ stageIndex: 1, timeFactor: 200, allowText: true });
   });
   it("refuses an unpublished job, a bad name, bad email and bad time factor, and creates nothing", async () => {
     const before = (await db.select().from(applications)).length;

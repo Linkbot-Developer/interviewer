@@ -125,14 +125,14 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                             {isErasedId(e.candidateId) && <span className="num">Ref {e.candidateId.slice("erased_".length, "erased_".length + 8)}</span>}
                           </span>
                         ) : (
-                          <Link className="text-ink-2 underline underline-offset-2 hover:text-ink" href={`/dashboard/candidates/${e.candidateId}`}>{names.get(e.candidateId)}</Link>
+                          <Link className="inline-flex min-h-6 items-center text-ink-2 underline underline-offset-2 hover:text-ink" href={`/dashboard/candidates/${e.candidateId}`}>{names.get(e.candidateId)}</Link>
                         )}
                       </>
                     )}
                     {e.jobId && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <Link className="text-ink-2 underline underline-offset-2 hover:text-ink" href={`/dashboard/jobs/${e.jobId}`}>{titles.get(e.jobId) ?? "A deleted job"}</Link>
+                        <Link className="inline-flex min-h-6 items-center text-ink-2 underline underline-offset-2 hover:text-ink" href={`/dashboard/jobs/${e.jobId}`}>{titles.get(e.jobId) ?? "A deleted job"}</Link>
                       </>
                     )}
                   </p>

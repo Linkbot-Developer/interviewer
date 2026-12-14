@@ -16,13 +16,13 @@ Tokens: `src/app/globals.css`, rules and reasons: `DESIGN.md`. Wave 3's props be
 | `text-title2` | 28px / 1.2 | 600 | -0.02em | the page title (PageHeader does it) |
 | `text-title1` | 36px / 1.1 | 700 | -0.03em | one per screen, only login, closing and lobby heroes |
 
-**Radii**: `rounded-control` 10px (buttons, fields), `rounded-card` 16px (sheets, cards), `rounded-sheet` 20px (dialogs), `rounded-full` (pills). **Heights**: controls are 44px (`--control-h`); `size="sm"` is 36px, for recruiter desktop tables and toolbars only (it is 44px on a touch screen). **Widths**: `PageShell`. **Colour**: `bg-desk` (the canvas), `bg-sheet` (white surfaces), `text-ink` / `text-ink-2` / `text-ink-3`, `border-edge` for anything you operate; status text `text-ok` `text-attn` `text-problem` (always with an icon and a word). The agency accent only on the primary button, links (`text-accent-ink`), the focus ring and a selected state.
+**Radii**: `rounded-control` 10px (buttons, fields), `rounded-card` 16px (sheets, cards), `rounded-sheet` 20px (dialogs), `rounded-full` (pills). **Heights**: controls are 44px (`--control-h`); `size="sm"` is 36px, for recruiter desktop tables and toolbars only (it is 44px on a touch screen). **Widths**: `PageShell`, full width on recruiter pages; see "Width helpers". **Colour**: `bg-desk` (the canvas), `bg-sheet` (white surfaces), `text-ink` / `text-ink-2` / `text-ink-3`, `border-edge` for anything you operate; status text `text-ok` `text-attn` `text-problem` (always with an icon and a word). The agency accent only on the primary button, links (`text-accent-ink`), the focus ring and a selected state.
 
 New files (import each from its own file):
 
 | File | Export | Notes |
 |---|---|---|
-| `page-shell.tsx` | `PageShell({ width?: "narrow" \| "reading" \| "wide", as?: "div" \| "main" })` | Centred container: narrow 40rem (forms, login, closing, candidate pages), reading 46rem (review, transcript; default), wide 64rem (lists, compare). 1.5rem side padding (none inside the dashboard, which already pads) and 2rem between children. |
+| `page-shell.tsx` | `PageShell({ width?: "fill" \| "narrow" \| "reading" \| "wide", as?: "div" \| "main" })` | The page container, 2rem between children. **Recruiter pages fill the window** (`fill`, the default; no maximum width, no centring; the dashboard layout supplies the gutter). `reading` and `wide` are kept and behave like `fill` there; `narrow` there is a 40rem column aligned left. On the candidate side `narrow` is still the centred 40rem column. See "Width helpers" below. |
 | `page-header.tsx` | `PageHeader({ title, back?: { href, label }, subtitle?, action? })` | The wayfinding header: `<h1>` in title2, `back` renders "Back to {label}" with a chevron, at most ONE primary `action` at the right (under the title on a phone). Put it first in a PageShell. |
 | `action-bar.tsx` | `ActionBar({ action, children?, label? })` | The sticky translucent bar at the foot of a long page (review decision, guide Save, Invite): `children` = a status line on the left, `action` = the buttons on the right. One per screen. |
 | `dialog-sheet.tsx` | `DialogSheet({ open, onClose, title, description?, footer?, children })` (client) | A modal sheet on a native `<dialog>`: focus trap, Esc and a backdrop click call `onClose` (you set `open` false), focus returns to what had it, bottom sheet under 640px. Title is the dialog's name. Use it for "Invite" etc. |
@@ -33,6 +33,20 @@ New files (import each from its own file):
 **StageTrack** (frozen props: `stages`, `label`). An `<ol aria-label="Stages">` with one 20px shaped step per stage and your `label` ("Stage 2 of 3 · Deep dive") in a caption beside it. The four states are four shapes, never colour alone: **done** = tick in a ring (ok colour), **current** = dot in a ring (accent ink, `aria-current="step"`), **upcoming** = empty ring (ink 3), **closed** = cross in a ring (ink 3, "will not happen"). Each `<li>` carries `sr-only` text "Stage 2, Deep dive, current" (others: "done", "not started", "will not happen"). Strokes only, so forced-colors keeps it; renders nothing for an empty list. Use it in a `ListRow` (the pipeline) or under a page header (the candidate page); do not show a one-step track (combined jobs).
 `stageTrack(stages: { n, title, state: StageState }[])` returns `{ stages, label }` from the server's stage states so screens do not each re-derive it: a stage is **done** once a later stage has been reached or its decision is final (advanced, shortlisted, rejected); the last stage reached is **current** (open, started, completed and waiting, held, missed); after an advance or before anything starts the next planned stage is current and later ones **upcoming**; **cancelled** and everything after a **rejection** is **closed**; a missed stage makes the label end "· Missed". It only draws what the server said; it never decides anything.
 **StatusChip** gained five stage keys: `advanced` (check, ok), `missed` (clock, attention), `cancelled` (x, neutral), `scheduled` (clock, info), `link_sent` (link, neutral).
+
+**Width helpers (wave 6: the recruiter shell is full width)** (all in `globals.css`; plain classes, no props). The dashboard layout sets `.ui-app` and one fluid `.ui-gutter` (1.5rem, 2rem from 640px, 3rem from 1024px) on the header, the setup notes and `<main>`, so all three share the same edges; nothing caps the window. Fill the width well (more columns, denser rows), never stretch thin rows; keep a readable measure only for text and forms:
+
+| Class | Does | Use it for |
+|---|---|---|
+| `ui-fill` | `width: 100%; min-width: 0` | a block (table wrapper, list) that must take the whole column |
+| `ui-measure-prose` | `max-width: 46rem`, left-aligned | a description, help paragraph, any running text |
+| `ui-measure-form` | `max-width: 40rem`, left-aligned | a form (settings, new job); not centred, never floating |
+| `ui-tiles` | grid of as many columns of 20rem+ as fit | job cards, summary tiles (note: `ui-cards` is Segmented's) |
+| `ui-split` | one column; from 64rem two (3fr \| 2fr) | dashboard: queue \| jobs |
+| `ui-main-aside` | one column; from 80rem main (1fr) \| aside (20 to 24rem, `--split-aside`) | review: transcript \| rating and decision |
+| `ui-sticky` | from 80rem `position: sticky` under the app bar (`--bar-h`), scrolls inside if taller | the aside of `ui-main-aside` |
+
+Do not put a width, `max-w-*` or `mx-auto` on a recruiter page shell. A table wider than its column scrolls inside its own wrapper, never the page.
 
 **Candidate pill**: the single primary call to action on a candidate screen is `<Button variant="primary" className="ui-btn-pill">` (automatic inside `<Sheet density="candidate">`).
 **The dark room**: put `className="bg-room"` (or `data-room`) on the room's root; `Button` and `IconButton` inside it restyle themselves (quiet grey, the primary is a light button, the focus ring is white). No prop.

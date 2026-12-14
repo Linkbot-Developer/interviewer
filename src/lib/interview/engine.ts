@@ -8,6 +8,8 @@ import { LlmUnavailable, streamReply } from "@/lib/llm";
 import { continuityPrompt } from "@/lib/stages/continuity";
 import { loadSessionContext } from "@/lib/stages/guide";
 import { verifyReceipt } from "@/lib/voice/receipt";
+import { signSentence } from "@/lib/voice/sentence";
+import { createSentenceSplitter } from "@/lib/voice/speaker";
 import { mockReply } from "./mock";
 import { closingLine, coreLine, stablePrompt, stepTail, toMessages, turnPrompt } from "./prompt";
 import { activeMs, finalize, loadTurns, allowedMinutes } from "./session";
@@ -84,6 +86,19 @@ const encoder = new TextEncoder();
 const line = (obj: unknown) => encoder.encode(JSON.stringify(obj) + "\n");
 
 /**
+ * Turns finished sentences into signed {"t":"s"} events. The browser speaks these (and only these) through /api/tts, so
+ * speech can start while the reply is still streaming and before it is saved: the signature, not the saved turn, is the authority.
+ */
+function sentenceEmitter(candidateId: string, seq: number, emit: (obj: unknown) => void) {
+  let n = 0;
+  return (sentence: string) => {
+    const sig = signSentence({ candidateId, seq, n, text: sentence });
+    emit(sig ? { t: "s", n, q: seq, v: sentence, sig } : { t: "s", n, q: seq, v: sentence });
+    n += 1;
+  };
+}
+
+/**
  * Runs one interview turn and returns an NDJSON stream:
  *   {"t":"d","v":"text"} ... {"t":"end","state":{...},"demo":bool}
  * The reply is saved even if the client disconnects mid-stream, so a
@@ -107,6 +122,9 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
     return new ReadableStream({
       start(controller) {
         controller.enqueue(line({ t: "d", v: last.text }));
+        const replayed = createSentenceSplitter(sentenceEmitter(candidate.id, last.seq, (obj) => controller.enqueue(line(obj))));
+        replayed.push(`${last.text} `);
+        replayed.flush();
         controller.enqueue(line({ t: "end", state: publicState(state, guide, elapsed, allowedMinutes(job, candidate)), demo: llmBackend() === "none", replay: true, seq: last.seq }));
         controller.close();
       },
@@ -179,6 +197,14 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         }
       };
 
+      // Visible reply text goes out as deltas (captions) and, sentence by sentence, as signed events the browser may speak.
+      const interviewerSeq = (history[history.length - 1]?.seq ?? 0) + 1;
+      const sentences = createSentenceSplitter(sentenceEmitter(candidate.id, interviewerSeq, send));
+      const sendText = (v: string) => {
+        send({ t: "d", v });
+        sentences.push(v);
+      };
+
       let text = "";
       let requested: Action = "stay";
       let patch = {};
@@ -189,7 +215,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
       const fixed = step.kind === "core" ? coreLine(state, step.question) : step.kind === "closing" ? closingLine(firstName, agencyName, stage) : null;
       if (fixed) {
         text = fixed;
-        send({ t: "d", v: text });
+        sendText(text);
       }
 
       // The model gets two attempts. Only if both produce nothing does the scripted
@@ -207,13 +233,13 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
             const visible = parser.push(delta);
             if (visible) {
               text += visible;
-              send({ t: "d", v: visible });
+              sendText(visible);
             }
           }
           const rest = parser.flush();
           if (rest) {
             text += rest;
-            send({ t: "d", v: rest });
+            sendText(rest);
           }
           requested = parser.action;
         } catch (error) {
@@ -226,7 +252,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
       const tail = text.trim() ? stepTail(step) : null;
       if (tail) {
         text = `${text.trimEnd()} ${tail}`;
-        send({ t: "d", v: ` ${tail}` });
+        sendText(` ${tail}`);
       }
       if (!text.trim()) {
         usedMock = true;
@@ -235,8 +261,9 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         requested = reply.action;
         // In a planned round the state change comes from the step (applyAction), not from the scripted reply.
         patch = step.kind === "legacy" ? reply.patch : {};
-        send({ t: "d", v: text });
+        sendText(text);
       }
+      sentences.flush();
 
       try {
         let applied: Action = "stay";
@@ -249,7 +276,6 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         }
         if (usedMock) state = { ...state, degraded: true, fallbackTurns: (state.fallbackTurns ?? 0) + 1 };
         const newRoundId = guide.rounds[Math.min(state.roundIndex, guide.rounds.length - 1)]!.id;
-        const interviewerSeq = (history[history.length - 1]?.seq ?? 0) + 1;
         // The model call took seconds. An erasure that landed meanwhile must not get a reply or a state back (appsec A2):
         // both writes are conditional on the candidate existing and not being erased, in the same statement.
         const written = await db.run(sql`INSERT INTO turns (candidate_id, seq, role, round_id, text, t_ms)

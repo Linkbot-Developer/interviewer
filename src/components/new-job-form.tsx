@@ -69,7 +69,7 @@ export function NewJobForm() {
         rows={8}
         placeholder="Paste the full job description"
       />
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 lg:[&_.ui-cards]:grid-cols-3">
         <Segmented
           name="stageMode"
           legend="How the interview runs"
@@ -78,7 +78,7 @@ export function NewJobForm() {
           onChange={(v) => setMode(asMode(v))}
           options={MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label, description: o.description }))}
         />
-        <Disclosure summary={<span className="text-caption">Which one should I pick?</span>}>
+        <Disclosure summary={<span className="text-callout">Which one should I pick?</span>}>
           <p className="text-caption max-w-prose text-ink-2">{MODE_EXPLAINER}</p>
         </Disclosure>
         {mode !== "combined" && (

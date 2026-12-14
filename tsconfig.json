@@ -64,7 +64,15 @@
     ".next-ui-judge/types/**/*.ts",
     ".next-ui-judge/dev/types/**/*.ts",
     ".next-sd/types/**/*.ts",
-    ".next-sd/dev/types/**/*.ts"
+    ".next-sd/dev/types/**/*.ts",
+    ".next-lat-b/types/**/*.ts",
+    ".next-lat-b/dev/types/**/*.ts",
+    ".next-lat-a/types/**/*.ts",
+    ".next-lat-a/dev/types/**/*.ts",
+    ".next-u1/types/**/*.ts",
+    ".next-u1/dev/types/**/*.ts",
+    ".next-ui-t78/types/**/*.ts",
+    ".next-ui-t78/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

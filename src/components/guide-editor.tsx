@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveGuide } from "@/app/dashboard/actions";
 import { saveJobStages } from "@/app/dashboard/stages/actions";
-import { StageEditor } from "@/components/jobs/stages/stage-editor";
+import { RoundStagePick, StageEditor } from "@/components/jobs/stages/stage-editor";
 import { stagePresets } from "@/components/jobs/stages/stage-plan";
 import type { StageDef, StageMode } from "@/lib/stages/types";
 import { issuesByRound, minutesOver, roundSummary } from "@/components/jobs/guide-rules";
@@ -236,7 +236,13 @@ export function GuideEditor({
           const roundIssues = byRound.get(n) ?? [];
           const summary = `${roundSummary(round)}${roundIssues.length > 0 ? " · Needs attention" : ""}`;
           return (
-            <li key={round.id} id={`round-${n}`}>
+            <li key={round.id} id={`round-${n}`} className={staged ? "lg:flex lg:items-start lg:gap-4" : undefined}>
+              {staged && (
+                <div className="order-2 pt-2 lg:w-60 lg:shrink-0">
+                  <RoundStagePick guide={guide} stages={stages} roundId={round.id} index={i} onChange={setStages} />
+                </div>
+              )}
+              <div className={staged ? "order-1 min-w-0 flex-1" : undefined}>
               <Disclosure
                 open={opened.has(round.id)}
                 onToggle={(o) => setOpen(round.id, o)}
@@ -272,6 +278,7 @@ export function GuideEditor({
                   {guide.rounds.length <= MIN_ROUNDS && <Help id={`round-${n}-floor`}>A guide needs at least {MIN_ROUNDS} rounds.</Help>}
                 </div>
               </Disclosure>
+              </div>
             </li>
           );
         })}

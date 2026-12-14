@@ -93,15 +93,15 @@ export function StageDecisionBar({
   const reason = closed ? "This application is closed. A rejected application cannot be reopened." : canDecide ? null : "You can decide once the interview has finished.";
 
   return (
-    <div id="decision" tabIndex={-1} className="ui-actionbar scroll-mt-4 outline-none" role="region" aria-label="Decision">
-      <div className="ui-actionbar-inner">
+    <div id="decision" tabIndex={-1} className="ui-actionbar scroll-mt-4 border-t border-edge bg-sheet! backdrop-blur-none! outline-none" role="region" aria-label="Decision">
+      <div className="ui-actionbar-inner flex-col items-stretch! gap-2! py-2! sm:flex-row sm:items-center!">
         <div className="min-w-0">
-          <p role="status" className="text-body font-medium">{idle}</p>
+          <p role="status" className="text-caption truncate font-medium sm:text-body sm:whitespace-normal">{idle}</p>
           {reason && <Help id="decide-why">{reason}</Help>}
           {error && <FieldError live>{error}</FieldError>}
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="Choose a decision" className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-3">
+          <div role="group" aria-label="Choose a decision" className="grid flex-1 grid-cols-3 gap-2 sm:flex sm:flex-none">
             {stageChoices(isFinal).map((c) => (
               <Button
                 key={c}
@@ -110,7 +110,7 @@ export function StageDecisionBar({
                 disabled={!canDecide || (closed && c !== "reject")}
                 describedBy={reason ? "decide-why" : undefined}
                 onClick={() => choose(c)}
-                className={`min-w-24 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-white aria-pressed:hover:bg-ink ${c === "reject" ? "sm:ml-3" : ""}`}
+                className={`min-w-0 sm:min-w-24 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-white aria-pressed:hover:bg-ink ${c === "reject" ? "sm:ml-3" : ""}`}
               >
                 {current !== undefined && DECISION_CHOICE[current] === c && <Icon name="check" size={16} />}
                 {CHOICE_LABEL[c]}

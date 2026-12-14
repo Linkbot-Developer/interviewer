@@ -67,7 +67,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         action={allJobs.length > 0 ? <LinkButton href="/dashboard/jobs/new" variant="primary">New job</LinkButton> : undefined}
       />
 
-      <Sheet>
+      <div className="ui-split">
+        <Sheet>
         <Section
           title={
             <>
@@ -82,7 +83,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <EmptyState title="Nothing is waiting for you.">When a candidate finishes, their scorecard and transcript appear here, oldest first.</EmptyState>
           )}
         </Section>
-
+        </Sheet>
+        <Sheet>
         <Section title="Jobs" titleId="jobs">
           {allJobs.length === 0 ? (
             <EmptyState title="No jobs yet" action={<LinkButton href="/dashboard/jobs/new" variant="primary">Create the first job</LinkButton>}>
@@ -92,7 +94,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <JobList jobs={stats} />
           )}
         </Section>
-      </Sheet>
+        </Sheet>
+      </div>
     </PageShell>
   );
 }

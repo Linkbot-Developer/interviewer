@@ -402,7 +402,7 @@ export async function saveSettings(_prev: { message: string; ok: boolean } | nul
   const accent = normalizeHex(String(formData.get("accentColor") ?? ""));
   const retentionDays = Number(formData.get("retentionDays"));
   if (agencyName.length < 2) return { ok: false, message: "Enter the agency name." };
-  if (!accent) return { ok: false, message: "Accent colour must be a hex value like #2f5bea." };
+  if (!accent) return { ok: false, message: "Accent colour must be a hex value like #2F67E0." };
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) return { ok: false, message: "Retention must be between 1 and 365 days." };
 
   const db = await getDb();

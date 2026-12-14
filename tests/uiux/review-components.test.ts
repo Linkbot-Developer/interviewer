@@ -35,9 +35,8 @@ describe("EvidenceQuote", () => {
   });
   it("the legend names the serif and the yellow in words", () => {
     const out = html(h(EvidenceLegend));
-    expect(out).toContain("Serif text");
-    expect(out).toContain("is what the candidate said or typed, as the transcript has it.");
-    expect(out).toContain("marks words the AI quoted as evidence.");
+    expect(out).toContain("what the candidate said");
+    expect(out).toContain(": quoted as evidence.");
   });
 });
 

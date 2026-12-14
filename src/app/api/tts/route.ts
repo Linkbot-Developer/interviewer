@@ -1,19 +1,26 @@
 import { elevenlabs } from "@ai-sdk/elevenlabs";
 import { generateSpeech } from "ai";
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { candidates, turns } from "@/lib/db/schema";
+import { candidates } from "@/lib/db/schema";
+import { verifySentence } from "@/lib/voice/sentence";
 import { TTS_CHAR_BUDGET, capabilities, models, ttsBackend } from "@/lib/env";
 import { readJson } from "@/lib/http";
 import { getCandidateSession } from "@/lib/interview/session";
 import { logError } from "@/lib/log";
 
-const body = z.object({ text: z.string().trim().min(1).max(1200) });
+const body = z.object({
+  text: z.string().trim().min(1).max(1200),
+  /** Number of the interviewer turn and the sentence's index in it, and the signature the turn stream issued for them. */
+  seq: z.number().int().min(1).max(100_000),
+  n: z.number().int().min(0).max(1_000),
+  sig: z.string().min(1).max(128),
+});
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
- * Speaks one sentence of the interviewer. It only voices text taken from the
- * interviewer's latest turn, within a per-interview character budget, so the
+ * Speaks one sentence of the interviewer. It only voices a sentence the turn
+ * stream signed for this candidate, within a per-interview character budget, so the
  * endpoint cannot be used as a general speech service.
  */
 export async function POST(request: Request) {
@@ -26,13 +33,10 @@ export async function POST(request: Request) {
   const text = squash(parsed.data.text);
   const { db, candidate, job } = session;
 
-  const [last] = await db
-    .select({ text: turns.text })
-    .from(turns)
-    .where(and(eq(turns.candidateId, candidate.id), eq(turns.role, "interviewer")))
-    .orderBy(desc(turns.seq))
-    .limit(1);
-  if (!last || !squash(last.text).includes(text)) return Response.json({ error: "Nothing to speak." }, { status: 409 });
+  // Only a sentence this server signed for this candidate (as it streamed the reply) is spoken. The reply need not be saved yet.
+  if (!verifySentence(parsed.data.sig, { candidateId: candidate.id, seq: parsed.data.seq, n: parsed.data.n, text })) {
+    return Response.json({ error: "Nothing to speak." }, { status: 403 });
+  }
 
   // Atomic: the budget check and the increment are one statement.
   const [charged] = await db

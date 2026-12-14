@@ -8,7 +8,10 @@ import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/note";
 import type { StageDef } from "@/lib/stages/types";
 import type { CreatedLinkData } from "../created-link";
+import { Disclosure } from "@/components/ui/sheet";
+import { AdjustmentFields } from "../adjustment-fields";
 import { rowProblem } from "../invite-batch";
+import { ADJUST_HINT } from "./stage-invite";
 import { checkSlots, clockIn, formatIn, scheduleBlocker, windowFor, zonedToUtc, zoneName } from "./schedule";
 import { stageHeading, stageKindLine } from "./stage-plan";
 
@@ -53,6 +56,8 @@ export function StageSchedule({
   // The key names one invitation, not the whole dialog open: it moves on after each success and when the email changes,
   // so a second person in the same open is never answered with the first person's application. A retry of the same person keeps it.
   const [seq, setSeq] = useState(0);
+  const [timeFactor, setTimeFactor] = useState(100);
+  const [allowText, setAllowText] = useState(false);
   const key = scheduleKey(idempotencyKey, seq);
 
   // The browser's zone is the best first guess for the candidate's; the recruiter changes it when it is not.
@@ -72,10 +77,12 @@ export function StageSchedule({
     setError(null);
     try {
       const windows = stages.map((s, i) => ({ stageId: s.id, ...windowFor(ms[i]!, s.lengthMin) }));
-      const r = await inviteApplicant(jobId, { name: name.trim(), email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, idempotencyKey: key });
+      const r = await inviteApplicant(jobId, { name: name.trim(), email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, timeFactor, allowText, idempotencyKey: key });
       if (r.ok && r.firstLink) {
         onCreated([{ name: name.trim(), link: r.firstLink, expiresAt: windows[0]!.closeAt, duplicate: (r.duplicateOf?.length ?? 0) > 0 }], { done: 1, total: 1 });
         setSeq((n) => n + 1);
+        setTimeFactor(100);
+        setAllowText(false);
         setName("");
         setEmail("");
         setStarts(stages.map(() => ""));
@@ -159,6 +166,11 @@ export function StageSchedule({
           );
         })}
       </ol>
+
+      <Disclosure summary={<>Adjustments <span className="font-normal text-ink-3">(optional)</span></>}>
+        <AdjustmentFields idPrefix="sched" timeFactor={timeFactor} allowText={allowText} onTimeFactor={setTimeFactor} onAllowText={setAllowText} />
+        {stages.some((s) => s.kind === "meeting") && <Help>{ADJUST_HINT}</Help>}
+      </Disclosure>
 
       <Note tier="info">
         You get the link for Stage 1 now. The link for each later stage is made when you advance the person from the stage before, because a stage opens only at its time and after you advance them.

@@ -26,11 +26,11 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 describe("colour tokens: every foreground and background pair passes", () => {
   const surfaces = ["sheet", "desk"] as const;
 
-  it("is the calm palette", () => {
-    expect(token("ink")).toBe("#1d1d1f");
+  it("is the Linkbot palette: navy ink on warm paper, white surfaces (wave 6 brand pass, .mission/BRAND-LINKBOT.md)", () => {
+    expect(token("ink")).toBe("#1e212e");
     expect(token("sheet")).toBe("#ffffff");
-    expect(token("desk")).toBe("#f5f5f7");
-    expect(token("canvas")).toBe("#f5f5f7");
+    expect(token("desk")).toBe("#f3eee3");
+    expect(token("canvas")).toBe("#f3eee3");
     expect(token("surface")).toBe("#ffffff");
   });
 
@@ -87,12 +87,13 @@ describe("the numbers of the system", () => {
     expect(theme).toContain("--radius-pill: 999px;");
   });
 
-  it("control heights 44 and 36 px; content widths 40, 46 and 64 rem", () => {
+  it("control heights 44 and 36 px; the only measures are 40 rem (forms) and 46 rem (text): no 64 rem shell width", () => {
     expect(root).toContain("--control-h: 2.75rem;");
     expect(root).toContain("--control-h-compact: 2.25rem;");
     expect(root).toContain("--measure-narrow: 40rem;");
     expect(root).toContain("--measure-reading: 46rem;");
-    expect(root).toContain("--measure-wide: 64rem;");
+    // Wave 6 (owner: "make the screen full width"): the recruiter shell has no maximum width.
+    expect(root).not.toContain("--measure-wide");
   });
 
   it("six type utilities with size-specific tracking (negative large, zero body)", () => {
@@ -108,8 +109,16 @@ describe("the numbers of the system", () => {
     expect(rule("title1")).toMatch(/letter-spacing:\s*-0\.03em/);
   });
 
-  it("uses the system font stack", () => {
-    expect(theme).toMatch(/--font-sans:\s*ui-sans-serif, system-ui, -apple-system, "SF Pro Text"/);
+  it("uses the Linkbot faces (Work Sans for the UI, Plus Jakarta Sans for headings, Instrument Serif editorial) over a system fallback", () => {
+    // Brand pass: the owner asked for the same identity as linkbot-redesign. The type SCALE is unchanged; only the faces moved.
+    expect(theme).toMatch(/--font-sans:\s*var\(--font-ui\), ui-sans-serif, system-ui/);
+    expect(theme).toMatch(/--font-heading:\s*var\(--font-display\)/);
+    expect(theme).toMatch(/--font-editorial:\s*var\(--font-serif\)/);
+    const layout = readFileSync(path.resolve(import.meta.dirname, "../../src/app/layout.tsx"), "utf8");
+    expect(layout).toContain("next/font/google");
+    for (const face of ["Plus_Jakarta_Sans", "Work_Sans", "Instrument_Serif"]) expect(layout).toContain(face);
+    for (const v of ["--font-display", "--font-ui", "--font-serif"]) expect(layout).toContain(`"${v}"`);
+    for (const t of ["title1", "title2", "title3"]) expect(css).toMatch(new RegExp(`\\.text-${t}\\s*\\{\\s*font-family:\\s*var\\(--font-heading\\)`));
   });
 
   it("no drop shadow on a sheet; one floating shadow for layers that float", () => {
@@ -120,7 +129,7 @@ describe("the numbers of the system", () => {
 
 describe("materials, motion and the accessibility modes", () => {
   it("the sticky bars are translucent with a solid fallback and a reduced-transparency and more-contrast mode", () => {
-    expect(css).toMatch(/\.ui-bar\s*\{[^}]*rgb\(255 255 255 \/ 0\.72\)[^}]*blur\(20px\) saturate\(180%\)/s);
+    expect(css).toMatch(/\.ui-bar\s*\{[^}]*rgb\(243 238 227 \/ 0\.78\)[^}]*blur\(20px\) saturate\(180%\)/s);
     expect(css).toMatch(/@supports not \(\(backdrop-filter: blur\(1px\)\)/);
     expect(css).toMatch(/@media \(prefers-reduced-transparency: reduce\)/);
     expect(css).toMatch(/@media \(prefers-contrast: more\)/);
@@ -147,12 +156,54 @@ describe("materials, motion and the accessibility modes", () => {
 });
 
 describe("PageShell", () => {
-  it.each(["narrow", "reading", "wide"] as const)("renders the %s container", (w) => {
+  it.each(["fill", "narrow", "reading", "wide"] as const)("renders the %s container", (w) => {
     expect(html(h(PageShell, { width: w, children: "x" }))).toContain(`ui-shell ui-shell-${w}`);
   });
-  it("defaults to the reading width and can be the main element", () => {
-    expect(html(h(PageShell, { children: "x" }))).toContain("ui-shell-reading");
+  it("defaults to fill (the full window) and can be the main element", () => {
+    expect(html(h(PageShell, { children: "x" }))).toContain("ui-shell-fill");
     expect(html(h(PageShell, { as: "main", children: "x" }))).toMatch(/^<main /);
+  });
+});
+
+describe("full width (wave 6): the recruiter shell has no maximum width", () => {
+  const layout = readFileSync(path.resolve(import.meta.dirname, "../../src/app/dashboard/layout.tsx"), "utf8");
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+  };
+
+  it("the dashboard layout caps nothing: header, setup notes and main share one fluid gutter and the .ui-app scope", () => {
+    expect(layout).not.toMatch(/max-w-(?!\[120px\])/); // only the logo image is bounded (120px)
+    expect(layout).not.toMatch(/\bmx-auto\b/);
+    expect(layout.match(/ui-gutter/g)?.length).toBe(3);
+    expect(layout).toContain('className="ui-app min-h-dvh"');
+  });
+
+  it("inside .ui-app no shell width has a max-width and none is centred", () => {
+    expect(rule(".ui-app .ui-shell")).toMatch(/margin-inline:\s*0/);
+    expect(rule(".ui-app .ui-shell-reading,\n  .ui-app .ui-shell-wide,\n  .ui-app .ui-shell-fill")).toMatch(/max-width:\s*none/);
+  });
+
+  it("the gutter steps 1.5, 2 and 3 rem at 40rem and 64rem; the sticky action bar has no cap either", () => {
+    expect(css).toMatch(/\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-5\);/);
+    expect(css).toMatch(/@media \(min-width: 40rem\)\s*\{\s*\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-6\)/);
+    expect(css).toMatch(/@media \(min-width: 64rem\)\s*\{\s*\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-7\)/);
+    expect(rule(".ui-actionbar-inner")).not.toMatch(/max-width/);
+  });
+
+  it("the width helpers exist: prose and form measures, fill, cards, split, main-aside, sticky", () => {
+    expect(rule(".ui-measure-prose")).toContain("max-width: var(--measure-reading)");
+    expect(rule(".ui-measure-form")).toContain("max-width: var(--measure-narrow)");
+    expect(rule(".ui-fill")).toMatch(/width:\s*100%/);
+    expect(rule(".ui-tiles")).toContain("repeat(auto-fill, minmax(min(100%, 20rem), 1fr))");
+    expect(css).toMatch(/@media \(min-width: 64rem\)\s*\{\s*\.ui-split\s*\{[^}]*3fr[^}]*2fr/);
+    expect(css).toMatch(/@media \(min-width: 80rem\)\s*\{\s*\.ui-main-aside\s*\{[^}]*var\(--split-aside\)/);
+    expect(css).toMatch(/@media \(min-width: 80rem\)\s*\{\s*\.ui-sticky\s*\{[^}]*position:\s*sticky/);
+  });
+
+  it("the candidate side keeps its centred 40 rem column (outside .ui-app)", () => {
+    expect(rule(".ui-shell-narrow")).toContain("max-width: calc(var(--measure-narrow)");
+    expect(rule(".ui-shell")).toMatch(/margin-inline:\s*auto/);
   });
 });
 

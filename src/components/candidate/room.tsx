@@ -324,6 +324,9 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     go("speaking");
     let streamed = "";
     const queue = queueRef.current!;
+    // Sentences are spoken from the server's signed "s" events, which arrive while the reply streams. Only if a reply
+    // carries none (an older server) is the text split here at the end, and then spoken by the browser's own voice.
+    let signedSentences = 0;
     const splitter = createSentenceSplitter((sentence) => queue.enqueue(sentence));
     let end: { state: PublicState; demo: boolean; seq?: number } | null = null;
     try {
@@ -340,10 +343,12 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
           const raw = buffer.slice(0, nl);
           buffer = buffer.slice(nl + 1);
           if (!raw.trim()) continue;
-          const event = JSON.parse(raw) as { t: "d"; v: string } | { t: "end"; state: PublicState; demo: boolean; seq?: number } | { t: "error"; message: string };
-          if (event.t === "d") {
+          const event = JSON.parse(raw) as { t: "d"; v: string } | { t: "s"; v: string; n: number; q: number; sig?: string } | { t: "end"; state: PublicState; demo: boolean; seq?: number } | { t: "error"; message: string };
+          if (event.t === "s") {
+            signedSentences += 1;
+            queue.enqueue(event.v, event.sig ? { seq: event.q, n: event.n, sig: event.sig } : undefined);
+          } else if (event.t === "d") {
             streamed += event.v;
-            splitter.push(event.v);
             // With sound on, captions follow the voice; with sound off they follow the text.
             if (!live.current.soundOn) setCaption(streamed);
           } else if (event.t === "end") {
@@ -360,7 +365,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     clearTimeout(stall);
     if (stale()) return;
     if (!end) return goOffline();
-    splitter.flush();
+    if (signedSentences === 0 && streamed) {
+      splitter.push(`${streamed} `);
+      splitter.flush();
+    }
     pendingRef.current = null;
     syncClock(end.state);
     questionSeq.current = end.seq;

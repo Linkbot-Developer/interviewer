@@ -128,8 +128,8 @@ describe("pipeline rows", () => {
   });
   it("says who we wait on, with words", () => {
     expect(waitingLine(row({ waitingSince: NOW - DAY }), NOW, "UTC")!.text).toBe("Waiting for you · finished 1 day ago");
-    expect(waitingLine(row({ nextAction: "send_link", stages: advanced, waitingSince: NOW - 2 * DAY }), NOW, "UTC")!.text).toBe("Waiting for you to send the link · advanced 2 days ago");
-    expect(waitingLine(row({ waitingOn: "candidate", nextAction: null, stages: [stage(1, "open"), stage(2, "planned"), stage(3, "planned")], waitingSince: Date.UTC(2026, 11, 8, 9) }), NOW, "UTC")!.text).toBe("Waiting for Priya · link sent 8 Dec");
+    expect(waitingLine(row({ nextAction: "send_link", stages: advanced, waitingSince: NOW - 2 * DAY }), NOW, "UTC")!.text).toBe("Waiting for you to get the link · advanced 2 days ago");
+    expect(waitingLine(row({ waitingOn: "candidate", nextAction: null, stages: [stage(1, "open"), stage(2, "planned"), stage(3, "planned")], waitingSince: Date.UTC(2026, 11, 8, 9) }), NOW, "UTC")!.text).toBe("Not started yet · link made 8 Dec");
     const scheduled = [stage(1, "advanced"), stage(2, "planned", { dateWindow: { openAt: Date.UTC(2026, 11, 18, 6, 50), closeAt: Date.UTC(2026, 11, 18, 8) } }), stage(3, "planned")];
     expect(waitingLine(row({ waitingOn: "scheduled", nextAction: null, stages: scheduled }), NOW, "UTC")!.text).toBe("Scheduled · Fri 18 Dec, 07:00 (your time)");
   });
@@ -153,7 +153,7 @@ describe("pipeline rows", () => {
       expect(rowAction(row({ nextAction: a, stages: advanced }))?.label ?? "").not.toMatch(/advance|reject|hold|shortlist/i);
     }
   });
-  it("makes Send link primary only when we owe it, not when the candidate stalled", () => {
+  it("makes Get link primary only when we owe it, not when the candidate stalled", () => {
     expect(rowAction(row({ nextAction: "send_link", waitingOn: "recruiter", stages: advanced }))!.primary).toBe(true);
     expect(rowAction(row({ nextAction: "send_link", waitingOn: "candidate", stages: [stage(1, "advanced"), stage(2, "open", { stalledDays: 7 }), stage(3, "planned")] }))!.primary).toBe(false);
   });

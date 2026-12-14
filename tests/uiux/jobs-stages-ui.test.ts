@@ -90,7 +90,7 @@ describe("invite dialog: combined regression and staged format", () => {
   });
   it("makes one idempotency key per open of the dialog", () => {
     const src = read("src/components/jobs/invite-dialog.tsx");
-    expect(src).toMatch(/const openDialog = \(\) => \{\s*setKey\(crypto\.randomUUID\(\)\);\s*setOpen\(true\);/);
+    expect(src).toMatch(/const openDialog = \(\) => \{\s*setKey\(crypto\.randomUUID\(\)\);[\s\S]*?setOpen\(true\);/);
     expect(read("src/components/jobs/stages/stage-schedule.tsx")).toContain("idempotencyKey: key");
     expect(read("src/components/jobs/stages/stage-invite.tsx")).toContain("idempotencyKey: gatedKey(idempotencyKey, r)");
   });

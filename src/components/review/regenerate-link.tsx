@@ -21,7 +21,7 @@ export function RegenerateLink({ candidateId }: { candidateId: string }) {
   return (
     <>
       <Button type="button" size="sm" loading={pending} onClick={run}>
-        {pending ? "Creating…" : "New link"}
+        {pending ? "Creating…" : "Get new link"}
       </Button>
       {result && !result.ok && <FieldError live>{result.error}</FieldError>}
       {result?.ok && <LinkBox result={result} />}

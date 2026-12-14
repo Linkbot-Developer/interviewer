@@ -47,13 +47,15 @@ export function waitingLine(row: PipelineRow, now: number, tz: string): WaitingL
   const stalled = stalledDays >= STALLED_DAYS;
   const lead = stalled ? `Stalled ${stalledDays} days · ` : "";
   if (row.waitingOn === "candidate") {
-    const sent = row.waitingSince ? ` · link sent ${day(row.waitingSince)}` : "";
-    return { icon: stalled ? "alert" : "clock", text: `${lead}Waiting for ${first(row.name)}${sent}`, stalled };
+    // This app never emails the link: "made" is when the recruiter created it, not when anyone received it.
+    if (cur.state === "started") return { icon: "clock", text: `${lead}Interview in progress`, stalled };
+    const made = row.waitingSince ? ` · link made ${day(row.waitingSince)}` : "";
+    return { icon: stalled ? "alert" : "clock", text: `${lead}Not started yet${made}`, stalled };
   }
   if (row.waitingOn === "recruiter") {
     const sinceWord = row.nextAction === "send_link" ? "advanced" : "finished";
     const since = row.waitingSince ? ` · ${sinceWord} ${ago(row.waitingSince, now)}` : "";
-    return { icon: stalled ? "alert" : "clock", text: `${lead}${row.nextAction === "send_link" ? "Waiting for you to send the link" : "Waiting for you"}${since}`, stalled };
+    return { icon: stalled ? "alert" : "clock", text: `${lead}${row.nextAction === "send_link" ? "Waiting for you to get the link" : "Waiting for you"}${since}`, stalled };
   }
   if (row.waitingOn === "scheduled") {
     const w = cur.dateWindow;
@@ -62,13 +64,16 @@ export function waitingLine(row: PipelineRow, now: number, tz: string): WaitingL
   return null;
 }
 
-export type RowAction = { kind: "link" | "send" | "reschedule"; label: string; primary: boolean; href?: string; candidateId: string };
+export type RowAction = { kind: "link" | "send" | "regenerate" | "reschedule"; label: string; primary: boolean; href?: string; candidateId: string };
 
 /** The one action on a row, from the server's `nextAction`. "Review" and "Decide" open the candidate page; they decide nothing. */
 export function rowAction(row: PipelineRow): RowAction | null {
   const cur = currentStage(row);
   const id = cur?.candidateId;
-  if (!row.nextAction || !id) return null;
+  if (!id) return null;
+  // The link was made but the candidate has not opened it: the recruiter may have lost it (it is shown once), so offer a new one.
+  if (!row.nextAction && row.waitingOn === "candidate" && cur?.state === "open") return { kind: "regenerate", label: "Get new link", primary: false, candidateId: id };
+  if (!row.nextAction) return null;
   const page = `/dashboard/candidates/${id}`;
   const stalled = (cur?.stalledDays ?? 0) >= STALLED_DAYS;
   switch (row.nextAction) {
@@ -78,7 +83,7 @@ export function rowAction(row: PipelineRow): RowAction | null {
       return { kind: "link", label: "Decide", primary: true, href: `${page}#decision`, candidateId: id };
     case "send_link":
       // Primary when we owe the link; default weight when the candidate has gone quiet and this is a re-send.
-      return { kind: "send", label: "Send link", primary: row.waitingOn === "recruiter" && !stalled, candidateId: id };
+      return { kind: "send", label: "Get link", primary: row.waitingOn === "recruiter" && !stalled, candidateId: id };
     case "reschedule":
       return { kind: "reschedule", label: "Reschedule", primary: true, candidateId: id };
   }
@@ -96,6 +101,16 @@ export function rowChip(row: PipelineRow): StatusKey | null {
 }
 
 export type PipelineFilter = "all" | "you" | "candidates";
+
+/**
+ * Who comes first. The server lists applications oldest first. People waiting on the recruiter come first (longest waiting first), then
+ * everyone else newest first, so someone just invited is at the top of the list, not hidden behind "Show more".
+ */
+export function orderRows(rows: PipelineRow[]): PipelineRow[] {
+  const you = rows.filter((r) => r.waitingOn === "recruiter");
+  const rest = rows.filter((r) => r.waitingOn !== "recruiter").reverse();
+  return [...you, ...rest];
+}
 
 export function filterRows(rows: PipelineRow[], f: PipelineFilter): PipelineRow[] {
   if (f === "you") return rows.filter((r) => r.waitingOn === "recruiter");

@@ -43,15 +43,16 @@ function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean
   const decided = c.decision !== null && !blind;
   const note = status === "completed" ? endNote(c) : null;
   const when =
-    status === "invited" ? `Link expires ${formatDay(c.tokenExpiresAt)}` : status === "expired" ? `Expired ${formatDay(c.tokenExpiresAt)}` : status === "completed" ? formatDay(c.completedAt) : null;
+    status === "invited" ? `Link made, not opened yet. Expires ${formatDay(c.tokenExpiresAt)}` : status === "expired" ? `Expired ${formatDay(c.tokenExpiresAt)}` : status === "completed" ? formatDay(c.completedAt) : null;
   const statusKey: StatusKey = lost ? "connection_lost" : status;
   const askedToType = !deleted && status === "invited" && c.kind !== "meeting" && Boolean(c.adjustmentRequestedAt) && !c.allowText;
 
   const label = (verb: string) => `${verb} ${c.name}`;
   return (
     <ListRow
-      href={viewable ? `/dashboard/candidates/${c.id}` : undefined}
-      ariaLabel={viewable ? `${c.name}, ${deleted ? "data deleted" : statusKey.replace("_", " ")}` : undefined}
+      // An unstarted invite opens too: its page says so, and holds the new-link and delete controls.
+      href={!deleted ? `/dashboard/candidates/${c.id}` : undefined}
+      ariaLabel={!deleted ? `${c.name}, ${statusKey.replace("_", " ")}` : undefined}
       primary={c.name}
       secondary={
         <>

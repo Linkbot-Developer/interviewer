@@ -14,6 +14,7 @@ import { StageDecisionBar } from "@/components/review/stage-decision-bar";
 import { EvidenceLegend } from "@/components/review/evidence-quote";
 import { ImportSteps } from "@/components/review/import-steps";
 import { LocalTime } from "@/components/review/local-time";
+import { NotStartedCard } from "@/components/review/not-started-card";
 import { ReopenInterview } from "@/components/review/reopen-interview";
 import { ScoreRow } from "@/components/review/score-row";
 import { DeliveryMetricsSection, IntegritySignals } from "@/components/review/signals";
@@ -131,6 +132,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const roundsCovered = review.roundsCovered;
   const status = inviteStatus(candidate);
   const completed = candidate.status === "completed";
+  // Nothing has been said and nothing is imported: there is nothing to read, score or decide yet, so none of that is shown.
+  const nothingYet = !completed && history.length === 0;
   const meeting = candidate.kind === "meeting";
   const fallbackTurns = candidate.state?.fallbackTurns ?? 0;
   const interviewerTurns = history.filter((t) => t.role === "interviewer").length;
@@ -177,7 +180,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
 
   return (
     <PageShell>
-      {!blind && (
+      {!blind && !nothingYet && (
         <a href="#decision" className="text-body sr-only rounded-control bg-sheet px-4 py-3 font-medium focus:not-sr-only focus:underline">
           Skip to the decision
         </a>
@@ -209,12 +212,16 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
           <StageTrack {...stageTrack(upcoming)} />
         </div>
       )}
-      <p className="text-caption -mt-4 text-ink-3" role="note">{REPORT_HEADER}</p>
+      {!nothingYet && <p className="text-caption -mt-4 text-ink-3" role="note">{REPORT_HEADER}</p>}
 
       {topNote && (
         <Note tier={topNote.tier} title={topNote.title} role={topNote.role}>
           {topNote.body}
         </Note>
+      )}
+
+      {nothingYet && (
+        <NotStartedCard state={status === "completed" ? "invited" : status} meeting={meeting} madeAt={candidate.linkIssuedAt ?? candidate.createdAt} expiresAt={candidate.tokenExpiresAt} candidateId={id} />
       )}
 
       {meeting && candidate.meetingProvider && (
@@ -381,7 +388,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
             <ul className="text-body space-y-2 py-3 text-ink-2">
               {later.map((st) => (
                 <li key={st.n}>
-                  Stage {st.n}: {st.title} · {st.state === "cancelled" || app!.status === "rejected" ? "will not happen" : st.n === here.n + 1 && here.decision === "proceed" ? "advanced to" : `not unlocked. It unlocks when you advance ${candidate.name}.`}
+                  Stage {st.n}: {st.title} · {st.state === "cancelled" || app!.status === "rejected" ? "will not happen" : st.n === here.n + 1 && here.decision === "proceed" ? "advanced to" : nothingYet ? `not unlocked. It opens after Stage ${here.n} is finished and you advance ${candidate.name}.` : `not unlocked. It unlocks when you advance ${candidate.name}.`}
                   {st.n === here.n + 1 && here.decision === "proceed" && st.linkState === "unsent" && st.candidateId && nextForSheet && (
                     <> <SendLinkButton name={candidate.name} next={nextForSheet} canInvite={canInvite} /></>
                   )}
@@ -392,7 +399,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         </Sheet>
       )}
 
-      {blind ? (
+      {nothingYet ? null : blind ? (
       <Sheet labelledBy="transcript">
         <h2 id="transcript" className="text-title3 mb-3 scroll-mt-4">Transcript</h2>
         {history.length === 0 ? (
@@ -428,7 +435,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       )}
 
       <Sheet>
-        {!meeting && <IntegritySignals flags={flags} />}
+        {!meeting && !nothingYet && <IntegritySignals flags={flags} />}
         {delivery && !meeting && <DeliveryMetricsSection metrics={delivery} />}
         {skipped.length > 0 && (
           <Disclosure summary={<Title id="not-asked">Questions not asked</Title>} meta={String(skipped.length)}>
@@ -443,7 +450,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
             </ul>
           </Disclosure>
         )}
-        {!blind && (
+        {!blind && !nothingYet && (
           <Disclosure summary={<Title id="note-title">Notes</Title>} meta={candidate.note ? "Saved" : undefined} defaultOpen={notedAt > 0}>
             <form action={saveNote.bind(null, id)} className="space-y-3">
               <Field as="textarea" id="note" name="note" label="Note" rows={5} maxLength={5000} defaultValue={candidate.note ?? ""} help="Your reasoning, follow-ups, things to check." />
@@ -538,7 +545,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       </div>
 
       {/* Last in the page so the sticky bar stays pinned to the foot of the screen the whole way down. Only a click here writes a decision. */}
-      {!blind && here ? (
+      {nothingYet ? null : !blind && here ? (
         <StageDecisionBar
           candidateId={id}
           name={candidate.name}

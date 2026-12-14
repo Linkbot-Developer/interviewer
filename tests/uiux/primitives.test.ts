@@ -140,11 +140,11 @@ describe("Field", () => {
 
 describe("StatusChip", () => {
   const WORDS: Record<StatusKey, string> = {
-    invited: "Invited", started: "In progress", completed: "Completed", expired: "Expired", connection_lost: "Connection lost",
+    invited: "Not started", started: "In progress", completed: "Completed", expired: "Expired", connection_lost: "Connection lost",
     withdrawn: "Withdrawn", draft: "Draft", published: "Published", scorecard_ready: "Scorecard ready", scorecard_failed: "Scorecard failed",
     transcript_missing: "Transcript not imported", no_decision: "No decision yet", shortlist: "Shortlisted", hold: "On hold", reject: "Rejected",
     over_time: "Over time", disabled: "Disabled", deleted_candidate: "Deleted candidate", adjustment: "Extra time",
-    advanced: "Advanced", missed: "Missed", cancelled: "Cancelled", scheduled: "Scheduled", link_sent: "Link sent", proceed: "Advanced",
+    advanced: "Advanced", missed: "Missed", cancelled: "Cancelled", scheduled: "Scheduled", link_sent: "Link made", proceed: "Advanced",
   };
 
   it.each(Object.entries(WORDS))("%s shows an icon and the word %j", (status, word) => {

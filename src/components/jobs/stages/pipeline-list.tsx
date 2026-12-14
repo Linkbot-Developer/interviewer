@@ -8,8 +8,8 @@ import { ListRow } from "@/components/ui/list-row";
 import { StageTrack, stageTrack } from "@/components/ui/stage-track";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { PipelineRow } from "@/lib/stages/types";
-import { countFor, currentStage, filterRows, rowAction, rowChip, rowLabel, waitingLine, type PipelineFilter, type RowAction } from "./pipeline-row";
-import { RescheduleDialog, SendLinkDialog } from "./stage-dialogs";
+import { countFor, currentStage, filterRows, orderRows, rowAction, rowChip, rowLabel, waitingLine, type PipelineFilter, type RowAction } from "./pipeline-row";
+import { NewLinkDialog, RescheduleDialog, SendLinkDialog } from "./stage-dialogs";
 
 /** Rows shown before "Show more". */
 const PREVIEW = 10;
@@ -30,7 +30,7 @@ export function PipelineList({ rows }: { rows: PipelineRow[] }) {
   const [all, setAll] = useState(false);
   const [tz, setTz] = useState("UTC");
   const [now, setNow] = useState(() => Date.now());
-  const [dialog, setDialog] = useState<{ kind: "send" | "reschedule"; row: PipelineRow; action: RowAction } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "send" | "regenerate" | "reschedule"; row: PipelineRow; action: RowAction } | null>(null);
 
   // Times are shown in the reader's own zone; the server can only render UTC, so the browser swaps its zone in after load.
   useEffect(() => {
@@ -40,7 +40,7 @@ export function PipelineList({ rows }: { rows: PipelineRow[] }) {
 
   if (rows.length === 0) return <EmptyState title="No candidates yet.">Use “Invite” to create the first link.</EmptyState>;
 
-  const filtered = filterRows(rows, filter);
+  const filtered = filterRows(orderRows(rows), filter);
   const shown = all ? filtered : filtered.slice(0, PREVIEW);
   const cur = dialog ? currentStage(dialog.row) : null;
 
@@ -90,7 +90,7 @@ export function PipelineList({ rows }: { rows: PipelineRow[] }) {
                         {action.label}
                       </LinkButton>
                     ) : (
-                      <Button type="button" variant={action.primary ? "primary" : "default"} aria-label={`${action.label} ${row.name}`} onClick={() => setDialog({ kind: action.kind === "send" ? "send" : "reschedule", row, action })}>
+                      <Button type="button" variant={action.primary ? "primary" : "default"} aria-label={`${action.label} ${row.name}`} onClick={() => setDialog({ kind: action.kind === "send" ? "send" : action.kind === "regenerate" ? "regenerate" : "reschedule", row, action })}>
                         {action.label}
                       </Button>
                     )
@@ -110,6 +110,7 @@ export function PipelineList({ rows }: { rows: PipelineRow[] }) {
         </p>
       )}
 
+      <NewLinkDialog open={dialog?.kind === "regenerate"} onClose={() => setDialog(null)} candidateId={dialog?.action.candidateId ?? ""} name={dialog?.row.name ?? ""} />
       <SendLinkDialog open={dialog?.kind === "send"} onClose={() => setDialog(null)} candidateId={dialog?.action.candidateId ?? ""} name={dialog?.row.name ?? ""} />
       <RescheduleDialog
         open={dialog?.kind === "reschedule"}

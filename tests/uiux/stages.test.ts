@@ -136,7 +136,7 @@ describe("StatusChip: the stage statuses", () => {
     ["missed", "Missed", "ui-tone-attention"],
     ["cancelled", "Cancelled", ""],
     ["scheduled", "Scheduled", "ui-tone-info"],
-    ["link_sent", "Link sent", ""],
+    ["link_sent", "Link made", ""],
   ];
   it.each(want)("%s is an icon and the word %s", (key, word, tone) => {
     const out = html(h(StatusChip, { status: key }));

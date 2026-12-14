@@ -15,7 +15,7 @@ type Tone = "neutral" | "ok" | "attention" | "problem" | "info";
 // The single source for every status in the product: icon, tone and word.
 // A rejection is a human decision, not a failure, so "reject" is neutral.
 const STATUS: Record<StatusKey, { icon: IconName; tone: Tone; word: string }> = {
-  invited: { icon: "link", tone: "neutral", word: "Invited" },
+  invited: { icon: "link", tone: "neutral", word: "Not started" },
   started: { icon: "clock", tone: "info", word: "In progress" },
   completed: { icon: "check", tone: "ok", word: "Completed" },
   expired: { icon: "clock", tone: "attention", word: "Expired" },
@@ -38,7 +38,7 @@ const STATUS: Record<StatusKey, { icon: IconName; tone: Tone; word: string }> = 
   missed: { icon: "clock", tone: "attention", word: "Missed" },
   cancelled: { icon: "x", tone: "neutral", word: "Cancelled" },
   scheduled: { icon: "clock", tone: "info", word: "Scheduled" },
-  link_sent: { icon: "link", tone: "neutral", word: "Link sent" },
+  link_sent: { icon: "link", tone: "neutral", word: "Link made" },
   // Same family as "shortlist" (ok), a different shape (arrow, not tick) and word, so the two never read alike.
   proceed: { icon: "next", tone: "ok", word: "Advanced" },
 };

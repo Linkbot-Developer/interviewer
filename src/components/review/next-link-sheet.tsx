@@ -20,7 +20,7 @@ export type NextStage = {
 };
 
 /**
- * "Send the next interview link": opened by the recruiter's own Advance click, or from the "Send link" button
+ * "Get the next interview link": opened by the recruiter's own Advance click, or from the "Get the Stage N link" button
  * when they chose "Not now". Nothing is sent until they press Create link or Send invitation. The link is shown
  * once with a Copy button.
  */
@@ -69,7 +69,7 @@ export function NextLinkSheet({ open, onClose, name, next, canInvite }: { open: 
     <DialogSheet
       open={open}
       onClose={close}
-      title={result ? `Link ready for ${name}, Stage ${next.n}` : "Send the next interview link"}
+      title={result ? `Link ready for ${name}, Stage ${next.n}` : "Get the next interview link"}
       description={result ? undefined : `Stage ${next.n} of ${next.total} for ${name}`}
       footer={
         result ? (
@@ -95,7 +95,7 @@ export function NextLinkSheet({ open, onClose, name, next, canInvite }: { open: 
                 <Button type="button" onClick={copyLink}>{copy === "copied" ? "Copied" : "Copy link"}</Button>
               </div>
               {copy === "failed" && <FieldError live>Could not copy. Select the link and copy it yourself.</FieldError>}
-              <p className="text-caption text-ink-3">Shown once. If you lose it, make a new link from the pipeline (“Send link”).</p>
+              <p className="text-caption text-ink-3">Shown once. If you lose it, make a new one from the candidate list.</p>
             </>
           )}
           {result.calendar && <p className="text-body">{result.calendar.message}</p>}
@@ -103,7 +103,7 @@ export function NextLinkSheet({ open, onClose, name, next, canInvite }: { open: 
       ) : (
         <div className="space-y-3">
           <p className="text-body">
-            You advanced <strong>{name}</strong> to <strong>Stage {next.n} of {next.total}: {next.title}</strong>{next.kind ? ` (${next.kind === "meeting" ? "meeting" : "AI interview"})` : ""}. That was your decision. Nothing is sent until you send it.
+            You advanced <strong>{name}</strong> to <strong>Stage {next.n} of {next.total}: {next.title}</strong>{next.kind ? ` (${next.kind === "meeting" ? "meeting" : "AI interview"})` : ""}. That was your decision. This app does not send emails: copy the link and send it to them yourself.
           </p>
           {next.window && (
             <p className="text-body text-ink-2">
@@ -124,12 +124,12 @@ function WindowInOwnZone({ window: w }: { window: { openAt: number; closeAt: num
   return <span className="num">{text}</span>;
 }
 
-/** The quiet "Send link" button for a stage that was advanced but whose link is not made yet. */
+/** The quiet "Get the Stage N link" button for a stage that was advanced but whose link is not made yet. */
 export function SendLinkButton({ name, next, canInvite }: { name: string; next: NextStage; canInvite: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button type="button" variant="quiet" onClick={() => setOpen(true)}>Send the Stage {next.n} link</Button>
+      <Button type="button" variant="quiet" onClick={() => setOpen(true)}>Get the Stage {next.n} link</Button>
       <NextLinkSheet open={open} onClose={() => setOpen(false)} name={name} next={next} canInvite={canInvite} />
     </>
   );

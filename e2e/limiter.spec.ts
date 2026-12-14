@@ -13,7 +13,8 @@ test("password guessing is bounded even when the x-forwarded-for header changes 
     await page.getByLabel("Email").fill("qa@example.com");
     await page.getByLabel("Password").fill(`wrong-password-${i}`);
     await page.getByRole("button", { name: "Sign in" }).click();
-    const message = await page.locator("form p[role='alert']").innerText();
+    // The login error is a Note (role=alert) in #login-error, above the form fields, not a p inside the form.
+    const message = await page.locator("#login-error").innerText();
     outcomes.push(message.startsWith("Too many") ? "locked" : "wrong");
     await ctx.close();
     if (outcomes.at(-1) === "locked") break;

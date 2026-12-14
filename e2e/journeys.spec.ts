@@ -69,7 +69,7 @@ test("J1 recruiter logs in, creates, edits, drafts and publishes a job", async (
   await openScoredRound(page); // w5: weights are inside "Scoring"
   await expect(page.getByLabel(/^Weight of /).first()).toHaveValue("1");
   await page.goto("/dashboard");
-  await expect(page.getByRole("row").filter({ hasText: JOB_TITLE }).first()).toContainText("Draft");
+  await expect(page.getByRole("listitem").filter({ hasText: JOB_TITLE }).first()).toContainText("Draft");
 
   // Publish.
   await page.goto(`/dashboard/jobs/${jobId}`);
@@ -108,7 +108,9 @@ test("J2 invite link: lobby shows the AI notice, consent gates joining, join in 
   await consent.check();
   await cand.getByRole("button", { name: "Continue to device check" }).click();
   // No microphone has been granted, so voice joining is blocked; text is offered.
-  await expect(cand.getByRole("button", { name: "Join interview" })).toBeDisabled();
+  // w5: until the browser reports a microphone state, the lobby offers "Turn on camera and microphone" instead of a disabled Join button.
+  await expect(cand.getByRole("button", { name: "Join interview" })).toHaveCount(0);
+  await expect(cand.getByRole("button", { name: "Turn on camera and microphone" })).toBeVisible();
   await cand.getByRole("button", { name: "Join in text-only mode" }).click();
 
   await expect(cand.locator("#answer")).toBeVisible();
@@ -308,7 +310,7 @@ test("J8 deleting candidate data removes the transcript from the review page", a
   await page.getByRole("button", { name: "Delete transcript, scores and details" }).click();
   await page.waitForURL(`**/dashboard/jobs/${jobId}`);
   // The row is anonymised in place: the name and email are gone, a tombstone remains.
-  await expect(page.getByRole("row").filter({ hasText: "Data deleted" })).toHaveCount(1);
+  await expect(page.getByRole("listitem").filter({ hasText: "Data deleted" })).toHaveCount(1);
   await expect(page.getByText(who.name)).toHaveCount(0);
   await expect(page.getByText(who.email)).toHaveCount(0);
 
@@ -401,6 +403,7 @@ test("J11 answers and guide fields can be typed key by key with a real keyboard"
   // Guide editor: with the error list showing, a field keeps focus while typing.
   const draftId = await createJob(page, "Typing check role");
   await page.goto(`/dashboard/jobs/${draftId}`);
+  await openRound(page, 1); // w5: rounds are collapsed disclosures
   const q = page.getByRole("textbox", { name: "Question 1, round 1", exact: true });
   await q.fill("x");
   await page.getByRole("button", { name: "Publish guide" }).click();
@@ -420,7 +423,8 @@ test("J12 interviews are voice only: no typing unless the recruiter allowed it f
   await expect(cand.getByText("The interview is spoken")).toBeVisible();
   await cand.getByRole("checkbox").check();
   await cand.getByRole("button", { name: "Continue to device check" }).click();
-  await expect(cand.getByRole("button", { name: "Join interview" })).toBeVisible();
+  // w5: the voice route is "Turn on camera and microphone" until a microphone state is known, then "Join interview".
+  await expect(cand.getByRole("button", { name: "Join interview" }).or(cand.getByRole("button", { name: "Turn on camera and microphone" }))).toBeVisible();
   await expect(cand.getByRole("button", { name: /text-only/ })).toHaveCount(0);
 
   // Asking the server for text mode directly is refused, and the link is not used up.
@@ -476,7 +480,7 @@ test("J14 a candidate who cannot use a microphone can ask to type, and the recru
   await expect(cand.getByText("Request sent.")).toBeVisible();
 
   await page.goto(`/dashboard/jobs/${jobId}`);
-  const row = page.getByRole("row").filter({ hasText: who.email });
+  const row = page.getByRole("listitem").filter({ hasText: who.email });
   await expect(row.getByText("Asked to answer by typing")).toBeVisible();
   await row.getByRole("button", { name: "Allow typed answers" }).click();
   await expect(row.getByRole("button", { name: /Typed answers: allowed/ })).toBeVisible();

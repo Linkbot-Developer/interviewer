@@ -746,7 +746,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
             {status}
           </p>
           {/* The question is capped so the tile keeps at least ~160px: 80px under 700px tall (3 lines), 56px under 420px tall (2 lines); longer text scrolls inside. */}
-          <p className="text-title3 mt-2 max-h-32 min-h-12 overflow-y-auto font-medium [@media(max-height:700px)]:max-h-20 [@media(max-height:420px)]:mt-1 [@media(max-height:420px)]:min-h-0 [@media(max-height:420px)]:max-h-14" lang={config.language} tabIndex={0} role="group" aria-label="Caption text">
+          <p className="text-title3 ui-scroll-cue mt-2 max-h-32 min-h-12 overflow-y-auto font-medium [@media(max-height:700px)]:max-h-20 [@media(max-height:420px)]:mt-1 [@media(max-height:420px)]:min-h-0 [@media(max-height:420px)]:max-h-14" lang={config.language} tabIndex={0} role="group" aria-label="Caption text">
             {phase === "listening" && heard ? <><span className="text-room-ink-2" lang="en">You: </span>{heard}</> : caption ? <><span className="text-room-ink-2" lang="en">Anna: </span>{caption}</> : <span className="text-room-ink-2" lang="en">Captions appear here.</span>}
           </p>
           {/* Screen readers get each complete reply once, not every caption update. */}

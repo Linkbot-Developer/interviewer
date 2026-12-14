@@ -1144,6 +1144,15 @@ body:has(dialog[open]) {
     overscroll-behavior: contain;
     padding: var(--space-2) var(--space-5) var(--space-5);
   }
+  /* A scrollable block on the dark room that shows, with a soft edge, that there is more above or below. The "local" layers
+     cover the "scroll" shades at either end, so a shade appears only on the side that still has hidden text. */
+  .ui-scroll-cue {
+    background:
+      linear-gradient(var(--color-room) 30%, transparent) top / 100% 24px no-repeat local,
+      linear-gradient(transparent, var(--color-room) 70%) bottom / 100% 24px no-repeat local,
+      linear-gradient(rgb(255 255 255 / 0.4), transparent) top / 100% 14px no-repeat scroll,
+      linear-gradient(transparent, rgb(255 255 255 / 0.4)) bottom / 100% 14px no-repeat scroll;
+  }
   .ui-dialog-foot {
     display: flex;
     flex-wrap: wrap;

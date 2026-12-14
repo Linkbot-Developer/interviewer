@@ -20,7 +20,10 @@ export default async function LoginPage() {
     <main id="content" style={accentStyle(cfg?.accentColor ?? DEFAULT_ACCENT)} className="grid min-h-dvh place-items-center px-6 py-8">
       <div className="w-full max-w-sm">
         {/* One thing to do: the agency, the title, two fields, one button. */}
-        <p className="text-callout text-center text-ink-2">{cfg?.agencyName ?? "Interviewer"}</p>
+        <div className="flex justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={cfg?.logo ?? "/brand/logo-navy.webp"} alt={cfg?.agencyName ?? "Linkbot"} width={cfg?.logo ? 120 : 84} height={28} className="h-7 w-auto max-w-[120px] object-contain" />
+        </div>
         <h1 className="text-title2 mt-2 mb-6 text-center">Sign in</h1>
         <Sheet>
           {!configured && (

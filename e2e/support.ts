@@ -167,7 +167,7 @@ export async function createInvite(page: Page, jobId: string, who: { name: strin
 
 export async function candidateIdFor(page: Page, jobId: string, email: string): Promise<string> {
   await page.goto(`/dashboard/jobs/${jobId}`);
-  const row = page.getByRole("row").filter({ hasText: email });
+  const row = page.getByRole("listitem").filter({ hasText: email });
   const href = await row.getByRole("link", { name: /Review|View/ }).getAttribute("href");
   return href!.split("/").pop()!;
 }

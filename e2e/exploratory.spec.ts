@@ -4,6 +4,7 @@ import {
   AUTH_FILE,
   JOB_TITLE,
   openDisclosure,
+  openRound,
   openScoredRound,
   candidateIdFor,
   captionOf,
@@ -78,12 +79,14 @@ test.describe("charter: double click and double submit", () => {
     await page.goto(`/dashboard/jobs/${jobId}`);
     await publishGuide(page);
     const who = person(info, "dblinvite");
-    await page.getByLabel("Candidate name").fill(who.name);
-    await page.getByLabel("Email", { exact: true }).fill(who.email);
+    // w5: invite fields live in the "Invite candidates" dialog; labels end in "(required)".
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    await page.getByLabel(/^Candidate name/).fill(who.name);
+    await page.getByLabel(/^Email/).fill(who.email);
     await page.getByRole("button", { name: "Create link" }).dblclick();
     await expect(page.getByLabel(/^Interview link for /).first()).toBeVisible();
     await page.goto(`/dashboard/jobs/${jobId}`);
-    await expect(page.getByRole("row").filter({ hasText: who.email })).toHaveCount(1);
+    await expect(page.getByRole("listitem").filter({ hasText: who.email })).toHaveCount(1);
   });
 });
 
@@ -214,6 +217,7 @@ test.describe("charter: editing a guide into invalid states", () => {
 
   test("E7a a blank question blocks publishing with a message a recruiter can read", async ({ page }) => {
     const jobId = await createJob(page, "Guide edge cases A");
+    await openRound(page, 1); // w5: rounds are collapsed disclosures
     await page.getByLabel("Question 1, round 1", { exact: true }).fill("");
     await page.getByRole("button", { name: "Publish guide" }).click();
     await expect(issuesBox(page)).toBeVisible();
@@ -237,6 +241,7 @@ test.describe("charter: editing a guide into invalid states", () => {
 
   test("E7c round minutes that exceed the interview length block publishing; the draft still saves", async ({ page }) => {
     await createJob(page, "Guide edge cases C");
+    await openRound(page, 1); // w5: the minutes input is inside the closed round
     await page.locator("input[type='number']").first().fill("45");
     // The over-length warning is now an "Over by N min" chip (icon plus words) beside the total, not a red class.
     await expect(page.getByText(/of 30 min planned/)).toBeVisible();
@@ -256,17 +261,18 @@ test.describe("charter: editing a guide into invalid states", () => {
     // Rounds are now collapsed list items (li#round-N, no section.card); a round's Remove button is inside its disclosure, so open the first before each click.
     const rounds = page.locator("li[id^='round-']");
     for (let i = 0; i < 3; i++) {
-      await rounds.first().locator("summary").click();
+      await openRound(page, 1); // w5: first() would match 5 nested summaries (round, Scoring, ...): the round's own is the first
       await rounds.first().getByRole("button", { name: /^Remove round / }).click();
     }
     await expect(rounds).toHaveCount(3);
-    await rounds.first().locator("summary").click();
+    await openRound(page, 1);
     await expect(rounds.first().getByRole("button", { name: /^Remove round / })).toBeDisabled();
     void roundRemove;
   });
 
   test("E7e the wrap-up must stay last", async ({ page }) => {
     await createJob(page, "Guide edge cases E");
+    await openRound(page, await page.locator("li[id^='round-']").count()); // w5: the last round's type select is inside its closed disclosure
     await page.getByLabel(/^Type of round /).last().selectOption("intro");
     await page.getByRole("button", { name: "Publish guide" }).click();
     await expect(issuesBox(page)).toContainText("wrap-up");
@@ -283,6 +289,7 @@ test.describe("charter: reverting and regenerating", () => {
 
     const jobId = await createJob(page, "Revert probe");
     await publishGuide(page);
+    await openDisclosure(page, "Interview guide"); // w5: the revert button sits inside the closed "Interview guide" disclosure
     await page.getByRole("button", { name: "Revert to draft to edit" }).click();
     await expect(page.getByRole("button", { name: "Publish guide" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Invite", exact: true })).toHaveCount(0); // w5: invite is a button on a published job
@@ -297,7 +304,7 @@ test.describe("charter: reverting and regenerating", () => {
     const oldLink = await createInvite(page, jobId, who);
 
     await page.goto(`/dashboard/jobs/${jobId}`);
-    const row = page.getByRole("row").filter({ hasText: who.email });
+    const row = page.getByRole("listitem").filter({ hasText: who.email });
     await row.getByRole("button", { name: "New link" }).dblclick();
     const fresh = await page.getByLabel(/^Interview link for /).first().inputValue();
     expect(fresh).not.toBe(oldLink);
@@ -314,7 +321,7 @@ test.describe("charter: reverting and regenerating", () => {
     // Once the candidate has started, no new link is offered.
     await joinText(newPage, fresh);
     await page.goto(`/dashboard/jobs/${jobId}`);
-    await expect(page.getByRole("row").filter({ hasText: who.email }).getByRole("button", { name: "New link" })).toHaveCount(0);
+    await expect(page.getByRole("listitem").filter({ hasText: who.email }).getByRole("button", { name: "New link" })).toHaveCount(0);
   });
 });
 

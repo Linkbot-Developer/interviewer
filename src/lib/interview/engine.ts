@@ -11,9 +11,10 @@ import { verifyReceipt } from "@/lib/voice/receipt";
 import { signSentence } from "@/lib/voice/sentence";
 import { createSentenceSplitter } from "@/lib/voice/speaker";
 import { mockReply } from "./mock";
-import { closingLine, coreLine, stablePrompt, stepTail, toMessages, turnPrompt } from "./prompt";
+import { closingLine, coreLine, fallbackLead, recentOpeners, stablePrompt, stepTail, toMessages, turnPrompt } from "./prompt";
+import { createReplyGuard, type GuardRules } from "./reply-guard";
 import { activeMs, finalize, loadTurns, allowedMinutes } from "./session";
-import { applyAction, createTagParser, decideDirective, initialState, planStep, publicState, type Action, type Directive } from "./state";
+import { applyAction, createTagParser, decideDirective, initialState, planStep, publicState, type Action, type Directive, type Step } from "./state";
 
 export type TurnInput =
   | {
@@ -53,6 +54,35 @@ function answerProvenance(candidateId: string, openSeq: number, input: Extract<T
     throw new ReceiptRejected("That recording can no longer be used as it was sent. Please answer again.");
   }
   return { source: "voice", durationMs: check.durationMs };
+}
+
+/**
+ * What the model's own words may look like for each step. The guide's question is added after them wherever the step has one,
+ * so the model's part never asks anything; a free reply asks at most one question.
+ */
+function guardRules(step: Step, action: Action): GuardRules {
+  switch (step.kind) {
+    case "hold":
+      return { maxWords: 20, questions: 0 };
+    case "stop":
+      return { maxWords: 40, questions: 0 };
+    case "repeat":
+      return { maxWords: 25, questions: 0, echo: step.text };
+    case "core":
+      return { maxWords: 40, questions: 0, echo: `${step.question} ${step.redirect ?? ""}` };
+    case "opening":
+      return { maxWords: 60, questions: 0, praise: false, echo: step.question };
+    case "bridge":
+      return { maxWords: 60, questions: 0, echo: step.question };
+    case "answer":
+      return { maxWords: 70, questions: 0, echo: step.question, restate: step.clarify === true };
+    case "probe":
+      return action === "redirect" ? { maxWords: 30, questions: 0, echo: step.question } : { maxWords: 50, questions: 1, echo: step.question };
+    case "closing":
+      return { maxWords: 30, questions: 0 };
+    default:
+      return { maxWords: 70, questions: 1 };
+  }
 }
 
 /** A turn that has held the lock this long is assumed dead (process restart mid-reply). */
@@ -180,7 +210,8 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
       ? { kind: "must_end" }
       : decideDirective(state, guide, elapsed, lengthMinutes, timeScale, lastAnswer);
   // What the guide's plan says to do next. Core questions come from the guide, never from the model.
-  const step = planStep({ state, guide, directive, lastAnswer, activeMs: elapsed, lengthMinutes, timeScale });
+  const step = planStep({ state, guide, directive, lastAnswer, lastInterviewer: last?.role === "interviewer" ? last.text : undefined, activeMs: elapsed, lengthMinutes, timeScale });
+  const recent = recentOpeners(history);
   const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
   const agencyName = cfg?.agencyName ?? "the agency";
   const firstName = candidate.name.trim().split(/\s+/)[0] ?? "there";
@@ -209,10 +240,11 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
       let requested: Action = "stay";
       let patch = {};
       let usedMock = false;
+      let failed = false; // the model errored (as opposed to answering with something the guard cut)
 
-      // A core question is the guide's own text after a fixed acknowledgement, and the goodbye is fixed wording:
-      // neither calls the model, so there is nothing to reword.
-      const fixed = step.kind === "core" ? coreLine(state, step.question) : step.kind === "closing" ? closingLine(firstName, agencyName, stage) : null;
+      // The goodbye is fixed wording and never calls the model. A core question is the guide's own text; with a model configured it is
+      // preceded by a short lead-in written from what the candidate just said, and without one by a fixed acknowledgement.
+      const fixed = step.kind === "closing" ? closingLine(firstName, agencyName, stage) : step.kind === "core" && llmBackend() === "none" ? coreLine(state, step.question) : null;
       if (fixed) {
         text = fixed;
         sendText(text);
@@ -224,32 +256,54 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
       for (let attempt = 1; attempt <= attempts && !text.trim(); attempt++) {
         try {
           const parser = createTagParser();
+          // Only sentences that pass the guard reach the candidate: a line that praises, mentions a score, remarks on the person
+          // or asks a second question is dropped, and the guide's own words (or a neutral line) take its place.
+          const held: { guard: ReturnType<typeof createReplyGuard> | null } = { guard: null };
+          const release = (visible: string) => {
+            if (!visible) return;
+            held.guard ??= createReplyGuard(guardRules(step, parser.action));
+            const ok = held.guard.push(visible);
+            if (ok) {
+              text += ok;
+              sendText(ok);
+            }
+          };
           const stream = streamReply({
             stable: stablePrompt(job, guide, agencyName, stage ? { ref: stage, continuity } : null),
-            volatile: turnPrompt(guide, state, directive, firstName, step, stage),
+            volatile: turnPrompt(guide, state, directive, firstName, step, stage, recent),
             messages: toMessages(history),
           });
-          for await (const delta of stream) {
-            const visible = parser.push(delta);
-            if (visible) {
-              text += visible;
-              sendText(visible);
-            }
+          for await (const delta of stream) release(parser.push(delta));
+          release(parser.flush());
+          const unfinished = held.guard?.flush();
+          if (unfinished) {
+            text += unfinished;
+            sendText(unfinished);
           }
-          const rest = parser.flush();
-          if (rest) {
-            text += rest;
-            sendText(rest);
-          }
+          if (held.guard?.rejected) logInfo("interview.reply_cut", `${step.kind}:${held.guard.rejected}`);
           requested = parser.action;
         } catch (error) {
+          failed = true;
           if (!(error instanceof LlmUnavailable)) logError("interview.reply", error);
           if (error instanceof LlmUnavailable && (error.reason === "not_configured" || error.reason === "auth")) break;
           if (!text.trim() && attempt < attempts) await pause(700);
         }
       }
+      // The model could not write this line (or every sentence was cut): a neutral fixed line takes its place and the guide's words still follow.
+      if (!text.trim() && !fixed) {
+        const lead = fallbackLead(step, state, !failed);
+        if (lead) {
+          text = lead;
+          sendText(text);
+          // A follow-up that could not be used asks the guide's question again instead, which costs the probe like any redirect.
+          if (step.kind === "probe") requested = "redirect";
+        }
+      }
+      // A follow-up that came out without its question (the question was cut, or the model only acknowledged) would leave the candidate
+      // with nothing to answer: the guide's own question is asked again instead, which costs the follow-up like any redirect.
+      if (step.kind === "probe" && requested !== "redirect" && text.trim() && !/[?？]/.test(text)) requested = "redirect";
       // Words the guide fixes (the next question, the approved closing) go after the model's, so the model cannot change them.
-      const tail = text.trim() ? stepTail(step) : null;
+      const tail = text.trim() ? stepTail(step, requested, state.askedInRound) : null;
       if (tail) {
         text = `${text.trimEnd()} ${tail}`;
         sendText(` ${tail}`);

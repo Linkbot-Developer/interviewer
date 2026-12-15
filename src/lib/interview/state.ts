@@ -1,4 +1,5 @@
 import { isPlannedRound, maxProbes, questionPlan, type Guide, type PlannedQuestion, type Round } from "@/lib/guide/schema";
+import { readAnswer } from "./read-answer";
 
 // The server owns round progression. A model (or the scripted interviewer) may
 // ask to stay, advance or end; these functions decide what actually happens.
@@ -15,6 +16,8 @@ export type InterviewState = {
   followUps: number;
   /** Candidate questions about the role answered in the current round (capped). */
   sideAnswers?: number;
+  /** Turns in a row that were spent on repeating a question or giving a moment, so that a bad microphone cannot hold the interview forever. */
+  nudges?: number;
   /** Core questions the interview did not get to, for the reviewer. */
   skipped?: SkippedQuestion[];
   done: boolean;
@@ -26,7 +29,8 @@ export type InterviewState = {
 
 export type SkippedQuestion = { roundId: string; question: string; mustAsk: boolean; reason: "short_on_time" | "total_time" };
 
-export type Action = "stay" | "advance" | "end";
+/** "redirect": the candidate's answer did not touch the question, so the guide's question is asked again after the model's words. Only a probe may use it. */
+export type Action = "stay" | "advance" | "end" | "redirect";
 
 export type Directive =
   | { kind: "free"; canAdvance: boolean }
@@ -49,6 +53,8 @@ const MINUTE = 60_000;
 export const MUST_ASK_OVERRUN = 1.25;
 /** Candidate questions about the role that are answered in one round before the plan carries on regardless. */
 export const MAX_SIDE_ANSWERS = 2;
+/** Turns in a row spent repeating a question or giving a moment before the plan carries on. */
+export const MAX_NUDGES = 2;
 
 // --- the plan: what the interviewer does next in a scored round ------------------------------
 // Core questions are the guide's own text, asked in order and never produced by a model. A model only
@@ -57,11 +63,17 @@ export const MAX_SIDE_ANSWERS = 2;
 
 export type Step =
   /** The guide's question, word for word, after a fixed acknowledgement. No model. */
-  | { kind: "core"; index: number; question: string; skipped: number[] }
-  /** One follow-up on what was just said; the model writes it. */
-  | { kind: "probe" }
-  /** The candidate asked about the role: the model answers from the job description, then `question` is repeated word for word. */
-  | { kind: "answer"; question: string }
+  | { kind: "core"; index: number; question: string; skipped: number[]; /** The question still open, offered to the model to ask again instead when the answer missed it entirely. Present only while a probe is left to spend. */ redirect?: string }
+  /** One follow-up on what was just said; the model writes it. `scaffold`: the candidate did not know, so the follow-up lowers the bar instead of asking for detail. `question` is asked again if the model finds the answer did not address it. */
+  | { kind: "probe"; question: string; flavor?: "scaffold" }
+  /** The candidate did not hear the question or asked to hear it again: the model says one short line and `text` is repeated word for word. */
+  | { kind: "repeat"; text: string; why: "unheard" | "asked" }
+  /** The candidate asked for a moment: one short line from the model, no question. */
+  | { kind: "hold" }
+  /** The candidate said they want to stop: one kind line from the model that respects it and points to the stop control. No question, no persuasion. */
+  | { kind: "stop" }
+  /** The candidate asked about the role (or what the question meant): the model answers from the job description or restates simply, then `question` is repeated word for word. */
+  | { kind: "answer"; question: string; clarify?: boolean }
   /** The model greets; `question` follows word for word. */
   | { kind: "opening"; question: string }
   /** The model bridges to the next round; `question` follows word for word. */
@@ -95,14 +107,41 @@ function selectNext(state: InterviewState, round: Round, plan: PlannedQuestion[]
   return { index: null, skipped };
 }
 
+/** What to say again: the open question when the last line ended with it, otherwise the last line itself if it is short. */
+function repeatText(open: string, lastInterviewer: string | undefined): string {
+  const t = lastInterviewer?.trim();
+  if (!t || t.endsWith(open)) return open;
+  return wordCount(t) <= 45 ? t : open;
+}
+
 /** What happens in a planned round after the candidate's answer; null when the round's plan is finished. */
-function chooseStep(state: InterviewState, round: Round, plan: PlannedQuestion[], activeMs: number, lengthMinutes: number, timeScale: number, lastAnswer: string | undefined): Step | null {
+function chooseStep(state: InterviewState, round: Round, plan: PlannedQuestion[], activeMs: number, lengthMinutes: number, timeScale: number, lastAnswer: string | undefined, lastInterviewer?: string): Step | null {
   const timeUp = Math.min(round.minutes * MINUTE * timeScale - (activeMs - state.roundStartedMs), lengthMinutes * MINUTE - activeMs) <= 0;
   const open = plan[state.seedIndex - 1];
   if (!timeUp && lastAnswer !== undefined && open) {
+    const kind = readAnswer(lastAnswer);
+    const nudges = state.nudges ?? 0;
+    if (kind === "stop" && nudges < MAX_NUDGES) return { kind: "stop" };
+    if (kind === "pause" && nudges < MAX_NUDGES) return { kind: "hold" };
+    if ((kind === "empty" || kind === "repeat") && nudges < MAX_NUDGES) return { kind: "repeat", text: repeatText(open.text, lastInterviewer), why: kind === "repeat" ? "asked" : "unheard" };
+    // Did not understand it, or asked again and again to hear it: say it in other words instead.
+    if (kind === "unclear" || kind === "repeat") return { kind: "answer", question: open.text, clarify: true };
+    // Nothing to build a follow-up on: carry on with the plan (the answer is simply absent, which the reviewer sees in the transcript).
+    if (kind === "empty" || kind === "pause" || kind === "stop") return nextCore(state, round, plan, activeMs, lengthMinutes, timeScale);
+    if (kind === "dont_know") {
+      if (state.followUps < maxProbes(round)) return { kind: "probe", question: open.text, flavor: "scaffold" };
+      return nextCore(state, round, plan, activeMs, lengthMinutes, timeScale);
+    }
     if (isRoleQuestion(lastAnswer) && (state.sideAnswers ?? 0) < MAX_SIDE_ANSWERS) return { kind: "answer", question: open.text };
-    if (state.followUps < maxProbes(round) && wantsProbe(lastAnswer)) return { kind: "probe" };
+    if (state.followUps < maxProbes(round) && wantsProbe(lastAnswer)) return { kind: "probe", question: open.text };
+    // A full answer gets no follow-up by rule, so the model's only way to say "that did not touch the question" is to ask it again. It costs the probe.
+    const next = nextCore(state, round, plan, activeMs, lengthMinutes, timeScale);
+    return next && next.kind === "core" && state.followUps < maxProbes(round) ? { ...next, redirect: open.text } : next;
   }
+  return nextCore(state, round, plan, activeMs, lengthMinutes, timeScale);
+}
+
+function nextCore(state: InterviewState, round: Round, plan: PlannedQuestion[], activeMs: number, lengthMinutes: number, timeScale: number): Step | null {
   const next = selectNext(state, round, plan, activeMs, lengthMinutes, timeScale);
   return next.index === null ? null : { kind: "core", index: next.index, question: plan[next.index]!.text, skipped: next.skipped };
 }
@@ -112,6 +151,8 @@ export function planStep(input: {
   guide: Guide;
   directive: Directive | "kickoff";
   lastAnswer: string;
+  /** The interviewer's last line, so that "say that again" repeats what was actually said. */
+  lastInterviewer?: string;
   activeMs: number;
   lengthMinutes: number;
   timeScale: number;
@@ -128,7 +169,7 @@ export function planStep(input: {
   }
   const round = roundAt(guide, state.roundIndex);
   if (!isPlannedRound(round)) return { kind: "legacy" };
-  return chooseStep(state, round, questionPlan(round), input.activeMs, input.lengthMinutes, input.timeScale, input.lastAnswer) ?? { kind: "legacy" };
+  return chooseStep(state, round, questionPlan(round), input.activeMs, input.lengthMinutes, input.timeScale, input.lastAnswer, input.lastInterviewer) ?? { kind: "legacy" };
 }
 
 /** Core questions left unasked when a round is closed early, for the reviewer. Optional (non-core) questions are not recorded. */
@@ -202,26 +243,35 @@ export function applyAction(
     seedIndex: 1,
     followUps: 0,
     sideAnswers: 0,
+    nudges: 0,
   });
+  // Any turn that is not a repeat or a moment's wait settles the count.
+  const settled = (s: InterviewState): InterviewState => (s.nudges ? { ...s, nudges: 0 } : s);
   if (directive.kind === "must_advance") {
     const left = plan ? skippedAtClose(state, plan.guide, directive) : [];
     return { state: { ...enter(directive.toIndex), ...(left.length ? { skipped: [...(state.skipped ?? []), ...left] } : {}) }, applied: "advance" };
   }
   const step = plan?.step;
+  if (step?.kind === "core" && requested === "redirect" && step.redirect) {
+    return { state: settled({ ...state, askedInRound: state.askedInRound + 1, followUps: state.followUps + 1 }), applied: "stay" };
+  }
   if (plan && step?.kind === "core") {
     const round = roundAt(plan.guide, state.roundIndex);
     const questions = questionPlan(round);
     const passed = step.skipped.map((i): SkippedQuestion => ({ roundId: round.id, question: questions[i]!.text, mustAsk: questions[i]!.mustAsk, reason: "short_on_time" }));
     const skipped = passed.length ? [...(state.skipped ?? []), ...passed] : state.skipped;
-    return { state: { ...state, askedInRound: state.askedInRound + 1, seedIndex: step.index + 1, followUps: 0, ...(skipped ? { skipped } : {}) }, applied: "stay" };
+    return { state: settled({ ...state, askedInRound: state.askedInRound + 1, seedIndex: step.index + 1, followUps: 0, ...(skipped ? { skipped } : {}) }), applied: "stay" };
   }
-  if (step?.kind === "probe") return { state: { ...state, askedInRound: state.askedInRound + 1, followUps: state.followUps + 1 }, applied: "stay" };
-  if (step?.kind === "answer") return { state: { ...state, askedInRound: state.askedInRound + 1, sideAnswers: (state.sideAnswers ?? 0) + 1 }, applied: "stay" };
+  // Repeating a line or giving a moment asks nothing new: the question count that caps a round is left alone.
+  if (step?.kind === "repeat" || step?.kind === "hold" || step?.kind === "stop") return { state: { ...state, nudges: (state.nudges ?? 0) + 1 }, applied: "stay" };
+  // A probe that found the answer off the question asks the guide's question again; it still uses up the probe so it cannot repeat.
+  if (step?.kind === "probe") return { state: settled({ ...state, askedInRound: state.askedInRound + 1, followUps: state.followUps + 1 }), applied: "stay" };
+  if (step?.kind === "answer") return { state: settled({ ...state, askedInRound: state.askedInRound + 1, sideAnswers: step.clarify ? state.sideAnswers : (state.sideAnswers ?? 0) + 1 }), applied: "stay" };
   if (requested === "advance" && directive.canAdvance) {
     return { state: enter(state.roundIndex + 1), applied: "advance" };
   }
   // "end" is only honoured through must_end; anything else continues the round.
-  return { state: { ...state, askedInRound: state.askedInRound + 1 }, applied: "stay" };
+  return { state: settled({ ...state, askedInRound: state.askedInRound + 1 }), applied: "stay" };
 }
 
 export type PublicState = {
@@ -244,7 +294,7 @@ export function publicState(state: InterviewState, guide: Guide, activeMs: numbe
 
 // --- control tag parsing -----------------------------------------------------
 
-const TAG = /^\s*\[\[(stay|advance|end)\]\]\s*/i;
+const TAG = /^\s*\[\[(stay|advance|end|redirect)\]\]\s*/i;
 
 /**
  * Strips the leading [[stay|advance|end]] tag from a streamed reply.
@@ -266,7 +316,7 @@ export function createTagParser() {
       }
       // Hold back while the text could still be the start of a tag.
       const trimmed = buffer.trimStart();
-      if (trimmed === "" || /^\[(\[[a-z]{0,7}\]?)?$/i.test(trimmed)) return "";
+      if (trimmed === "" || /^\[(\[[a-z]{0,8}\]?)?$/i.test(trimmed)) return "";
       resolved = true;
       return buffer;
     },

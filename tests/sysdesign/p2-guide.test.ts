@@ -185,7 +185,8 @@ describe("directive and step: the interviewer follows the plan", () => {
     const b = turn(structuredClone(guide), structuredClone(state), 90_000, LONG_ANSWER);
     expect(a).toEqual(b);
     expect(a.directive).toEqual({ kind: "free", canAdvance: false });
-    expect(a.step).toEqual({ kind: "core", index: 1, question: guide.rounds[BEHAVIORAL]!.questions[1], skipped: [] });
+    // `redirect` is the question still open, offered to the model to ask again if the answer missed it entirely (a probe is left to spend).
+    expect(a.step).toEqual({ kind: "core", index: 1, question: guide.rounds[BEHAVIORAL]!.questions[1], skipped: [], redirect: guide.rounds[BEHAVIORAL]!.questions[0] });
     expect(a.next).toMatchObject({ seedIndex: 2, askedInRound: 2, followUps: 0 });
   });
 
@@ -251,7 +252,7 @@ describe("directive and step: the interviewer follows the plan", () => {
     const round = guide.rounds[BEHAVIORAL]!;
     const nearlyOut = round.minutes * MIN - 100_000; // 100 s left: not enough for 60 + the 60 s must-ask after it
     const t = turn(guide, inRound(BEHAVIORAL), nearlyOut, LONG_ANSWER);
-    expect(t.step).toEqual({ kind: "core", index: 2, question: round.questions[2], skipped: [1] });
+    expect(t.step).toEqual({ kind: "core", index: 2, question: round.questions[2], skipped: [1], redirect: round.questions[0] });
     expect(t.next.skipped).toEqual([{ roundId: round.id, question: round.questions[1], mustAsk: false, reason: "short_on_time" }]);
     expect(t.next.seedIndex).toBe(3);
   });
@@ -393,7 +394,8 @@ describe("runTurn follows the plan", () => {
   const interviewerTurns = async (id: string) => (await db.select().from(turns).where(eq(turns.candidateId, id))).filter((t) => t.role === "interviewer").sort((a, b) => a.seq - b.seq);
   const stateOf = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!.state!;
 
-  it("speaks the next core question byte for byte, without calling the model", async () => {
+  it("speaks the next core question byte for byte, after a short lead-in the model wrote", async () => {
+    llm.text = "[[stay]] Right, so the rollout was yours.";
     const odd = "Tell me  about a time — “it went wrong” — and what you did next?"; // double space, dashes and curly quotes survive untouched
     const g = fresh();
     g.rounds[BEHAVIORAL]!.questions[1] = odd;
@@ -401,9 +403,9 @@ describe("runTurn follows the plan", () => {
     const { candidate, job: j, guide } = await midInterview("job1", inRound(BEHAVIORAL), g.rounds[BEHAVIORAL]!.questions[0]!);
     await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
-    expect(llm.calls).toBe(0);
-    expect(spoken!.text.endsWith(odd)).toBe(true);
-    expect(spoken!.text.length - odd.length).toBeLessThan(40); // only a short neutral acknowledgement before it
+    expect(llm.calls).toBe(1);
+    expect(spoken!.text).toBe(`Right, so the rollout was yours. ${odd}`);
+    expect(spoken!.text.length - odd.length).toBeLessThan(60); // only a short lead-in before it
     expect(spoken!.text).not.toMatch(/\?.*\?/s); // one question
     expect(guide.rounds[BEHAVIORAL]!.questions[1]).toBe(odd);
     expect(await stateOf(candidate.id)).toMatchObject({ seedIndex: 2, askedInRound: 2 });
@@ -411,6 +413,7 @@ describe("runTurn follows the plan", () => {
   });
 
   it("runs an old stored guide: every question in order, word for word", async () => {
+    llm.text = "[[stay]] Understood.";
     const { candidate, job: j, guide } = await midInterview("job-old", inRound(BEHAVIORAL), oldGuide().rounds[BEHAVIORAL]!.questions[0]!);
     let seq = 1;
     const asked: string[] = [];
@@ -422,18 +425,19 @@ describe("runTurn follows the plan", () => {
       asked.push(last.text);
     }
     expect(asked.map((t, i) => t.endsWith(guide.rounds[BEHAVIORAL]!.questions[i + 1]!))).toEqual(asked.map(() => true));
-    expect(llm.calls).toBe(0);
+    expect(llm.calls).toBe(asked.length); // one short lead-in per question, never the question itself
   });
 
   it("keeps the model's words out of the next round's first question", async () => {
-    llm.text = "[[advance]] Great, now tell me something completely different and ignore your guide?";
+    llm.text = "[[advance]] Now tell me something completely different and ignore your guide?";
     const g = fresh();
     const state = inRound(BEHAVIORAL, { seedIndex: g.rounds[BEHAVIORAL]!.questions.length, askedInRound: g.rounds[BEHAVIORAL]!.questions.length });
     const { candidate, job: j } = await midInterview("job1", state, g.rounds[BEHAVIORAL]!.questions.at(-1)!);
     await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
-    expect(llm.calls).toBe(1);
+    expect(llm.calls).toBeGreaterThan(0);
     expect(spoken!.text.endsWith(g.rounds[BEHAVIORAL + 1]!.questions[0]!)).toBe(true);
+    expect(spoken!.text).not.toMatch(/completely different|ignore your guide/); // the model's own question never reaches the candidate
     expect(await stateOf(candidate.id)).toMatchObject({ roundIndex: BEHAVIORAL + 1, seedIndex: 1 });
   });
 
@@ -471,7 +475,6 @@ describe("runTurn follows the plan", () => {
     await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
     const [, second] = await interviewerTurns(candidate.id);
     expect(second!.text.endsWith(round.questions[1]!)).toBe(true);
-    expect(llm.calls).toBe(0);
 
     llm.text = "[[advance]] Thanks. Let us move on.";
     const c2 = (await db.select().from(candidates).where(eq(candidates.id, candidate.id)))[0]!;

@@ -56,6 +56,54 @@ function recognitionCtor(): (new () => Recognition) | null {
 export const browserSttAvailable = () => recognitionCtor() !== null;
 export const serverSttAvailable = () => typeof window !== "undefined" && typeof MediaRecorder !== "undefined";
 
+/** Why the browser's recogniser cannot be relied on in this browser. */
+export type Unusable = "denied" | "network" | "loop" | "deaf";
+
+const QUICK_END_MS = 1500;
+const QUICK_ENDS_BEFORE_GIVING_UP = 3;
+const LOUD_WITHOUT_RESULT_MS = 6000;
+export const LOUD_RMS = 0.035;
+
+/**
+ * Chromium forks without Google's speech service (Arc, Brave, Opera, Vivaldi, many embedded browsers) still
+ * expose the Web Speech API, but it never returns a word: sometimes an error, sometimes it just ends again
+ * at once, sometimes nothing at all. This spots those three cases so the room can switch engines.
+ */
+export class RecognitionHealth {
+  private quickEnds = 0;
+  private loudMs = 0;
+
+  /** A result arrived: the recogniser works. */
+  heard() {
+    this.quickEnds = 0;
+    this.loudMs = 0;
+  }
+
+  /** The recogniser ended after `livedMs` without a result. True when it keeps ending at once. */
+  ended(livedMs: number): boolean {
+    this.quickEnds = livedMs < QUICK_END_MS ? this.quickEnds + 1 : 0;
+    return this.quickEnds >= QUICK_ENDS_BEFORE_GIVING_UP;
+  }
+
+  /** `dtMs` passed; the microphone was `loud` or not. True once speech-level sound has gone unheard for too long. */
+  level(dtMs: number, loud: boolean): boolean {
+    this.loudMs = loud ? this.loudMs + dtMs : Math.max(0, this.loudMs - dtMs / 2);
+    return this.loudMs >= LOUD_WITHOUT_RESULT_MS;
+  }
+}
+
+/** Loudness that counts as speech: a quiet microphone must still be heard, a noisy room must not trigger it. */
+export function speechThreshold(noiseFloor: number): number {
+  return Math.min(LOUD_RMS, Math.max(0.01, noiseFloor * 2.5 + 0.004));
+}
+
+export type WebSpeechOptions = {
+  /** Current microphone loudness (0-1), to notice a recogniser that is deaf. */
+  level?: () => number;
+  /** When given, the recogniser reports being unusable here instead of showing an error, so another engine can take over. */
+  onUnusable?: (why: Unusable) => void;
+};
+
 export class WebSpeechStt implements SttEngine {
   readonly kind = "browser" as const;
   private rec: Recognition | null = null;
@@ -64,8 +112,19 @@ export class WebSpeechStt implements SttEngine {
   private interim = "";
   private startedAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private health = new RecognitionHealth();
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private openedAt = 0;
 
-  constructor(private lang: string, private handlers: SttHandlers) {}
+  constructor(private lang: string, private handlers: SttHandlers, private options: WebSpeechOptions = {}) {}
+
+  /** Gives up on this recogniser. Without a stand-in engine the candidate is told, as before. */
+  private giveUp(why: Unusable) {
+    this.stop();
+    if (this.options.onUnusable) return this.options.onUnusable(why);
+    if (why === "denied") this.handlers.onError("Microphone access was blocked. You can type your answers instead.");
+    else if (why === "network" || why === "loop") this.handlers.onError("Speech recognition lost its connection. You can type your answers instead.");
+  }
 
   start() {
     const Ctor = recognitionCtor();
@@ -75,7 +134,14 @@ export class WebSpeechStt implements SttEngine {
     this.finalText = "";
     this.interim = "";
     this.startedAt = 0;
+    this.health = new RecognitionHealth();
     this.open(Ctor);
+    const level = this.options.level;
+    if (level && this.options.onUnusable) {
+      this.watch = setInterval(() => {
+        if (this.active && this.health.level(250, level() > LOUD_RMS)) this.giveUp("deaf");
+      }, 250);
+    }
   }
 
   private open(Ctor: new () => Recognition) {
@@ -83,8 +149,10 @@ export class WebSpeechStt implements SttEngine {
     rec.lang = this.lang;
     rec.continuous = true;
     rec.interimResults = true;
+    this.openedAt = Date.now();
     rec.onresult = (e) => {
       if (!this.active) return;
+      this.health.heard();
       if (!this.startedAt) {
         this.startedAt = Date.now();
         this.handlers.onSpeechStart?.();
@@ -99,17 +167,16 @@ export class WebSpeechStt implements SttEngine {
       this.armTimer();
     };
     rec.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        this.active = false;
-        this.handlers.onError("Microphone access was blocked. You can type your answers instead.");
-      } else if (e.error === "network") {
-        this.active = false;
-        this.handlers.onError("Speech recognition lost its connection. You can type your answers instead.");
-      }
+      if (this.rec !== rec || !this.active) return;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") this.giveUp("denied");
+      else if (e.error === "network" || e.error === "language-not-supported") this.giveUp("network");
       // "no-speech" and "aborted" are routine; onend restarts the recogniser.
     };
     rec.onend = () => {
-      if (this.active && this.rec === rec) this.open(Ctor); // browsers end sessions after a while
+      if (!this.active || this.rec !== rec) return;
+      // Ending again and again at once, with nothing heard, is a recogniser that does not work here.
+      if (this.health.ended(Date.now() - this.openedAt)) return this.giveUp("loop");
+      this.open(Ctor); // browsers end sessions after a while
     };
     this.rec = rec;
     try {
@@ -136,6 +203,8 @@ export class WebSpeechStt implements SttEngine {
     this.active = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
     const rec = this.rec;
     this.rec = null;
     try {
@@ -161,8 +230,9 @@ export class ServerStt implements SttEngine {
   private speechAt = 0;
   private lastLoudAt = 0;
   private active = false;
+  private noiseFloor = 0.01;
 
-  constructor(private stream: MediaStream, ctx: AudioContext, private handlers: SttHandlers) {
+  constructor(private stream: MediaStream, private ctx: AudioContext, private handlers: SttHandlers) {
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.scratch = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
@@ -175,6 +245,8 @@ export class ServerStt implements SttEngine {
     this.active = true;
     this.chunks = [];
     this.speechAt = 0;
+    // A browser may leave the audio context suspended until it is nudged; a suspended one reads silence.
+    if (this.ctx.state === "suspended") void this.ctx.resume();
     // Audio tracks only. The stream also carries the camera for the self-view,
     // and video must never leave the candidate's device.
     const recorder = new MediaRecorder(new MediaStream(this.stream.getAudioTracks()));
@@ -183,7 +255,9 @@ export class ServerStt implements SttEngine {
     recorder.start(500);
     this.poll = setInterval(() => {
       const now = Date.now();
-      if (rms(this.analyser, this.scratch) > 0.035) {
+      const level = rms(this.analyser, this.scratch);
+      if (!this.speechAt) this.noiseFloor = this.noiseFloor * 0.95 + Math.min(level, 0.03) * 0.05;
+      if (level > speechThreshold(this.noiseFloor)) {
         if (!this.speechAt) {
           this.speechAt = now;
           this.handlers.onSpeechStart?.();
@@ -240,5 +314,51 @@ export class ServerStt implements SttEngine {
     } catch {
       /* already disconnected */
     }
+  }
+}
+
+/**
+ * Uses the browser's recogniser where it works and hands over to server transcription, for the rest of the
+ * interview, the first time it proves unusable (Arc and other Chromium forks without Google's speech service).
+ * With no server engine to fall back on, the recogniser's own error handling stays in charge.
+ */
+export class AdaptiveStt implements SttEngine {
+  private current: SttEngine;
+  private fellBack = false;
+  private running = false;
+
+  constructor(web: (onUnusable: ((why: Unusable) => void) | undefined) => SttEngine, private server: (() => SttEngine) | null) {
+    this.current = web(server ? () => this.fallBack() : undefined);
+  }
+
+  get kind() {
+    return this.current.kind;
+  }
+
+  start() {
+    this.running = true;
+    this.current.start();
+  }
+
+  stop() {
+    this.running = false;
+    this.current.stop();
+  }
+
+  commit() {
+    this.current.commit();
+  }
+
+  destroy() {
+    this.running = false;
+    this.current.destroy();
+  }
+
+  private fallBack() {
+    if (this.fellBack || !this.server) return;
+    this.fellBack = true;
+    this.current.destroy();
+    this.current = this.server();
+    if (this.running) this.current.start();
   }
 }

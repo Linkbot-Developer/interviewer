@@ -6,7 +6,8 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { formatClock } from "@/lib/format";
 import type { PublicState } from "@/lib/interview/state";
 import { SpeechQueue, createSentenceSplitter } from "@/lib/voice/speaker";
-import { ServerStt, WebSpeechStt, browserSttAvailable, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
+import { rms } from "@/lib/voice/audio";
+import { AdaptiveStt, ServerStt, WebSpeechStt, browserSttAvailable, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
 import { WithdrawButton } from "./flow";
 import { shortcutLabel } from "./session-keys";
 import { platformLine } from "./stage-map";
@@ -450,8 +451,23 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       },
     };
     if (voice && hasMic) {
-      if (browserSttAvailable()) sttRef.current = new WebSpeechStt(config.language, handlers);
-      else if (config.caps.serverStt && serverSttAvailable() && session.audioContext && session.stream) sttRef.current = new ServerStt(session.stream, session.audioContext, handlers);
+      const stream = session.stream;
+      const ctx = session.audioContext;
+      const canServer = config.caps.serverStt && serverSttAvailable() && ctx && stream;
+      const server = canServer ? () => new ServerStt(stream, ctx, handlers) : null;
+      if (browserSttAvailable()) {
+        // Arc and other Chromium forks have the browser recogniser but no speech service behind it: it fails or hears nothing.
+        // The adaptive engine hands over to server transcription the first time that happens.
+        let probe: (() => number) | undefined;
+        if (ctx && stream) {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          ctx.createMediaStreamSource(stream).connect(analyser);
+          const scratch = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+          probe = () => rms(analyser, scratch);
+        }
+        sttRef.current = new AdaptiveStt((onUnusable) => new WebSpeechStt(config.language, handlers, { level: probe, onUnusable }), server);
+      } else if (server) sttRef.current = server();
       else handlers.onError(canType ? W.NO_SPEECH_RECOGNITION.typingAllowed : W.NO_SPEECH_RECOGNITION.typingNotAllowed);
     }
     if (selfRef.current && session.stream) selfRef.current.srcObject = session.stream;

@@ -16,8 +16,6 @@ const nextConfig: NextConfig = {
     "/api/cron/maintenance": ["./node_modules/ffmpeg-static/ffmpeg"],
     "/api/candidates/\\[id\\]/recording/download": ["./node_modules/ffmpeg-static/ffmpeg"],
   },
-  // Resolved with require() at runtime so its own path to the binary stays right.
-  serverExternalPackages: ["ffmpeg-static"],
   // Keep the candidate link out of referrers and stop pages being framed.
   async headers() {
     return [

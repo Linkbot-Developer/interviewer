@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
+import path from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -15,13 +15,10 @@ export function ffmpegPath(): string | null {
   if (resolved !== undefined) return resolved;
   const fromEnv = process.env.FFMPEG_PATH?.trim();
   if (fromEnv) return (resolved = existsSync(fromEnv) ? fromEnv : null);
-  try {
-    const req = createRequire(import.meta.url);
-    const p = req("ffmpeg-static") as string | null;
-    if (p && existsSync(p)) return (resolved = p);
-  } catch {
-    // not installed on this platform
-  }
+  // The binary is found by its path, not by require("ffmpeg-static"): a require would put the 45 MB package into every
+  // server function. Only the routes that run ffmpeg ship it (outputFileTracingIncludes in next.config.ts).
+  const bundled = path.join(/* turbopackIgnore: true */ process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg");
+  if (existsSync(/* turbopackIgnore: true */ bundled)) return (resolved = bundled);
   for (const dir of (process.env.PATH ?? "").split(":")) {
     if (dir && existsSync(`${dir}/ffmpeg`)) return (resolved = `${dir}/ffmpeg`);
   }

@@ -47,7 +47,9 @@ export const candidatePrefix = (candidateId: string) => assertPath(`rec/${candid
 
 // ---------- disk ----------
 
-const diskRoot = () => path.resolve(process.env.RECORDING_DIR?.trim() || "data/recordings");
+// The disk store reads paths only known at run time. Without the turbopackIgnore comments on these calls the build traces
+// the whole project (and the ffmpeg binary) into every server function that imports this file: 10 MB became 42 MB.
+const diskRoot = () => path.resolve(/* turbopackIgnore: true */ process.env.RECORDING_DIR?.trim() || "data/recordings");
 
 function diskFile(p: string): string {
   const root = diskRoot();
@@ -88,7 +90,7 @@ class DiskStore implements RecordingStore {
 
   async head(p: string) {
     try {
-      const s = await stat(diskFile(p));
+      const s = await stat(/* turbopackIgnore: true */ diskFile(p));
       return { size: s.size, contentType: TYPES[p.split(".").pop() ?? ""] ?? "application/octet-stream" };
     } catch {
       return null;
@@ -97,10 +99,10 @@ class DiskStore implements RecordingStore {
 
   async read(p: string, range?: string | null): Promise<ReadResult | null> {
     const file = diskFile(p);
-    if (!existsSync(file)) return null;
-    const size = statSync(file).size;
+    if (!existsSync(/* turbopackIgnore: true */ file)) return null;
+    const size = statSync(/* turbopackIgnore: true */ file).size;
     const r = parseRange(range, size);
-    const stream = r ? createReadStream(file, { start: r.start, end: r.end }) : createReadStream(file);
+    const stream = r ? createReadStream(/* turbopackIgnore: true */ file, { start: r.start, end: r.end }) : createReadStream(/* turbopackIgnore: true */ file);
     return {
       body: Readable.toWeb(stream) as ReadableStream<Uint8Array>,
       status: r ? 206 : 200,
@@ -111,7 +113,7 @@ class DiskStore implements RecordingStore {
   }
 
   async download(p: string, dest: string) {
-    await pipeline(createReadStream(diskFile(p)), createWriteStream(dest));
+    await pipeline(createReadStream(/* turbopackIgnore: true */ diskFile(p)), createWriteStream(dest));
   }
 
   async write(p: string, file: string, _contentType: string, _ttlDays: number) {
@@ -158,7 +160,7 @@ class DiskStore implements RecordingStore {
 
   async list(prefix: string) {
     const dir = diskDir(prefix);
-    if (!existsSync(dir)) return [];
+    if (!existsSync(/* turbopackIgnore: true */ dir)) return [];
     const out: string[] = [];
     const walk = (d: string) => {
       for (const e of readdirSync(d, { withFileTypes: true })) {

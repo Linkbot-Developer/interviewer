@@ -19,6 +19,8 @@ export const END_GRACE_MS = 10 * 60 * 1000;
 export const FINAL_UPLOAD_WAIT_MS = 20_000;
 /** A piece the server could not process is retried this many times, then shown as missing. */
 export const MAX_PROCESS_ATTEMPTS = 5;
+/** One process's hold on a piece it is working on. Longer than any run can take (the processing route stops at 120 s). */
+export const CLAIM_LEASE_MS = 5 * 60 * 1000;
 
 /** First match wins. H.264/AAC MP4 plays everywhere; Firefox records only WebM, which the server converts. AV1 is avoided (CPU). */
 export const VIDEO_TYPES = [

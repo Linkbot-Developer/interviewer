@@ -23,11 +23,11 @@ import { blobDeletions, candidates, jobs, recordingPieces } from "@/lib/db/schem
 import { templateGuide } from "@/lib/guide/mock";
 import { createInvite } from "@/lib/invite";
 import { jobRecords, recordingReadiness } from "@/lib/recording/availability";
-import { baseType, isUploadType, pickRecordingType } from "@/lib/recording/config";
+import { CLAIM_LEASE_MS, baseType, isUploadType, pickRecordingType } from "@/lib/recording/config";
 import { flushDeletions, markLostPieces, queueDeletion } from "@/lib/recording/erase";
 import { ffmpegPath, probe } from "@/lib/recording/ffmpeg";
 import { buildCaptions, buildPlaylist, parsePiecePlaylist } from "@/lib/recording/playlist";
-import { processPiece } from "@/lib/recording/process";
+import { processPending, processPiece } from "@/lib/recording/process";
 import { loadRecording } from "@/lib/recording/review";
 import { assertPath, getStore, parseRange, pieceFilePath, pieceRawPath } from "@/lib/recording/store";
 import { placePieces, turnAt, turnStart, turnStarts } from "@/lib/recording/timeline";
@@ -240,6 +240,30 @@ describe.skipIf(!ff)("processing a piece (ffmpeg, disk store)", () => {
     const bytes = Buffer.from(await new Response(head!.body).arrayBuffer());
     expect(bytes.length).toBe(len);
     expect(bytes.subarray(4, 8).toString()).toBe("ftyp");
+  });
+
+  it("two processes racing for one piece: only one works on it, and a frozen run's claim is taken over after the lease", async () => {
+    const c = await candidate();
+    const id = await uploaded(c.id, path.join(dir, "in.mp4"), "mp4");
+    const results = await Promise.all([processPiece(db, id), processPiece(db, id)]);
+    expect(results.sort()).toEqual(["ready", "skipped"]);
+    const [row] = await db.select().from(recordingPieces).where(eq(recordingPieces.id, id));
+    expect(row!.attempts).toBe(1);
+
+    // A run that claimed a piece and then stopped (frozen instance): held for the lease, then another may take it.
+    const held = await uploaded(c.id, path.join(dir, "in.mp4"), "mp4", { claimedAt: new Date(), attempts: 1 });
+    expect(await processPiece(db, held)).toBe("skipped");
+    await db.update(recordingPieces).set({ claimedAt: new Date(Date.now() - CLAIM_LEASE_MS - 1_000) }).where(eq(recordingPieces.id, held));
+    expect(await processPiece(db, held)).toBe("ready");
+  });
+
+  it("maintenance leaves a just-uploaded piece to the request that completed it", async () => {
+    const c = await candidate();
+    const fresh = await uploaded(c.id, path.join(dir, "in.mp4"), "mp4", { endedAt: new Date(), createdAt: new Date(Date.now() - 130_000) });
+    expect(await processPending(db, { limit: 50 })).toBeGreaterThanOrEqual(0);
+    const [row] = await db.select().from(recordingPieces).where(eq(recordingPieces.id, fresh));
+    expect(row!.state).toBe("uploaded");
+    expect(row!.attempts).toBe(0);
   });
 
   it("a WebM piece (Firefox) becomes H.264 with AAC", async () => {

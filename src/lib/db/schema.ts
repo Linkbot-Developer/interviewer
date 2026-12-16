@@ -248,6 +248,8 @@ export const recordingPieces = sqliteTable(
     filled: integer("filled").notNull().default(0),
     state: text("state", { enum: RECORDING_PIECE_STATES }).notNull().default("open"),
     attempts: integer("attempts").notNull().default(0),
+    /** When a process took this piece to work on it. Another may take it only once this is older than the claim lease. */
+    claimedAt: ts("claimed_at"),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [uniqueIndex("recording_pieces_candidate_seq").on(t.candidateId, t.seq), index("recording_pieces_state").on(t.state)],

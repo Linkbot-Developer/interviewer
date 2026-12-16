@@ -1,13 +1,13 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { and, asc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { candidates, jobs, recordingPieces, settings, type UnmixedSentence } from "@/lib/db/schema";
 import { logError, logInfo } from "@/lib/log";
 import { verifySentence } from "@/lib/voice/sentence";
 import { synthesize } from "@/lib/voice/tts";
-import { MAX_PROCESS_ATTEMPTS } from "./config";
+import { CLAIM_LEASE_MS, MAX_PROCESS_ATTEMPTS } from "./config";
 import { queueDeletion, flushDeletions } from "./erase";
 import { ffmpeg, ffmpegPath, probe } from "./ffmpeg";
 import { parsePiecePlaylist, playlistDurationMs } from "./playlist";
@@ -31,11 +31,21 @@ export async function processPiece(db: Db, pieceId: string): Promise<ProcessOutc
   const store = getStore();
   // Without ffmpeg here, no attempt is spent: the piece waits for a function that has it.
   if (!store || !ffmpegPath()) return "retry";
-  // Claim it: one attempt counted per run, so a piece that keeps failing stops being retried.
+  // Claim it, for this process only: the request that completed the piece and a maintenance run elsewhere must not both
+  // work on it. A claim older than CLAIM_LEASE_MS is from a run that died or was frozen, and may be taken over. One attempt
+  // is counted per claim, so a piece that keeps failing stops being retried.
+  const now = new Date();
   const [piece] = await db
     .update(recordingPieces)
-    .set({ attempts: sql`${recordingPieces.attempts} + 1` })
-    .where(and(eq(recordingPieces.id, pieceId), eq(recordingPieces.state, "uploaded"), lt(recordingPieces.attempts, MAX_PROCESS_ATTEMPTS)))
+    .set({ attempts: sql`${recordingPieces.attempts} + 1`, claimedAt: now })
+    .where(
+      and(
+        eq(recordingPieces.id, pieceId),
+        eq(recordingPieces.state, "uploaded"),
+        lt(recordingPieces.attempts, MAX_PROCESS_ATTEMPTS),
+        or(isNull(recordingPieces.claimedAt), lt(recordingPieces.claimedAt, new Date(now.getTime() - CLAIM_LEASE_MS))),
+      ),
+    )
     .returning();
   if (!piece?.rawPath) return "skipped";
   const [row] = await db
@@ -107,7 +117,7 @@ export async function processPiece(db: Db, pieceId: string): Promise<ProcessOutc
         filled: fills.length,
         state: "ready",
       })
-      .where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.state, "uploaded"), sql`EXISTS (SELECT 1 FROM candidates WHERE id = ${piece.candidateId} AND deleted_at IS NULL)`))
+      .where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.state, "uploaded"), eq(recordingPieces.claimedAt, now), sql`EXISTS (SELECT 1 FROM candidates WHERE id = ${piece.candidateId} AND deleted_at IS NULL)`))
       .returning({ id: recordingPieces.id });
     await queueDeletion(db, done.length ? [piece.rawPath] : [piece.rawPath, target]);
     await flushDeletions(db).catch((error) => logError("recording.flush", error));
@@ -117,10 +127,12 @@ export async function processPiece(db: Db, pieceId: string): Promise<ProcessOutc
     logError("recording.process", error, { attempt: piece.attempts });
     if (lastTry) {
       // Shown to the recruiter as a gap. The raw file is not kept past this point.
-      await db.update(recordingPieces).set({ state: "failed", rawPath: null }).where(eq(recordingPieces.id, piece.id));
+      await db.update(recordingPieces).set({ state: "failed", rawPath: null }).where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.claimedAt, now)));
       await queueDeletion(db, [piece.rawPath]);
       return "failed";
     }
+    // Let go, so the next try need not wait for the lease.
+    await db.update(recordingPieces).set({ claimedAt: null }).where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.claimedAt, now))).catch(() => {});
     return "retry";
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -156,7 +168,9 @@ export async function processPending(db: Db, opts: { limit?: number; olderThanMs
   const due = await db
     .select({ id: recordingPieces.id })
     .from(recordingPieces)
-    .where(and(eq(recordingPieces.state, "uploaded"), lt(recordingPieces.createdAt, new Date(now.getTime() - (opts.olderThanMs ?? 60_000)))))
+    // By when the piece was uploaded (endedAt), not when its row was made two minutes earlier: the completing request gets
+    // the first go, and maintenance only takes what it left.
+    .where(and(eq(recordingPieces.state, "uploaded"), lt(sql`coalesce(${recordingPieces.endedAt}, ${recordingPieces.createdAt})`, new Date(now.getTime() - (opts.olderThanMs ?? 60_000)))))
     .orderBy(asc(recordingPieces.createdAt))
     .limit(opts.limit ?? 10);
   let n = 0;

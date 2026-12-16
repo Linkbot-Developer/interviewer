@@ -1,0 +1,1 @@
+ALTER TABLE `recording_pieces` ADD `claimed_at` integer;

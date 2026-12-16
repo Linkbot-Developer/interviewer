@@ -32,8 +32,11 @@ export async function ffmpeg(args: string[], timeoutMs = 120_000): Promise<void>
   try {
     await run(bin, ["-hide_banner", "-nostdin", "-v", "error", "-y", ...args], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
   } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr ?? "";
-    throw new Error(`ffmpeg failed: ${stderr.trim().split("\n").slice(-3).join(" | ") || String(error)}`);
+    const e = error as { stderr?: string; code?: number | string; signal?: string | null; killed?: boolean };
+    const stderr = (e.stderr ?? "").trim().split("\n").slice(-3).join(" | ");
+    // With no output the command line says nothing: the exit code or the signal says why (a timeout, or a frozen instance).
+    const how = e.signal ? `killed by ${e.signal}${e.killed ? " (timeout)" : ""}` : `exit code ${e.code ?? "unknown"}`;
+    throw new Error(`ffmpeg failed (${how})${stderr ? `: ${stderr}` : ""}`);
   }
 }
 

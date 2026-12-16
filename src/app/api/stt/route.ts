@@ -63,6 +63,9 @@ export async function POST(request: Request) {
     return Response.json({ text, receipt }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     logError("stt", error);
+    // A provider outage must not use up the candidate's budget. Only calls that reached the provider and failed are
+    // given back; each one is still bounded by the 30 s timeout and the 4 MB body limit.
+    await db.update(candidates).set({ sttCalls: sql`max(${candidates.sttCalls} - 1, 0)` }).where(eq(candidates.id, candidate.id));
     return Response.json({ error: "Transcription failed." }, { status: 502 });
   }
 }

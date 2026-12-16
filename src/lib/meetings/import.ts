@@ -81,13 +81,10 @@ export async function importTranscript(
     .returning({ id: candidates.id });
   if (updated.length === 0) return { ok: false, error: "The candidate's consent, decision or data changed meanwhile, or the stage is no longer open. Nothing was imported." };
   if (multi && candidate.applicationId) await recomputeRetention(db, candidate.applicationId, now).catch((error) => logError("retention.recompute", error));
-  await db.batch([
-    db.delete(turns).where(eq(turns.candidateId, candidate.id)),
-    db.delete(reports).where(eq(reports.candidateId, candidate.id)),
-    db.insert(turns).values(
-      rows.map((r, i) => ({ candidateId: candidate.id, seq: i + 1, role: r.role, roundId: "meeting", text: r.text, tMs: Math.max(0, r.tMs - t0), source: "voice" as const })),
-    ),
-  ]);
+  // One statement may bind only about 32,000 values (8 per turn), so a long meeting is inserted in chunks inside the same atomic batch.
+  const values = rows.map((r, i) => ({ candidateId: candidate.id, seq: i + 1, role: r.role, roundId: "meeting", text: r.text, tMs: Math.max(0, r.tMs - t0), source: "voice" as const }));
+  const inserts = Array.from({ length: Math.ceil(values.length / 500) }, (_, i) => db.insert(turns).values(values.slice(i * 500, i * 500 + 500)));
+  await db.batch([db.delete(turns).where(eq(turns.candidateId, candidate.id)), db.delete(reports).where(eq(reports.candidateId, candidate.id)), ...inserts]);
   // The candidate may have withdrawn, or the data been deleted, between the guarded update and
   // the write above. Then nothing may stay behind: remove what was just written.
   const [current] = await db.select({ deletedAt: candidates.deletedAt, declined: candidates.consentDeclinedAt }).from(candidates).where(eq(candidates.id, candidate.id));

@@ -43,7 +43,11 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
  * ignores the header, 1 takes the last entry, 2 the one before it, and so on.
  */
 export function clientIp(headers: Headers): string {
-  const hops = Math.max(0, Math.min(5, Math.floor(Number(process.env.TRUSTED_PROXY_HOPS)) || 0));
+  // Unset on Vercel means one hop: Vercel replaces X-Forwarded-For with the real client address. Without this every visitor
+  // shares the "direct" bucket and one flood could lock everyone out of withdrawing or signing in. An explicit value wins.
+  const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
+  const fallback = process.env.VERCEL === "1" ? 1 : 0;
+  const hops = raw ? Math.max(0, Math.min(5, Math.floor(Number(raw)) || 0)) : fallback;
   // With no trusted proxy the header is whatever the client typed, so it is ignored.
   if (hops === 0) return "direct";
   const list = (headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);

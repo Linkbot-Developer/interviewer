@@ -60,15 +60,18 @@ export function renderTranscript(history: Pick<Turn, "seq" | "role" | "text">[],
 }
 
 /** Builds the stored report from a model or heuristic draft: validates, verifies quotes, computes the band. */
-export function assembleReport(draft: Report, guide: Guide, history: Pick<Turn, "seq" | "role" | "text" | "durationMs">[], heuristic: boolean): StoredReport {
+export function assembleReport(draft: Report, guide: Guide, history: Pick<Turn, "seq" | "role" | "text" | "durationMs">[], heuristic: boolean, candidateName?: string): StoredReport {
   const candidateTurns = history.filter((t) => t.role === "candidate");
+  // The model read the transcript with the candidate's name blinded, so a quote may carry "[candidate]" where the raw turn has the
+  // name. A quote counts if it is verbatim in either form of the same turn.
+  const checkable = candidateName ? candidateTurns.flatMap((t) => [t, { ...t, text: blindNames(t.text, candidateName) }]) : candidateTurns;
   const known = allCompetencies(guide);
   const competencies = known.map((c) => {
     const found = draft.competencies.find((x) => x.competencyId === c.id);
     if (!found) {
       return { competencyId: c.id, score: null, rationale: "No assessment was produced for this competency.", evidence: [] };
     }
-    const evidence = found.evidence.map((e) => verifyQuote(e.quote, candidateTurns));
+    const evidence = found.evidence.map((e) => verifyQuote(e.quote, checkable));
     // A score with no verbatim evidence is not shown as a score.
     const supported = evidence.some((e) => e.verified);
     return {
@@ -169,7 +172,7 @@ export async function generateAndStoreReport(candidateId: string, actor = "syste
     .where(eq(candidates.id, candidateId));
   try {
     const { draft, source, heuristic } = await draftReport(job, candidate, history);
-    const report = assembleReport(draft, job.guide, history, heuristic);
+    const report = assembleReport(draft, job.guide, history, heuristic, candidate.name);
     const createdAt = new Date();
     // The model call can take a minute. If the data was deleted or the interview
     // reopened meanwhile, the result must not be written back.

@@ -1,4 +1,5 @@
 import { rms } from "./audio";
+import { startCapture, type Capture } from "./capture";
 
 // Speech-to-text engines for the meeting room.
 //  - WebSpeechStt: the browser's streaming recogniser; gives interim captions.
@@ -16,6 +17,8 @@ export type SttHandlers = {
   onFinal(text: string, durationMs: number, receipt?: string): void;
   onSpeechStart?(): void;
   onError(message: string): void;
+  /** A recording or transcription failed but the microphone is fine: show the message and listen again. */
+  onRetry?(message: string): void;
 };
 
 export interface SttEngine {
@@ -54,7 +57,8 @@ function recognitionCtor(): (new () => Recognition) | null {
 }
 
 export const browserSttAvailable = () => recognitionCtor() !== null;
-export const serverSttAvailable = () => typeof window !== "undefined" && typeof MediaRecorder !== "undefined";
+// Any browser with Web Audio can record: capture.ts falls back to raw PCM where MediaRecorder is missing.
+export const serverSttAvailable = () => typeof window !== "undefined" && typeof AudioContext !== "undefined";
 
 /** Why the browser's recogniser cannot be relied on in this browser. */
 export type Unusable = "denied" | "network" | "loop" | "deaf";
@@ -221,8 +225,7 @@ export class WebSpeechStt implements SttEngine {
 
 export class ServerStt implements SttEngine {
   readonly kind = "server" as const;
-  private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
+  private capture: Capture | null = null;
   private analyser: AnalyserNode;
   private scratch: Uint8Array<ArrayBuffer>;
   private source: MediaStreamAudioSourceNode;
@@ -243,16 +246,17 @@ export class ServerStt implements SttEngine {
   start() {
     this.stop();
     this.active = true;
-    this.chunks = [];
     this.speechAt = 0;
     // A browser may leave the audio context suspended until it is nudged; a suspended one reads silence.
     if (this.ctx.state === "suspended") void this.ctx.resume();
-    // Audio tracks only. The stream also carries the camera for the self-view,
-    // and video must never leave the candidate's device.
-    const recorder = new MediaRecorder(new MediaStream(this.stream.getAudioTracks()));
-    recorder.ondataavailable = (e) => e.data.size > 0 && this.chunks.push(e.data);
-    this.recorder = recorder;
-    recorder.start(500);
+    // Audio only: the stream also carries the camera for the self-view, and video must never leave the device.
+    try {
+      this.capture = startCapture(this.stream, this.ctx, this.source);
+    } catch {
+      this.active = false;
+      this.fail("The microphone could not be read. Trying again.");
+      return;
+    }
     this.poll = setInterval(() => {
       const now = Date.now();
       const level = rms(this.analyser, this.scratch);
@@ -271,40 +275,40 @@ export class ServerStt implements SttEngine {
   }
 
   commit() {
-    const recorder = this.recorder;
-    if (!this.active || !recorder || !this.speechAt) return;
+    const capture = this.capture;
+    if (!this.active || !capture || !this.speechAt) return;
     const duration = Date.now() - this.speechAt;
     this.active = false;
     if (this.poll) clearInterval(this.poll);
     this.poll = null;
-    recorder.onstop = async () => {
-      const blob = new Blob(this.chunks, { type: recorder.mimeType || "audio/webm" });
-      this.chunks = [];
+    this.capture = null;
+    const again = "That answer could not be transcribed. Please say it again.";
+    void (async () => {
       try {
-        const res = await fetch("/api/stt", { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
-        const data = (await res.json()) as { text?: string; receipt?: string | null };
+        const blob = await capture.stop();
+        if (blob.size === 0) return this.fail(again);
+        const res = await fetch("/api/stt", { method: "POST", headers: { "Content-Type": blob.type || "audio/webm" }, body: blob });
+        const data = (await res.json()) as { text?: string; receipt?: string | null; error?: string };
         // The text is passed on exactly as received: the receipt only matches that text.
         if (res.ok && data.text?.trim()) this.handlers.onFinal(data.text, duration, data.receipt ?? undefined);
-        else this.handlers.onError("That answer could not be transcribed. Please repeat it or type it.");
+        else this.fail(res.status === 413 || res.status === 429 ? (data.error ?? again) : again);
       } catch {
-        this.handlers.onError("That answer could not be transcribed. Please repeat it or type it.");
+        this.fail(again);
       }
-    };
-    recorder.stop();
-    this.recorder = null;
+    })();
+  }
+
+  /** Tell the room, and let it keep listening: a failed recording never moves a candidate off the microphone. */
+  private fail(message: string) {
+    (this.handlers.onRetry ?? this.handlers.onError)(message);
   }
 
   stop() {
     this.active = false;
     if (this.poll) clearInterval(this.poll);
     this.poll = null;
-    const recorder = this.recorder;
-    this.recorder = null;
-    if (recorder && recorder.state !== "inactive") {
-      recorder.onstop = null;
-      recorder.stop();
-    }
-    this.chunks = [];
+    this.capture?.cancel();
+    this.capture = null;
   }
 
   destroy() {

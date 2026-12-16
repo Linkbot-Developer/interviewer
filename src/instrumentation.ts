@@ -1,6 +1,6 @@
 // Runs once when a server process starts. A long-running Node server keeps the
-// timer; on serverless hosting, call POST /api/cron/maintenance on a schedule
-// instead (see README).
+// timer; on Vercel there is no timer, and POST /api/cron/maintenance runs on a
+// schedule instead, besides the runs from traffic (see README).
 const INTERVAL_MS = 60 * 1000;
 
 const line = (level: string, scope: string, message: string) => console.error(JSON.stringify({ level, scope, message, at: new Date().toISOString() }));
@@ -51,6 +51,10 @@ export async function register() {
       line("error", "startup.locks", "could not clear turn locks");
     }
   }
+  // Not on Vercel: an instance is frozen between requests, so a timer's run stops mid-way (a query left hanging, ffmpeg
+  // killed mid-piece) and logs "Failed query" or "run failed". There, maintenance runs inside requests instead: from
+  // traffic (lib/maintenance-trigger.ts) and from the daily cron.
+  if (process.env.VERCEL === "1") return;
   holder.__interviewerMaintenance = setInterval(run, INTERVAL_MS);
   holder.__interviewerMaintenance.unref?.();
   // Soon after start: picks up scorecards and closures a previous process left unfinished.

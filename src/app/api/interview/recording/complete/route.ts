@@ -7,7 +7,7 @@ import { logError } from "@/lib/log";
 import { getCandidateSession } from "@/lib/interview/session";
 import { ownPiece, recordingAllowed, refused } from "@/lib/recording/candidate";
 import { END_GRACE_MS, MAX_PIECE_BYTES } from "@/lib/recording/config";
-import { processPiece } from "@/lib/recording/process";
+import { processPending, processPiece } from "@/lib/recording/process";
 import { getStore } from "@/lib/recording/store";
 
 // Processing a piece takes seconds (converting a Firefox piece is the slowest: under 6 s on one core in the spike).
@@ -60,7 +60,12 @@ export async function POST(request: Request) {
     .returning({ id: recordingPieces.id });
   if (!updated) return Response.json({ ok: true });
 
-  // after() keeps the function alive for processing; maintenance picks up whatever it did not finish.
-  after(() => processPiece(session.db, piece.id).then(() => undefined, (error) => logError("recording.process", error)));
+  // after() keeps the function alive for processing. This function ships ffmpeg, so it also retries a piece an earlier
+  // run left waiting (one at a time): on Vercel there is no timer, and the daily cron would otherwise be the next try.
+  after(() =>
+    processPiece(session.db, piece.id)
+      .then(() => processPending(session.db, { limit: 1 }))
+      .then(() => undefined, (error) => logError("recording.process", error)),
+  );
   return Response.json({ ok: true });
 }

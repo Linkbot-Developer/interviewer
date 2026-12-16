@@ -17,3 +17,7 @@ export async function POST(request: Request) {
 }
 
 export const GET = POST;
+
+// Its own setting also gives this route its own function on Vercel: it ships ffmpeg (for recording), and without this it
+// was grouped with every other API route, which then all carried the 45 MB binary. 300 s stays inside the 5-minute lease.
+export const maxDuration = 300;

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { RECRUITER_COOKIE, verifySessionValue } from "@/lib/session-token";
-import { blobUploadOrigin, storeKind } from "@/lib/recording/store-kind";
+import { r2UploadOrigin, storeKind } from "@/lib/recording/store-kind";
 
 // Two jobs: a first line of defence for the recruiter area (pages, actions and
 // routes also call requireRecruiter() themselves, which checks revocation), and
@@ -18,9 +18,9 @@ function contentSecurityPolicy(nonce: string): string {
     "img-src 'self' data: blob:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    // Simli is the optional hosted avatar. Vercel Blob only when it stores interview recordings: the candidate's browser
-    // uploads each piece straight to it with a token this server signed for that one file.
-    `connect-src 'self' https://api.simli.ai wss://api.simli.ai${storeKind() === "blob" ? ` ${blobUploadOrigin()}` : ""}${dev ? " ws:" : ""}`,
+    // Simli is the optional hosted avatar. Cloudflare R2 only when it stores interview recordings: the candidate's browser
+    // uploads each piece straight to it with a link this server signed for that one file, its type and its size.
+    `connect-src 'self' https://api.simli.ai wss://api.simli.ai${storeKind() === "r2" && r2UploadOrigin() ? ` ${r2UploadOrigin()}` : ""}${dev ? " ws:" : ""}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

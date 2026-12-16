@@ -60,7 +60,12 @@ export default defineConfig({
       ANTHROPIC_PROFILE: "",
       AI_GATEWAY_API_KEY: "",
       // The recording journey (e2e/recording.spec.ts) only: legal sign-off for the test server and files on disk.
-      ...(process.env.RECORDING_E2E ? { RECORDING_APPROVED_AT: "2026-12-16", RECORDING_STORE: "disk", RECORDING_DIR: "./data/qa-recordings" } : {}),
+      // RECORDING_E2E=r2 uses the R2 bucket named by R2_* in the environment (its CORS rule must allow http://localhost:3311).
+      ...(process.env.RECORDING_E2E
+        ? process.env.RECORDING_E2E === "r2"
+          ? { RECORDING_APPROVED_AT: "2026-12-16", RECORDING_STORE: "r2", R2_ENDPOINT: process.env.R2_ENDPOINT ?? "", R2_BUCKET: process.env.R2_BUCKET ?? "", R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID ?? "", R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY ?? "" }
+          : { RECORDING_APPROVED_AT: "2026-12-16", RECORDING_STORE: "disk", RECORDING_DIR: "./data/qa-recordings" }
+        : {}),
     },
   },
 });

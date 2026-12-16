@@ -155,7 +155,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const skipped = candidate.state?.skipped ?? [];
   const adjusted = candidate.timeFactor > 100 || candidate.allowText;
   // A recorded interview: the player sits beside the transcript. A blind second rater gets sound and captions only.
-  const recording = !meeting && candidate.recording === "on" ? await recordingView(db, id, blind) : null;
+  const recorded = !meeting && candidate.recording === "on";
+  const recording = recorded ? await recordingView(db, id, blind) : null;
   const transcriptProps = {
     interviewerLabel: meeting ? "Interviewer" : "AI interviewer",
     candidateName: candidate.name,
@@ -505,7 +506,10 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
             {candidate.purgeAfter
               ? `The transcript, scores, flags, notes, personal details and adjustment settings are scheduled for automatic deletion on ${formatDay(candidate.purgeAfter)}. The invite record, the decision and audit entries (under a pseudonym) are kept.`
               : "No deletion date set yet."}{" "}
-            This tool stores no video or audio.
+            {/* The approved texts stay as they are; a recorded interview adds one sentence. */}
+            {recorded
+              ? "This interview was recorded (the candidate's camera when they had one, their voice and the interviewer's voice). The recording is deleted with the transcript."
+              : "This tool stores no video or audio."}
           </p>
           <p className="mt-3">
             {/* A plain anchor: the export is a file, not a page to prefetch. */}
@@ -526,7 +530,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
               consequence={
                 multi && !view.canSecondRate
                   ? `This deletes the transcripts, scores, flags, notes, personal details and adjustment settings from every stage of this candidate's application. It cancels calendar invitations for the stages. It keeps a record that the invite existed (when it was created, its status and link expiry, and the stage sessions that were created with the status of each), the type of each interview, the decisions and cancellations with their dates and who made them, and audit entries under a pseudonym. It does not keep the stage titles or plan, or the dates and times of the stages. This cannot be undone.${hasMeeting ? ` ${stageMeetingPlatformLine({ agency: cfg?.agencyName || "the agency", days: 0, contact: null })}` : ""}`
-                  : "This deletes the transcript, scores, flags, notes, personal details and adjustment settings. It keeps a record that the invite existed (status and dates), the type of interview, the decision and who made it, and audit entries under a pseudonym. This cannot be undone."
+                  : `This deletes the transcript, scores, flags, notes, personal details and adjustment settings. It keeps a record that the invite existed (status and dates), the type of interview, the decision and who made it, and audit entries under a pseudonym. This cannot be undone.${recorded ? " The interview recording is deleted with the transcript." : ""}`
               }
             />
           </form>

@@ -13,7 +13,7 @@ import type { SentenceAuth } from "@/lib/voice/speaker";
 import { FINAL_UPLOAD_WAIT_MS, PIECE_MS, TIMESLICE_MS, VIDEO_BPS, audioBitsFor, baseType, pickRecordingType } from "./config";
 
 type Unmixed = SentenceAuth & { text: string; offsetMs: number };
-type Finished = { pieceId: string; upload: "blob" | "disk"; path: string; mime: string; blob: Blob; unmixed: Unmixed[]; endedAt: number; tries: number };
+type Finished = { pieceId: string; upload: "r2" | "disk"; path: string; mime: string; blob: Blob; unmixed: Unmixed[]; endedAt: number; tries: number };
 
 export type RecorderStatus = { state: "off" | "recording" | "saving" | "saved" | "unsaved"; pending: number };
 
@@ -73,9 +73,14 @@ async function postJson(url: string, body: unknown) {
 /** One upload attempt: the file, then the completion. Throws to be retried; returns false when the server refuses for good. */
 async function send(p: Finished): Promise<boolean> {
   const type = baseType(p.mime);
-  if (p.upload === "blob") {
-    const { upload } = await import("@vercel/blob/client");
-    await upload(p.path, p.blob, { access: "private", handleUploadUrl: "/api/interview/recording/upload", clientPayload: p.pieceId, contentType: type, multipart: p.blob.size > 8 * 1024 * 1024 });
+  if (p.upload === "r2") {
+    // A fresh link each try: it is signed for this piece's path, type and exact size, and lasts ten minutes.
+    const ask = await postJson("/api/interview/recording/upload", { pieceId: p.pieceId, size: p.blob.size });
+    if (ask.status === 401 || ask.status === 403 || ask.status === 404 || ask.status === 400) return false;
+    if (!ask.ok) throw new Error(`upload link ${ask.status}`);
+    const { url, contentType } = (await ask.json()) as { url: string; contentType: string };
+    const put = await fetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body: p.blob });
+    if (!put.ok) throw new Error(`upload ${put.status}`);
   } else {
     const res = await fetch(`/api/interview/recording/upload?piece=${encodeURIComponent(p.pieceId)}`, { method: "PUT", headers: { "Content-Type": type }, body: p.blob });
     if (res.status === 403 || res.status === 410 || res.status === 415 || res.status === 413) return false;
@@ -153,7 +158,7 @@ export class InterviewRecorder implements VoiceTap {
     rec: MediaRecorder;
     chunks: Blob[];
     started: number;
-    pieceId: Promise<{ pieceId: string; upload: "blob" | "disk"; path: string } | null>;
+    pieceId: Promise<{ pieceId: string; upload: "r2" | "disk"; path: string } | null>;
     unmixed: Unmixed[];
     closed?: Promise<void>;
   } | null = null;
@@ -196,7 +201,7 @@ export class InterviewRecorder implements VoiceTap {
       started: Date.now(),
       unmixed: [],
       pieceId: postJson("/api/interview/recording/piece", { mime: this.mime, hasVideo: this.hasVideo })
-        .then((r) => (r.ok ? (r.json() as Promise<{ pieceId: string; upload: "blob" | "disk"; path: string }>) : null))
+        .then((r) => (r.ok ? (r.json() as Promise<{ pieceId: string; upload: "r2" | "disk"; path: string }>) : null))
         .catch(() => null),
     };
     rec.ondataavailable = (e) => {

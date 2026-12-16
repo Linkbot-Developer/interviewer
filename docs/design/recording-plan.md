@@ -5,7 +5,7 @@
 | Question | Decision |
 |---|---|
 | What is recorded | The candidate's camera and microphone, plus the AI interviewer's voice, every time. No screen sharing. |
-| Where it is stored | Private Vercel Blob. A local-disk driver for Docker and development uses the same interface. |
+| Where it is stored | Private Vercel Blob at first; moved to a private Cloudflare R2 bucket on 2026-12-16 (`R2Store` in `src/lib/recording/store.ts`, browser uploads by a signed link for one path, type and size). A local-disk driver for Docker and development uses the same interface. The Blob notes below are kept as the record of the original build. |
 | Consent | A per-job setting, off by default. The candidate notice says the session is recorded, and joining means agreeing. |
 | Retention | The same as the transcript. Erased with the candidate, on withdrawal, and on the retention date. |
 

@@ -1,7 +1,8 @@
 // Where recording files live. Two drivers behind one interface:
-//   blob: private Vercel Blob. The candidate's browser uploads straight to it with a token this server signs, so a piece
-//         never passes through a Function (request bodies are capped at 4.5 MB there). Reads are streamed through our own
-//         authenticated route with the Range header passed on; no public or presigned link is ever handed out.
+//   r2:   a private Cloudflare R2 bucket, through its S3 API. The candidate's browser uploads straight to it with a link
+//         this server signs for one path, one content type and one exact size, for ten minutes, so a piece never passes
+//         through a Function (request bodies are capped at 4.5 MB there). Reads are streamed through our own authenticated
+//         route with the Range header passed on; no public or presigned read link is ever handed out.
 //   disk: files under data/recordings (Docker with a volume, and development). The browser uploads to our own route.
 // Paths are always of the form rec/<candidateId>/... and are built by this server, never taken from a client.
 
@@ -11,7 +12,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { storeKind, type StoreKind } from "./store-kind";
+import { AwsClient } from "aws4fetch";
+import { r2Config, storeKind, type StoreKind } from "./store-kind";
 export { storeKind, type StoreKind };
 
 export type ReadResult = {
@@ -174,36 +176,50 @@ class DiskStore implements RecordingStore {
   }
 }
 
-// ---------- blob ----------
+// ---------- r2 ----------
 
-class BlobStore implements RecordingStore {
-  readonly kind = "blob" as const;
-  private sdk = import("@vercel/blob");
+const xmlText = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+/**
+ * R2 keeps no per-file expiry: the bucket's lifecycle rule (430 days under rec/, longer than any retention can be) is the
+ * last resort, and erasure deletes the files. `ttlDays` is therefore not used here.
+ */
+class R2Store implements RecordingStore {
+  readonly kind = "r2" as const;
+  private cfg = r2Config()!;
+  // Three quick retries of a 5xx (about a third of a second), not aws4fetch's default ten (close to a minute): this runs
+  // inside requests, and the deletion queue and maintenance retry on their own.
+  private aws = new AwsClient({ accessKeyId: this.cfg.accessKeyId, secretAccessKey: this.cfg.secretAccessKey, service: "s3", region: "auto", retries: 3 });
+
+  private url(p: string, query = "") {
+    return `${this.cfg.endpoint}/${this.cfg.bucket}/${p}${query}`;
+  }
+
+  private async ok(res: Response, what: string, allowed: number[] = []) {
+    if (res.ok || allowed.includes(res.status)) return res;
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`recording store: ${what} ${res.status}`);
+  }
 
   async head(p: string) {
-    const { head, BlobNotFoundError } = await this.sdk;
-    try {
-      const h = await head(assertPath(p));
-      return { size: h.size, contentType: h.contentType };
-    } catch (error) {
-      if (error instanceof BlobNotFoundError) return null;
-      throw error;
-    }
+    const res = await this.ok(await this.aws.fetch(this.url(assertPath(p)), { method: "HEAD" }), "head", [404]);
+    if (res.status === 404) return null;
+    return { size: Number(res.headers.get("content-length") ?? 0), contentType: res.headers.get("content-type") ?? "application/octet-stream" };
   }
 
   async read(p: string, range?: string | null): Promise<ReadResult | null> {
-    const { get } = await this.sdk;
-    // A Range header is passed on; the store answers 206, which the SDK returns as a normal result with the raw headers.
-    const result = await get(assertPath(p), { access: "private", ...(range ? { headers: { range } } : {}) });
-    if (!result || result.statusCode !== 200) return null;
-    const contentRange = result.headers.get("content-range");
-    const length = result.headers.get("content-length");
+    const res = await this.ok(await this.aws.fetch(this.url(assertPath(p)), range ? { headers: { range } } : {}), "read", [404, 416]);
+    if (res.status === 404 || res.status === 416 || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const length = res.headers.get("content-length");
     return {
-      body: result.stream,
-      status: contentRange ? 206 : 200,
-      contentType: result.blob.contentType,
+      body: res.body,
+      status: res.status === 206 ? 206 : 200,
+      contentType: res.headers.get("content-type") ?? "application/octet-stream",
       contentLength: length ? Number(length) : null,
-      contentRange,
+      contentRange: res.headers.get("content-range"),
     };
   }
 
@@ -213,36 +229,42 @@ class BlobStore implements RecordingStore {
     await pipeline(Readable.fromWeb(r.body as never), createWriteStream(dest));
   }
 
-  async write(p: string, file: string, contentType: string, ttlDays: number) {
-    const { put } = await this.sdk;
-    await put(assertPath(p), await readFile(file), {
-      access: "private",
-      contentType,
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      ttlDays: Math.min(730, Math.max(1, Math.ceil(ttlDays))),
-    });
+  async write(p: string, file: string, contentType: string, _ttlDays: number) {
+    // Signed first, then sent with the bytes themselves: handed a Request, the server's fetch sends the body as a stream
+    // with no length, which R2 refuses (411).
+    const body = await readFile(file);
+    const signed = await this.aws.sign(this.url(assertPath(p)), { method: "PUT", headers: { "content-type": contentType }, body });
+    await this.ok(await fetch(signed.url, { method: "PUT", headers: signed.headers, body }), "write");
+  }
+
+  /** A link the browser can PUT one piece to: this path, this content type and exactly this many bytes, until it expires. */
+  async presignUpload(p: string, contentType: string, size: number, expiresSeconds: number): Promise<string> {
+    const req = new Request(this.url(assertPath(p), `?X-Amz-Expires=${Math.round(expiresSeconds)}`), { method: "PUT", headers: { "content-type": contentType, "content-length": String(size) } });
+    const signed = await this.aws.sign(req, { aws: { signQuery: true, allHeaders: true } });
+    return signed.url;
   }
 
   async delete(paths: string[]) {
-    const { del } = await this.sdk;
     const files: string[] = [];
     for (const p of paths) {
       if (p.endsWith("/")) files.push(...(await this.list(p)));
       else files.push(assertPath(p));
     }
-    for (let i = 0; i < files.length; i += 100) if (files.slice(i, i + 100).length) await del(files.slice(i, i + 100));
+    // Ten at a time; a file that is already gone counts as deleted.
+    for (let i = 0; i < files.length; i += 10) {
+      await Promise.all(files.slice(i, i + 10).map(async (f) => this.ok(await this.aws.fetch(this.url(f), { method: "DELETE" }), "delete", [404])));
+    }
   }
 
   async list(prefix: string) {
-    const { list } = await this.sdk;
     const out: string[] = [];
-    let cursor: string | undefined;
+    let token: string | undefined;
     do {
-      const page = await list({ prefix: assertPath(prefix), cursor, limit: 1000 });
-      out.push(...page.blobs.map((b) => b.pathname));
-      cursor = page.hasMore ? page.cursor : undefined;
-    } while (cursor);
+      const q = `?list-type=2&max-keys=1000&prefix=${encodeURIComponent(assertPath(prefix))}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;
+      const xml = await (await this.ok(await this.aws.fetch(this.url("", q)), "list")).text();
+      out.push(...[...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => xmlText(m[1]!)));
+      token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? xmlText(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1] ?? "") || undefined : undefined;
+    } while (token);
     return out;
   }
 }
@@ -254,9 +276,12 @@ const holder = globalThis as unknown as { __recordingStore?: { kind: StoreKind; 
 export function getStore(): RecordingStore | null {
   const kind = storeKind();
   if (!kind) return null;
-  if (holder.__recordingStore?.kind !== kind) holder.__recordingStore = { kind, store: kind === "blob" ? new BlobStore() : new DiskStore() };
+  if (holder.__recordingStore?.kind !== kind) holder.__recordingStore = { kind, store: kind === "r2" ? new R2Store() : new DiskStore() };
   return holder.__recordingStore.store;
 }
+
+/** The R2 driver, for the upload route that signs a browser upload. By kind, for the same reason as diskStore below. */
+export const r2Store = (s: RecordingStore | null): R2Store | null => (s?.kind === "r2" ? (s as R2Store) : null);
 
 /** The disk driver, for the upload route that streams a browser upload to it. */
 // By kind, not instanceof: the store is cached on globalThis, and each route bundle of a production build has its own copy

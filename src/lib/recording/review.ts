@@ -73,7 +73,8 @@ export async function recordingView(db: Db, candidateId: string, blind: boolean)
   const { starts } = await loadTurnStarts(db, candidateId, rec.placed);
   const base = `/api/candidates/${encodeURIComponent(candidateId)}/recording`;
   return {
-    playlistUrl: `${base}/index.m3u8`,
+    // Null until a piece is ready. The count is in the link so the player reloads when the page refreshes with more.
+    playlistUrl: rec.placed.length > 0 ? `${base}/index.m3u8?parts=${rec.placed.length}` : null,
     captionsUrl: `${base}/captions.vtt`,
     downloadUrl: blind ? null : `${base}/download`,
     starts: starts.filter((s): s is { seq: number; start: number } => s.start != null),

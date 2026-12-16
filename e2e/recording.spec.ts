@@ -8,13 +8,13 @@ import { AUTH_FILE, createInvite, createJob, expect, openDisclosure, person, pub
 // notice, joins by voice with a fake camera and microphone, answers by typing (an adjustment), and the recruiter then
 // plays the recording beside the transcript and jumps to a turn.
 //
-// Runs only with RECORDING_E2E=1, which also gives the test server legal sign-off and disk storage
+// Runs only with RECORDING_E2E=1 (disk storage) or RECORDING_E2E=r2 (the R2 bucket in R2_*), which also gives the test
+// server legal sign-off
 // (playwright.config.ts). The default suite is unchanged. Server speech must be configured (it is required for recording).
 
 test.skip(!process.env.RECORDING_E2E, "set RECORDING_E2E=1 to run the recording journey");
 
 const FFMPEG = path.resolve(__dirname, "../node_modules/ffmpeg-static/ffmpeg");
-const RECORDING_DIR = path.resolve(__dirname, "../data/qa-recordings");
 test.use({ storageState: AUTH_FILE });
 
 test("R1 a recorded interview plays back beside its transcript", async ({ page }, info) => {
@@ -44,11 +44,18 @@ test("R1 a recorded interview plays back beside its transcript", async ({ page }
     headless: true,
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-audio-capture=${silence}`, "--autoplay-policy=no-user-gesture-required"],
   });
-  const ctx = await browser.newContext({ baseURL: info.project.use.baseURL, permissions: ["camera", "microphone"], extraHTTPHeaders: { "x-forwarded-for": "10.9.9.9" } });
+  const base = info.project.use.baseURL!;
+  const ctx = await browser.newContext({ baseURL: base, permissions: ["camera", "microphone"] });
+  // The candidate's own address, on requests to the app only: added to the upload to R2 it would make the browser ask R2
+  // to allow that header too, which the bucket rightly refuses.
+  await ctx.route(`${base}/**`, (r) => r.continue({ headers: { ...r.request().headers(), "x-forwarded-for": "10.9.9.9" } }));
   const cand = await ctx.newPage();
   const recordingCalls: string[] = [];
   cand.on("response", (r) => {
-    if (r.url().includes("/api/interview/recording/")) recordingCalls.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`);
+    if (r.url().includes("/api/interview/recording/") || r.url().includes(".r2.cloudflarestorage.com/")) recordingCalls.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`);
+  });
+  cand.on("requestfailed", (r) => {
+    if (r.url().includes(".r2.cloudflarestorage.com/")) recordingCalls.push(`${r.method()} ${new URL(r.url()).pathname} failed`);
   });
   await cand.goto(link);
   await expect(cand.getByText(/This interview is recorded/).first()).toBeVisible();
@@ -97,14 +104,17 @@ test("R1 a recorded interview plays back beside its transcript", async ({ page }
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15_000 }).toBeGreaterThan(from + 1);
   expect(await video.evaluate((v: HTMLVideoElement) => v.error?.message ?? null)).toBeNull();
 
-  // The interviewer's voice is in the recording: the microphone was silent, so the opening seconds (Anna's greeting)
-  // are loud only if the recorder mixed in the server speech.
+  // The interviewer's voice is in the recording: the microphone was silent, so the recording has sound only if the
+  // recorder mixed in the server speech. All of it is measured, as when the first reply is late the greeting is too.
+  // Through the recruiter's download (an MP4 joined from the pieces), so this works for any store.
   const candidateId = page.url().split("/").pop()!.split("?")[0]!;
-  const folder = path.join(RECORDING_DIR, "rec", candidateId);
-  const file = fs.readdirSync(folder).find((f) => f.endsWith(".m4s"))!;
+  const download = await page.request.get(`/api/candidates/${candidateId}/recording/download`);
+  expect(download.status()).toBe(200);
+  const file = path.join(info.outputDir, "recording.mp4");
+  fs.writeFileSync(file, await download.body());
   const meanDb = (from: number, seconds: number) => {
-    const res = spawnSync(FFMPEG, ["-hide_banner", "-ss", String(from), "-t", String(seconds), "-i", path.join(folder, file), "-af", "volumedetect", "-vn", "-f", "null", "-"], { encoding: "utf8" });
+    const res = spawnSync(FFMPEG, ["-hide_banner", "-ss", String(from), "-t", String(seconds), "-i", file, "-af", "volumedetect", "-vn", "-f", "null", "-"], { encoding: "utf8" });
     return Number(/mean_volume: (-?[\d.]+) dB/.exec(res.stderr)?.[1] ?? "-91");
   };
-  expect(meanDb(0, 8)).toBeGreaterThan(-45);
+  expect(meanDb(0, 3600)).toBeGreaterThan(-45);
 });

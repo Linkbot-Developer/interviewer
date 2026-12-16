@@ -9,13 +9,13 @@ import { storeKind, type StoreKind } from "./store";
  * recorded interview, and the other way round. Bump it, in the same release as the text, whenever that text changes.
  */
 export const RECORDING_NOTICE_REV = 1;
-/** "#rec.1.blob": the store is part of it, because it decides whether a third party holds the recording (see recordingProcessor). */
+/** "#rec.1.r2": the store is part of it, because it decides whether a third party holds the recording (see recordingProcessor). */
 export const recordingNoticeSuffix = () => `#rec.${RECORDING_NOTICE_REV}.${storeKind() ?? "none"}`;
 
 /** The processor line a recorded session's notice adds. Disk storage is the agency's own server: no third party to name. */
 export function recordingProcessor(): { name: string; receives: string; when: "always" | "voice" } | null {
-  return storeKind() === "blob"
-    ? { name: "Vercel Blob (storage of the interview recording)", receives: "the recording of your interview: your camera video, your voice and the interviewer's voice", when: "voice" }
+  return storeKind() === "r2"
+    ? { name: "Cloudflare R2 (storage of the interview recording)", receives: "the recording of your interview: your camera video, your voice and the interviewer's voice", when: "voice" }
     : null;
 }
 
@@ -53,7 +53,7 @@ export function recordingReadiness(): RecordingReadiness {
   const signing = sessionSecretOk();
   const missing: string[] = [];
   if (!approved) missing.push("legal sign-off is not recorded (RECORDING_APPROVED_AT)");
-  if (!store) missing.push("no recording storage is connected (a private Vercel Blob store, or RECORDING_STORE=disk)");
+  if (!store) missing.push("no recording storage is connected (a private Cloudflare R2 bucket: R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY; or RECORDING_STORE=disk)");
   if (!tts) missing.push("server speech is not configured, so the interviewer's voice could not always be recorded");
   if (!ff) missing.push("ffmpeg is not available on the server");
   if (!signing) missing.push("SESSION_SECRET is not set");

@@ -1,48 +1,35 @@
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { eq } from "drizzle-orm";
-import { recordingPieces, settings } from "@/lib/db/schema";
+import { z } from "zod";
+import { recordingPieces } from "@/lib/db/schema";
 import { readJson } from "@/lib/http";
 import { getCandidateSession } from "@/lib/interview/session";
 import { ownPiece, recordingAllowed, refused } from "@/lib/recording/candidate";
 import { MAX_PIECE_BYTES, baseType } from "@/lib/recording/config";
-import { TTL_MARGIN_DAYS } from "@/lib/recording/process";
-import { diskStore, getStore } from "@/lib/recording/store";
+import { diskStore, getStore, r2Store } from "@/lib/recording/store";
 
-/** An upload token is good for this long: long enough for a slow connection, shorter than erasure's later folder sweep. */
-const TOKEN_MS = 10 * 60 * 1000;
+/** An upload link is good for this long: long enough for a slow connection, shorter than erasure's later folder sweep. */
+const LINK_SECONDS = 10 * 60;
+
+const Ask = z.object({ pieceId: z.string().min(1).max(64), size: z.number().int().positive().max(MAX_PIECE_BYTES) });
 
 /**
- * Vercel Blob: the browser's `upload()` asks here for a token for one piece. The token is bound to that piece's path, its
- * content type and a size cap, and expires in ten minutes. No completion callback is used: the browser reports completion
- * to /recording/complete, which checks the file with head().
+ * Cloudflare R2: the browser asks here for a link to upload one piece to. The link is signed for that piece's path, its
+ * content type and its exact size, and expires in ten minutes; R2 refuses any other upload with it. The browser then
+ * reports completion to /recording/complete, which checks the file with head().
  */
 export async function POST(request: Request) {
   const session = recordingAllowed(await getCandidateSession());
   if (refused(session)) return Response.json({ error: session.error }, { status: session.status });
-  const store = getStore();
-  if (store?.kind !== "blob") return Response.json({ error: "Not available." }, { status: 404 });
-  const body = (await readJson(request, 4_000)) as HandleUploadBody | null;
-  if (!body || typeof body !== "object" || body.type !== "blob.generate-client-token") return Response.json({ error: "Invalid request." }, { status: 400 });
-  const [cfg] = await session.db.select({ retentionDays: settings.retentionDays }).from(settings).where(eq(settings.id, 1));
-
+  const r2 = r2Store(getStore());
+  if (!r2) return Response.json({ error: "Not available." }, { status: 404 });
+  const parsed = Ask.safeParse(await readJson(request, 2_000));
+  if (!parsed.success) return Response.json({ error: "Invalid request." }, { status: 400 });
+  const piece = await ownPiece(session, parsed.data.pieceId);
+  if (!piece || piece.state !== "open" || !piece.rawPath) return Response.json({ error: "Upload refused." }, { status: 403 });
+  const contentType = baseType(piece.mime ?? "");
   try {
-    const result = await handleUpload({
-      request,
-      body,
-      onBeforeGenerateToken: async (pathname, clientPayload) => {
-        const piece = await ownPiece(session, clientPayload);
-        if (!piece || piece.state !== "open" || !piece.rawPath || pathname !== piece.rawPath) throw new Error("refused");
-        return {
-          allowedContentTypes: [baseType(piece.mime ?? "")],
-          maximumSizeInBytes: MAX_PIECE_BYTES,
-          validUntil: Date.now() + TOKEN_MS,
-          addRandomSuffix: false,
-          allowOverwrite: true,
-          ttlDays: (cfg?.retentionDays ?? 30) + TTL_MARGIN_DAYS,
-        };
-      },
-    });
-    return Response.json(result);
+    const url = await r2.presignUpload(piece.rawPath, contentType, parsed.data.size, LINK_SECONDS);
+    return Response.json({ url, contentType }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Upload refused." }, { status: 403 });
   }

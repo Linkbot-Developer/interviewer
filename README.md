@@ -39,7 +39,9 @@ All names are in `.env.example`. Nothing is hardcoded and no secret is logged.
 | `APP_URL` | Base URL in invite links | the request's origin |
 | `INVITE_TTL_DAYS` | Invite link lifetime | `7` |
 | `RECORDING_APPROVED_AT` | Date of the legal sign-off for interview recording. Until it is set, no job can record (see COMPLIANCE.md) | not set: recording off |
-| `RECORDING_STORE` | `blob` (private Vercel Blob) or `disk` | Blob when connected (`BLOB_READ_WRITE_TOKEN`, or `BLOB_STORE_ID` on Vercel); disk outside production |
+| `RECORDING_STORE` | `r2` (a private Cloudflare R2 bucket) or `disk` | R2 when the four `R2_*` values are set; disk outside production |
+| `R2_ENDPOINT`, `R2_BUCKET` | The bucket's S3 endpoint (`https://<account id>.r2.cloudflarestorage.com`) and name. The bucket needs a CORS rule letting the app's origin `PUT` with `Content-Type`, and a lifecycle rule as a last resort (see COMPLIANCE.md) | not set |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | An R2 API token with Object Read & Write on that bucket only | not set |
 | `RECORDING_DIR` | Folder for `RECORDING_STORE=disk` (use a volume) | `data/recordings` |
 | `FFMPEG_PATH` | ffmpeg used to process recordings (the Docker image sets it) | the `ffmpeg-static` binary, then `ffmpeg` on the PATH |
 

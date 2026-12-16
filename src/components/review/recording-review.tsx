@@ -7,7 +7,8 @@ import { Transcript } from "@/components/transcript";
 import { formatClock } from "@/lib/format";
 
 export type RecordingProps = {
-  playlistUrl: string;
+  /** Null while no piece is ready yet. */
+  playlistUrl: string | null;
   captionsUrl: string;
   /** Absent for a blind second rater. */
   downloadUrl: string | null;
@@ -32,10 +33,12 @@ const SPEEDS = [1, 1.25, 1.5, 2] as const;
  * browser's own HLS player only where hls.js cannot run. Chrome's built-in HLS player cannot parse these byte-range fMP4
  * pieces once it seeks (DEMUXER_ERROR_COULD_NOT_PARSE), so it is not used even though it says it can play them.
  */
-function useHls(video: HTMLVideoElement | null, url: string) {
-  const [error, setError] = useState(false);
+function useHls(video: HTMLVideoElement | null, url: string | null) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const error = url !== null && failed === url;
+  const setError = (on: boolean) => on && setFailed(url);
   useEffect(() => {
-    if (!video) return;
+    if (!video || !url) return;
     let destroy = () => {};
     let cancelled = false;
     const native = () => {

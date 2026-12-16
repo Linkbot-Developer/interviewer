@@ -59,6 +59,8 @@ export default defineConfig({
       ANTHROPIC_AUTH_TOKEN: "",
       ANTHROPIC_PROFILE: "",
       AI_GATEWAY_API_KEY: "",
+      // The recording journey (e2e/recording.spec.ts) only: legal sign-off for the test server and files on disk.
+      ...(process.env.RECORDING_E2E ? { RECORDING_APPROVED_AT: "2026-12-16", RECORDING_STORE: "disk", RECORDING_DIR: "./data/qa-recordings" } : {}),
     },
   },
 });

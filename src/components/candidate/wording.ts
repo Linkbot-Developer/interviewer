@@ -8,7 +8,8 @@
  * (meeting platform label). No JSX in this file, so the test runs it as plain data.
  */
 
-export type Ctx = { agency: string; days: number | string; contact: string | null; provider?: string };
+/** `recorded`: the AI interview is recorded (the job's setting). Unset or false gives exactly the approved text. */
+export type Ctx = { agency: string; days: number | string; contact: string | null; provider?: string; recorded?: boolean };
 /** Text with some words set in bold. `flat()` gives the plain sentence. */
 export type Rich = ReadonlyArray<string | { strong: string }>;
 
@@ -28,6 +29,38 @@ export const CAPTURED: ReadonlyArray<{ lead: string; text: string }> = [
   { lead: "Camera:", text: "we only note whether your camera is on or off. Your video is shown only to you. It is not sent anywhere, recorded or analysed." },
   { lead: "Transcript:", text: "the text of what you and the interviewer say, with timestamps." },
 ];
+
+// ---- A-rec. A recorded interview (notice variant '#rec.1') ----
+// Approved by legal on 2026-12-16 (COMPLIANCE.md, "Interview recording"). Shown only when a job records and
+// RECORDING_APPROVED_AT is set. Each item replaces the matching sentence of the approved text: a change in meaning needs a
+// new legal review and a bump of the '#rec' revision.
+
+export const RECORDING_ON = "Recording";
+
+export const CAPTURED_RECORDED: ReadonlyArray<{ lead: string; text: string }> = [
+  { lead: "Recording:", text: "this interview is recorded: your camera video, your voice and the interviewer's voice. A speech service (listed below) also turns your voice into text while you talk." },
+  { lead: "Camera:", text: "the recording includes your camera video. No one analyses it: it is not used to score you or to detect emotions, and no face recognition is done." },
+  { lead: "Transcript:", text: "the text of what you and the interviewer say, with timestamps." },
+];
+
+export const captured = (recorded?: boolean) => (recorded ? CAPTURED_RECORDED : CAPTURED);
+
+/** The closing page, while the last part of the recording uploads. Nothing once it is saved. */
+export const recordingSave = (state: "off" | "recording" | "saving" | "saved" | "unsaved", pending: number): string | null =>
+  state === "saving" || (state === "recording" && pending > 0)
+    ? "Saving the last part of the recording. Please keep this page open for a moment."
+    : state === "unsaved"
+      ? "Part of the recording could not be saved. Your answers and the transcript are saved."
+      : null;
+
+export const IN_SHORT_MEDIA = "A speech service turns your voice into text while you talk. We do not save your video or audio.";
+export const IN_SHORT_MEDIA_RECORDED =
+  "This interview is recorded: your camera video and both voices. The recruiter can watch it beside the transcript. A speech service turns your voice into text while you talk.";
+
+const RECORDING_SEEN = " They can also watch the recording of the interview. No one uses the video to score you.";
+const RECORDING_KEPT = "We delete the recording of your interview at the same time.";
+const NOT_SAVED = "We did not save any video or audio.";
+const mediaKept = (ctx: Ctx) => (ctx.recorded ? RECORDING_KEPT : NOT_SAVED);
 
 export const SIGNALS = {
   lead: "Session signals.",
@@ -57,10 +90,10 @@ export const NOT_SCORED = {
 } as const;
 
 export const whoSeesResult = (ctx: Ctx) =>
-  `Recruiters at ${ctx.agency} see the result. They may share it with the employer they are hiring for. They get the transcript and an AI-prepared summary with quotes from your answers. Only a person can record a decision. The AI cannot.`;
+  `Recruiters at ${ctx.agency} see the result. They may share it with the employer they are hiring for. They get the transcript and an AI-prepared summary with quotes from your answers.${ctx.recorded ? RECORDING_SEEN : ""} Only a person can record a decision. The AI cannot.`;
 
 export const keptFor = (ctx: Ctx) => ({
-  lead: `We delete the transcript, summary, session signals and your personal details ${ctx.days} days after your interview.`,
+  lead: `We delete the ${ctx.recorded ? "recording, " : ""}transcript, summary, session signals and your personal details ${ctx.days} days after your interview.`,
   intro: "For audit, we keep a short record. It does not have your name or your answers. It shows:",
   items: [
     "that an invite for this job existed, when it was made and how far it got, and the type of interview (AI or with a person)",
@@ -78,6 +111,9 @@ export const CHOICE_VOICE =
 export const CHOICE_TYPING = "The recruiter has arranged for you to type your answers if you prefer. You choose on the next step.";
 export const CHOICE_STOP =
   "You can stop at any time. Choose “Stop and delete my data”. We then delete your answers, the transcript and your personal details. We keep only the audit record described under “How long it is kept”.";
+export const CHOICE_STOP_RECORDED =
+  "You can stop at any time. Choose “Stop and delete my data”. We then delete your answers, the recording, the transcript and your personal details. We keep only the audit record described under “How long it is kept”.";
+export const choiceStop = (recorded?: boolean) => (recorded ? CHOICE_STOP_RECORDED : CHOICE_STOP);
 
 /** The rights bullet. The contact is bold; with none set the approved fallback sentence ends it. */
 export const choiceRights = (ctx: Ctx): Rich => [
@@ -125,7 +161,7 @@ export const nextSteps = (ctx: Ctx) =>
   `A recruiter at ${ctx.agency} reads the transcript and decides the next step. The AI does not make that decision. If there is a next step, the recruiter will contact you.`;
 
 export const retentionAndRights = (ctx: Ctx): Rich => [
-  `We delete your transcript and the notes made from it ${ctx.days} days after your interview. We did not save any video or audio. For a copy of your data, a correction, or an interview with a person instead, contact `,
+  `We delete your transcript and the notes made from it ${ctx.days} days after your interview. ${mediaKept(ctx)} For a copy of your data, a correction, or an interview with a person instead, contact `,
   ...(ctx.contact ? [`${ctx.agency}: `, { strong: ctx.contact }, "."] : [`the recruiter at ${ctx.agency}.`]),
 ];
 
@@ -278,7 +314,7 @@ export const STAGE_CHOICE_STOP =
 
 /** R4: the retention paragraph of the closing page. */
 export const stageRetentionAndRights = (ctx: Ctx & { capDays?: number }): Rich => [
-  `We delete your transcripts and the notes made from them ${ctx.days} days after your last stage ends, or after the agency decides not to continue with your application.${stageCapInAnyCase(ctx.capDays)} If you are invited to another stage, the ${ctx.days} days start again when that stage ends. We did not save any video or audio. For a copy of your data, a correction, or an interview with a person instead, contact `,
+  `We delete your transcripts and the notes made from them ${ctx.days} days after your last stage ends, or after the agency decides not to continue with your application.${stageCapInAnyCase(ctx.capDays)} If you are invited to another stage, the ${ctx.days} days start again when that stage ends. ${mediaKept(ctx)} For a copy of your data, a correction, or an interview with a person instead, contact `,
   ...(ctx.contact ? [`${ctx.agency}: `, { strong: ctx.contact }, "."] : [`the recruiter at ${ctx.agency}.`]),
 ];
 

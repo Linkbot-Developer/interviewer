@@ -51,7 +51,10 @@ export type AuditAction =
   | "user_password_reset"
   | "review_mode_changed"
   | "second_rating_saved"
-  | "invite_adjusted";
+  | "invite_adjusted"
+  | "recording_setting_changed"
+  | "recording_viewed"
+  | "recording_downloaded";
 
 export async function audit(
   db: Db,

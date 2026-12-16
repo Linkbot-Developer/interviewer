@@ -11,6 +11,9 @@ RUN pnpm build
 FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production
+# ffmpeg for interview recording (processing pieces and joining a download). The distribution's build, not ffmpeg-static.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+ENV FFMPEG_PATH=/usr/bin/ffmpeg
 RUN corepack enable
 COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
 COPY --from=build /app/node_modules ./node_modules

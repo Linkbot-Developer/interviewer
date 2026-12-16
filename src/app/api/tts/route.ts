@@ -1,10 +1,9 @@
-import { elevenlabs } from "@ai-sdk/elevenlabs";
-import { generateSpeech } from "ai";
 import { and, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { candidates } from "@/lib/db/schema";
 import { verifySentence } from "@/lib/voice/sentence";
-import { TTS_CHAR_BUDGET, capabilities, models, ttsBackend } from "@/lib/env";
+import { synthesize } from "@/lib/voice/tts";
+import { TTS_CHAR_BUDGET, capabilities } from "@/lib/env";
 import { readJson } from "@/lib/http";
 import { getCandidateSession } from "@/lib/interview/session";
 import { logError } from "@/lib/log";
@@ -47,17 +46,9 @@ export async function POST(request: Request) {
   if (!charged) return Response.json({ error: "Speech limit reached for this interview." }, { status: 429 });
 
   try {
-    const eleven = ttsBackend() === "elevenlabs";
-    const result = await generateSpeech({
-      model: eleven ? elevenlabs.speech(models.elevenLabsTts()) : models.tts(),
-      text,
-      voice: eleven ? models.elevenLabsVoice() : models.ttsVoice(),
-      outputFormat: "mp3",
-      language: job.language.slice(0, 2),
-      abortSignal: AbortSignal.timeout(15_000),
-    });
-    return new Response(Buffer.from(result.audio.uint8Array), {
-      headers: { "Content-Type": result.audio.mediaType || "audio/mpeg", "Cache-Control": "no-store" },
+    const speech = await synthesize(text, job.language);
+    return new Response(Buffer.from(speech.audio), {
+      headers: { "Content-Type": speech.mediaType, "Cache-Control": "no-store" },
     });
   } catch (error) {
     logError("tts", error);

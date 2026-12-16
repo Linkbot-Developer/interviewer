@@ -686,7 +686,7 @@ describe("a stage link never carries the single-stage notice version (approved R
 
   it("page.tsx takes the stage version from noticeVersionFor, for the AI and the meeting version alike", () => {
     const page = src("src/app/i/[token]/page.tsx");
-    expect(page).toMatch(/import \{ noticeVersionFor \} from "@\/lib\/stages\/notice";/);
+    expect(page).toMatch(/import \{ noticeVersionFor(, sessionRecorded)? \} from "@\/lib\/stages\/notice";/);
     // One composed value feeds both: the AI link's noticeVersion and the meeting link's meeting.noticeVersion; a stage link whose version cannot be composed gets "".
     expect(page).toMatch(/const sessionNotice = known \? await noticeVersionFor\(db, found\)\.catch\(\(\) => \(stageInfo \? "" : null\)\) : null;/);
     expect(page).toMatch(/found\.kind !== "meeting"\) config\.noticeVersion = sessionNotice;/);

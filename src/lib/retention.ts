@@ -6,6 +6,7 @@ import { applicationTombstone, candidateTombstone } from "./retention-columns";
 import { audit, candidatePseudonym } from "./audit";
 import { cancelInvitations } from "./meetings/calendar";
 import { sweepErasedOrphans } from "./erasure-sweep";
+import { flushDeletions, recordingErasureStatements, recordingPathsFor } from "./recording/erase";
 
 /** The values the tombstone row is overwritten with: defaults for cleared columns, fixed values for replaced ones. */
 const tombstone = candidateTombstone;
@@ -44,8 +45,11 @@ export async function deleteCandidateData(db: Db, candidateId: string, actor: st
   // All or nothing: a half-deleted candidate would leave personal data behind a tombstone.
   // A batch runs as one atomic unit without holding a transaction open across
   // awaits, which would block every other writer in this process.
+  const recordingFiles = await recordingPathsFor(db, [candidateId]);
   await db.batch([
     db.delete(turns).where(eq(turns.candidateId, candidateId)),
+    // The recording's files are queued for deletion and its rows deleted in this batch; the files go right after it.
+    ...recordingErasureStatements(db, [candidateId], recordingFiles),
     db.delete(integrityEvents).where(eq(integrityEvents.candidateId, candidateId)),
     db.delete(reports).where(eq(reports.candidateId, candidateId)),
     // The ratings ledger and its AI-view marks are append-only; erasure is their only exit (RELATED_TABLES).
@@ -66,6 +70,7 @@ export async function deleteCandidateData(db: Db, candidateId: string, actor: st
   if (opts.stageOnly && row.applicationId) await recomputeRetention(db, row.applicationId).catch((error) => logError("retention.recompute", error));
   // What the restore procedure needs after a backup is restored: who was erased, by pseudonym, never the id or the name.
   logInfo("retention.erased", "candidate data erased", { pseudonym: candidatePseudonym(candidateId, row.applicationId) });
+  await flushDeletions(db).catch((error) => logError("retention.recording", error));
   // Calendar invitations carry the candidate's name and email: withdraw them after the data is gone.
   // A provider outage leaves them for the maintenance job to retry; it never delays the deletion.
   await cancelInvitations(db, candidateId, actor).catch((error) => logError("retention.calendar", error));
@@ -91,8 +96,11 @@ export async function eraseApplication(db: Db, applicationId: string, actor: str
   if (app.deletedAt && live.length === 0) return false;
   const ids = sessions.map((s) => s.id);
   const anchor = sessions[0]!;
+  const recordingFiles = await recordingPathsFor(db, ids);
   await db.batch([
     db.delete(turns).where(inArray(turns.candidateId, ids)),
+    // The recordings' files are queued for deletion and their rows deleted in this batch; the files go right after it.
+    ...recordingErasureStatements(db, ids, recordingFiles),
     db.delete(integrityEvents).where(inArray(integrityEvents.candidateId, ids)),
     db.delete(reports).where(inArray(reports.candidateId, ids)),
     db.delete(ratings).where(inArray(ratings.candidateId, ids)),
@@ -104,6 +112,7 @@ export async function eraseApplication(db: Db, applicationId: string, actor: str
     db.insert(auditLog).values({ actor, action: "candidate_data_deleted", candidateId: candidatePseudonym(anchor.id, applicationId), jobId: anchor.jobId, detail: reason, createdAt: new Date() }),
   ]);
   logInfo("retention.erased", "application data erased", { pseudonym: candidatePseudonym(anchor.id, applicationId) });
+  await flushDeletions(db).catch((error) => logError("retention.recording", error));
   // Every session's calendar invitation, after the data is gone (a provider outage is retried by maintenance).
   for (const id of ids) {
     await cancelInvitations(db, id, actor).catch((error) => logError("retention.calendar", error));

@@ -7,7 +7,8 @@ import { applyStageView } from "@/components/candidate/stage-map";
 import { accentStyle, DEFAULT_ACCENT } from "@/components/ui/accent";
 import { loadStageContext } from "@/lib/stages/api";
 import { loadSessionJob } from "@/lib/stages/guide";
-import { noticeVersionFor } from "@/lib/stages/notice";
+import { noticeVersionFor, sessionRecorded } from "@/lib/stages/notice";
+import { recordingProcessor } from "@/lib/recording/availability";
 import { languageLabel } from "@/lib/branding";
 import { getDb } from "@/lib/db";
 import { jobs, settings } from "@/lib/db/schema";
@@ -81,6 +82,12 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
   // If it cannot be composed for a stage link, the stage marker is missing and the flow refuses to start (stageVersionOk).
   const sessionNotice = known ? await noticeVersionFor(db, found).catch(() => (stageInfo ? "" : null)) : null;
   if (known && sessionNotice !== null && found.kind !== "meeting") config.noticeVersion = sessionNotice;
+  // Recorded: what the candidate agreed to once they joined; before that, what joining now would mean (the job's setting).
+  if (known && found.kind === "ai") {
+    config.recorded = found.recording ? found.recording === "on" : await sessionRecorded(db, found).catch(() => false);
+    const storage = config.recorded ? recordingProcessor() : null;
+    if (storage) config.processors = [...config.processors, storage];
+  }
   if (known && found.kind === "meeting" && found.meetingProvider) {
     const label = MEETING_LABELS[found.meetingProvider];
     const ref = found.meetingRef?.trim() ?? "";

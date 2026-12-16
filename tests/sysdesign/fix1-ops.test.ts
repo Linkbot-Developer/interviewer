@@ -195,7 +195,7 @@ describe("m3: a dead after() is logged; one step list serves both runs", () => {
   it("the shared list holds every step once, and each scope runs its own", () => {
     const names = MAINTENANCE_STEPS.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(MAINTENANCE_STEPS.filter((s) => s.scope === "candidate").map((s) => s.name)).toEqual(["sweep", "calendar", "orphans", "prune"]);
+    expect(MAINTENANCE_STEPS.filter((s) => s.scope === "candidate").map((s) => s.name)).toEqual(["sweep", "calendar", "orphans", "recording", "prune"]);
     expect(MAINTENANCE_STEPS.filter((s) => s.scope === "recruiter").map((s) => s.name)).toEqual(["snapshots", "purge", "reports"]);
   });
 

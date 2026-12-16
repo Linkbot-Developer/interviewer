@@ -38,6 +38,10 @@ All names are in `.env.example`. Nothing is hardcoded and no secret is logged.
 | `AVATAR_PROVIDER`, `HOSTED_AVATAR_API_KEY`, `HOSTED_AVATAR_ID` | Hosted avatar | `local` |
 | `APP_URL` | Base URL in invite links | the request's origin |
 | `INVITE_TTL_DAYS` | Invite link lifetime | `7` |
+| `RECORDING_APPROVED_AT` | Date of the legal sign-off for interview recording. Until it is set, no job can record (see COMPLIANCE.md) | not set: recording off |
+| `RECORDING_STORE` | `blob` (private Vercel Blob) or `disk` | Blob when connected (`BLOB_READ_WRITE_TOKEN`, or `BLOB_STORE_ID` on Vercel); disk outside production |
+| `RECORDING_DIR` | Folder for `RECORDING_STORE=disk` (use a volume) | `data/recordings` |
+| `FFMPEG_PATH` | ffmpeg used to process recordings (the Docker image sets it) | the `ffmpeg-static` binary, then `ffmpeg` on the PATH |
 
 ### Claude API
 
@@ -90,7 +94,7 @@ pnpm build
 
 ## What is stored
 
-Candidate name and email, transcripts with timestamps and per-answer speaking time, scores, integrity events, recruiter decisions, notes and reviewer scores, session heartbeat times, and an audit log. No video and no audio. Candidate data is deleted automatically after the retention period in Settings (default 30 days; lowering it also brings forward deletion dates already set, never later, while raising it affects only new interviews); a recruiter can delete one candidate's data from the review page, and a candidate can delete their own from the interview.
+Candidate name and email, transcripts with timestamps and per-answer speaking time, scores, integrity events, recruiter decisions, notes and reviewer scores, session heartbeat times, and an audit log. No video and no audio, unless interview recording is approved and switched on for a job (COMPLIANCE.md, "Interview recording"). The recording is then kept as long as the transcript and deleted with it. Candidate data is deleted automatically after the retention period in Settings (default 30 days; lowering it also brings forward deletion dates already set, never later, while raising it affects only new interviews); a recruiter can delete one candidate's data from the review page, and a candidate can delete their own from the interview.
 
 ## Running in production
 

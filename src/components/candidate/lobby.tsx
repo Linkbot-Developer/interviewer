@@ -97,7 +97,19 @@ export function Lobby({
 
   const audioContext = () => (ctxRef.current ??= new AudioContext());
 
+  const enabling = useRef(false);
+  // A double click would otherwise open a second camera stream whose tracks are never stopped.
   async function enableDevices() {
+    if (enabling.current) return;
+    enabling.current = true;
+    try {
+      await enableDevicesOnce();
+    } finally {
+      enabling.current = false;
+    }
+  }
+
+  async function enableDevicesOnce() {
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setCamera("blocked");
@@ -187,7 +199,7 @@ export function Lobby({
   }
 
   const voiceReady = mic === "ok" && sttSupported;
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact };
+  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, recorded: config.recorded };
   const joinWhy = mic !== "unknown" && !voiceReady && !joining ? "You can join when your microphone works." : null;
   const hello = config.firstName ? `Hello ${config.firstName}. ` : "";
 

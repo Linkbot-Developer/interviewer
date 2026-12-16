@@ -1,4 +1,5 @@
 import type { AvatarProvider } from "@/lib/avatar/types";
+import type { VoiceTap } from "@/lib/recording/recorder";
 
 /** Splits streamed text into sentences so speech can start before the reply is complete. */
 export function createSentenceSplitter(onSentence: (sentence: string) => void) {
@@ -37,6 +38,16 @@ async function fetchSpeech(text: string, auth: SentenceAuth): Promise<ArrayBuffe
   return res.ok ? res.arrayBuffer() : undefined;
 }
 
+/** A recorded interview needs every sentence's audio: a failed request is tried again, briefly. */
+async function fetchWithRetry(text: string, auth: SentenceAuth, tries: number): Promise<ArrayBuffer | undefined> {
+  for (let i = 0; i < tries; i++) {
+    const data = await fetchSpeech(text, auth).catch(() => undefined);
+    if (data) return data;
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+  }
+  return undefined;
+}
+
 /** Longest a sentence may take to speak before the queue moves on regardless. */
 const speakLimitMs = (text: string) => 8_000 + text.length * 110;
 
@@ -56,6 +67,11 @@ export class SpeechQueue {
       soundOn: () => boolean;
       /** Called when a sentence starts being spoken. */
       onSentenceStart?: (text: string) => void;
+      /**
+       * The interview is recorded: every signed sentence's server speech is fetched (even with the sound off, and retried),
+       * and the recording gets a copy as the sentence starts, or a note that it has none.
+       */
+      record?: () => VoiceTap | null;
     },
   ) {}
 
@@ -63,17 +79,24 @@ export class SpeechQueue {
   enqueue(text: string, auth?: SentenceAuth) {
     const generation = this.generation;
     const silent = !this.opts.soundOn();
-    const audio = this.opts.serverTts && auth && !silent ? fetchSpeech(text, auth).catch(() => undefined) : Promise.resolve(undefined);
+    const recording = Boolean(this.opts.record?.());
+    const audio = this.opts.serverTts && auth && (!silent || recording) ? fetchWithRetry(text, auth, recording ? 3 : 1) : Promise.resolve(undefined);
     this.chain = this.chain
       .then(async () => {
         if (generation !== this.generation) return;
         const data = await audio;
         if (generation !== this.generation) return;
+        const tap = this.opts.record?.();
+        if (tap && auth) {
+          if (data) tap.play(data, { ...auth, text });
+          else tap.missed({ ...auth, text });
+        }
         this.opts.onSentenceStart?.(text);
         // A player that never reports the end of playback must not hold the interview.
         let guard: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-          this.opts.avatar()?.speak({ text, audio: data, lang: this.opts.lang, silent }),
+          // With the sound off the audio was fetched only for the recording: the avatar stays silent, as before.
+          this.opts.avatar()?.speak({ text, audio: silent ? undefined : data, lang: this.opts.lang, silent }),
           new Promise<void>((resolve) => (guard = setTimeout(resolve, speakLimitMs(text)))),
         ]).finally(() => clearTimeout(guard));
       })
@@ -88,5 +111,6 @@ export class SpeechQueue {
   cancel() {
     this.generation += 1;
     this.opts.avatar()?.interrupt();
+    this.opts.record?.()?.interrupt();
   }
 }

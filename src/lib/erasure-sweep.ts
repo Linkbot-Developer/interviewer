@@ -3,6 +3,7 @@ import type { Db } from "./db";
 import { aiViews, applications, auditLog, candidates, integrityEvents, ratings, reports, turns } from "./db/schema";
 import { candidatePseudonym } from "./audit";
 import { candidateTombstone } from "./retention-columns";
+import { sweepErasedRecordings } from "./recording/erase";
 
 /** Audit actions that name an adjustment; erasure turns them into one neutral code (same list as retention.ts). */
 const ADJUSTMENT_ACTIONS = ["adjustment_requested", "typed_answers_allowed", "typed_answers_disallowed"];
@@ -43,6 +44,8 @@ export async function sweepErasedOrphans(db: Db): Promise<number> {
       .where(and(isNotNull(candidates.deletedAt), or(isNotNull(candidates.state), isNotNull(candidates.purgeAfter)))),
   ]);
   for (const result of removed) changed += result.rowsAffected;
+  // A recording piece registered or processed after the erasure batch: its row goes and its files are queued for deletion.
+  changed += await sweepErasedRecordings(db);
 
   // Audit rows written under the plain id after the erasure (calendar withdrawals, a failed scorecard, ...).
   const plain = await db

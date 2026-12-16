@@ -80,7 +80,7 @@ export type ConsumeResult =
 export async function consumeInvite(
   db: Db,
   token: string,
-  input: { mode: "voice" | "text"; state: InterviewState; noticeVersion?: string; now?: Date },
+  input: { mode: "voice" | "text"; state: InterviewState; noticeVersion?: string; now?: Date; recording?: "on" | "off" },
 ): Promise<ConsumeResult> {
   const now = input.now ?? new Date();
   const existing = await findByToken(db, token);
@@ -104,6 +104,8 @@ export async function consumeInvite(
       status: "started",
       consentAt: now,
       noticeVersion: input.noticeVersion ?? null,
+      // Frozen here: a later change to the job's setting never changes what this candidate agreed to.
+      recording: input.recording ?? "off",
       mode: input.mode,
       startedAt: resumed ? existing.startedAt : now,
       pausedMs: resumed ? existing.pausedMs + Math.max(0, now.getTime() - awaySince.getTime()) : 0,

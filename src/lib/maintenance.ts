@@ -60,6 +60,18 @@ export const MAINTENANCE_STEPS: MaintenanceStep[] = [
   { name: "calendar", scope: "candidate", run: async (db) => (await (await import("./meetings/calendar")).retryCancellations(db)) as number },
   // Rows an erasure left behind (late writes by an interview that was still open when the candidate was deleted).
   { name: "orphans", scope: "candidate", run: (db) => sweepErasedOrphans(db) },
+  // Recording pieces a request's after() did not finish, pieces that will never arrive, and files waiting to be deleted.
+  {
+    name: "recording",
+    scope: "candidate",
+    run: async (db, { now }) => {
+      const rec = await import("./recording/erase");
+      await rec.markLostPieces(db, now);
+      const processed = await (await import("./recording/process")).processPending(db, { now, limit: 5 });
+      await rec.flushDeletions(db, { now });
+      return processed;
+    },
+  },
   {
     name: "prune",
     scope: "candidate",

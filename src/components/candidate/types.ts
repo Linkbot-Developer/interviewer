@@ -29,6 +29,11 @@ export type CandidateConfig = {
   meeting?: MeetingInfo;
   /** Set only for an application with more than one stage (loadStageContext). Undefined for combined and single-stage links: those render exactly as before. */
   stage?: StageInfo;
+  /**
+   * This AI interview is recorded (camera, the candidate's voice, the interviewer's voice). Before Join it follows the job's
+   * setting; after Join it is what the candidate agreed to (candidates.recording). The notice and the room both read it.
+   */
+  recorded?: boolean;
 };
 
 /**

@@ -19,7 +19,7 @@ export const DEFAULT_PARTS_OPEN: boolean[] = [false, false, false, false, false,
 export function inShort(ctx: W.Ctx, multiStage = false): string[] {
   return [
     "Anna is an AI, not a human. A person decides, not the AI.",
-    "A speech service turns your voice into text while you talk. We do not save your video or audio.",
+    ctx.recorded ? W.IN_SHORT_MEDIA_RECORDED : W.IN_SHORT_MEDIA,
     "We also note session signals, such as leaving this tab, copying and pasting, and what you type outside an answer box. The recruiter reads these notes. They do not change any score.",
     `Recruiters at ${ctx.agency} see the result and may share it with the employer they are hiring for. The services listed under “Other companies that process your data” handle your data too.`,
     // Fact 5 is the one variant for a multi-stage application (approved R3); facts 1 to 4 are the same text.
@@ -35,7 +35,7 @@ const list = "mt-2 list-disc space-y-2 pl-6";
  * order before the consent box, with its state announced; "Open all parts" opens or closes the lot.
  */
 export function NoticeParts({ config, open, onOpenChange }: { config: CandidateConfig; open: boolean[]; onOpenChange: (next: boolean[]) => void }) {
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact };
+  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, recorded: config.recorded };
   const allOpen = open.every(Boolean);
   const set = (index: number, value: boolean) => onOpenChange(open.map((v, i) => (i === index ? value : v)));
   const multiStage = Boolean(config.stage);
@@ -45,7 +45,7 @@ export function NoticeParts({ config, open, onOpenChange }: { config: CandidateC
   const parts: React.ReactNode[] = [
     <>
       <ul className={list}>
-        {W.CAPTURED.map((item) => (
+        {W.captured(config.recorded).map((item) => (
           <li key={item.lead}>
             <strong className="font-semibold text-ink">{item.lead}</strong> {item.text}
           </li>
@@ -95,7 +95,7 @@ export function NoticeParts({ config, open, onOpenChange }: { config: CandidateC
     ),
     <ul className={list}>
       <li>{config.allowText ? W.CHOICE_TYPING : W.CHOICE_VOICE}</li>
-      <li>{multiStage ? W.STAGE_CHOICE_STOP : W.CHOICE_STOP}</li>
+      <li>{multiStage ? W.STAGE_CHOICE_STOP : W.choiceStop(config.recorded)}</li>
       <li>
         <RichText value={W.choiceRights(ctx)} />
       </li>

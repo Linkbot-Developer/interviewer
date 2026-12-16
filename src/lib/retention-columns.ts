@@ -81,6 +81,7 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   unlockedAt: { treatment: "cleared" },
   linkIssuedAt: { treatment: "cleared" },
   unlockedBy: { treatment: "kept", reason: "Staff email that unlocked the stage: part of the decision record, like decisionBy." },
+  recording: { treatment: "cleared" }, // "audio_only" can reveal a camera-off adjustment
 };
 
 type ApplicationRow = typeof schema.applications.$inferSelect;
@@ -123,6 +124,8 @@ export const RELATED_TABLES: Record<TablesRefCandidate, RelatedTreatment> = {
   reports: { treatment: "deleted" }, // includes the hidden AI ("shadow") scores
   ratings: { treatment: "deleted" },
   aiViews: { treatment: "deleted" },
+  // The rows go in the erasure batch; their stored files are queued in blob_deletions first (lib/recording/erase.ts).
+  recordingPieces: { treatment: "deleted" },
   auditLog: { treatment: "pseudonymised" },
   calendarEvents: { treatment: "kept", reason: "Event ids only, no name, email or link; the maintenance job needs them to finish withdrawing an invitation the provider could not cancel at once." },
 };

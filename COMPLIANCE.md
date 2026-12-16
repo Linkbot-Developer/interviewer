@@ -105,7 +105,36 @@ Do not ship any change that lets model output reject or advance a candidate on i
 
 Any change to a candidate-facing notice, consent, closing or withdrawal text that changes its meaning bumps NOTICE_VERSION or MEETING_NOTICE_VERSION in the same release as the text, and adds a line here. The processor list is built from configuration, so changing a provider changes the notice: bump the version with it. The multi-stage notice has its own revision (STAGES_NOTICE_REV); bump it with any change in meaning to the stage text.
 
+## Interview recording
+
+Recording of AI interviews stores audio and video, which the rule above forbids without legal review and an updated notice. Legal approved it on 2026-12-16 (see the change record). Nothing is recorded unless all of these hold:
+
+- `RECORDING_APPROVED_AT` is set to the date of the legal sign-off (`src/lib/recording/availability.ts`). Without it the job setting cannot be turned on and no notice shows the recorded text.
+- An administrator turns recording on for the job (Job settings, audited as `recording_setting_changed`). Off is the default for every job.
+- Recording storage, server speech, ffmpeg and `SESSION_SECRET` are all configured (`recordingReadiness()`).
+- The candidate joins by voice. Typed answers (an adjustment) are never recorded.
+
+What is recorded: the candidate's camera, their voice and the interviewer's voice, from Join to the end. The interviewer's voice is the server speech the room plays. Sentences the browser could not capture are recreated on the server, but only sentences whose signature this server issued, and the review page says when that happened.
+
+Where it is kept: a private Vercel Blob store (the candidate's browser uploads each two-minute piece straight to it, with a token bound to that one file), or files on the server's disk. Recordings are only ever served through authenticated routes, never as public or presigned links. Every first view per person per day is audited as `recording_viewed`, and every download as `recording_downloaded`.
+
+How long: the same as the transcript. Erasure, whether by request, at the end of retention or by the candidate's own withdrawal, deletes the rows and queues the files in the same database batch. The queue is retried until the store confirms. A piece uploaded during the erasure is caught by a second deletion of the candidate's folder 15 minutes later. Every file also carries a store expiry of retention + 30 days as a last resort.
+
+What is not done: no analysis of face, voice or emotion; no scoring from the recording (the assessment still reads only the transcript). A blind second rater hears the recording with captions, and the page does not show them the video. The video bytes still reach their browser, so this is a presentation rule, not a technical barrier. Blind second raters cannot download.
+
+Notice: a recorded session stores its consent under the effective notice version plus `#rec.1.<store>` (before any `#stages.N`). Unrecorded sessions keep exactly today's version and text. The recorded wording (`CAPTURED_RECORDED`, `IN_SHORT_MEDIA_RECORDED`, and the recorded variants of the retention, who-sees and stop texts in `src/components/candidate/wording.ts`) was approved by legal on 2026-12-16. The processor list adds Vercel Blob when it is the store.
+
+Questions put to counsel before switching it on (approved 2026-12-16):
+- the lawful basis for recording, and whether consent is valid when declining means no interview (offer a person-led or unrecorded alternative);
+- the notice wording above;
+- whether biometric-data rules apply in the jurisdictions concerned (recordings are not analysed, but they contain faces and voices);
+- that the retention period is right for recordings;
+- that blind second raters should hear but not see.
+
 ## Change record
+
+- 2026-12-16: Legal approved interview recording and the recorded notice text (`#rec.1`), as reported by the owner. Set `RECORDING_APPROVED_AT=2026-12-16` in each environment that may record; each job still records only when an administrator turns it on.
+- 2026-12-16: Interview recording built and switched off (see "Interview recording"). Adds the `recording_pieces` and `blob_deletions` tables, `candidates.recording`, `jobs.record_session` and `turns.at` (migration `0015_recording`). The erasure ledgers classify the new column and table. No notice text changes for unrecorded sessions.
 
 - 2026-12-14: Erasure now also clears extra time, typed-answer permission, adjustment-request time, interview mode and timestamps, consent and notice-version fields; keeps a tombstone (id, job, status, dates, interview kind) and the decision record (decision, when, by whom) until a retention period is set. Audit rows of an erased candidate use a keyed pseudonym, no free text, and one neutral code (candidate_request) for adjustment actions. The candidate notice processor list adds Vercel (hosting), Turso (database, when remote) and the configured calendar provider.
 - 2026-12-14: Each spoken answer is marked by how it was transcribed: voice (server transcript, verified by a signed receipt), device (the candidate's browser speech service, not checked by the server) or text (typed).

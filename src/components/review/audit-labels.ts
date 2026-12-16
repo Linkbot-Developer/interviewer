@@ -53,6 +53,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   review_mode_changed: "Review mode changed",
   second_rating_saved: "Second rating saved",
   invite_adjusted: "Invite adjustments changed",
+  recording_setting_changed: "Interview recording setting changed",
+  recording_viewed: "Recording watched",
+  recording_downloaded: "Recording downloaded",
 };
 
 /** Filter groups on the audit page. Every action belongs to exactly one, so a new action fails the build until it is placed. */
@@ -76,6 +79,7 @@ const GROUP_OF: Record<AuditAction, AuditGroup> = {
   candidate_viewed: "review", comparison_viewed: "review", reviewer_score_set: "review", second_rating_saved: "review", decision_set: "review", note_saved: "review",
   report_failed: "review", report_generated: "review",
   job_created: "jobs", job_archived: "jobs", guide_saved: "jobs", guide_published: "jobs", guide_unpublished: "jobs",
+  recording_viewed: "data", recording_downloaded: "data", recording_setting_changed: "settings",
   audit_exported: "data", candidate_data_exported: "data", csv_exported: "data", candidate_data_deleted: "data", candidate_request: "data", retention_purge: "data",
   settings_updated: "settings", review_mode_changed: "settings",
 };

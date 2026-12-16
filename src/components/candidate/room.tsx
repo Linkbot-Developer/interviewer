@@ -6,6 +6,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { formatClock } from "@/lib/format";
 import type { PublicState } from "@/lib/interview/state";
 import { SpeechQueue, createSentenceSplitter } from "@/lib/voice/speaker";
+import { InterviewRecorder, warnOnLeave } from "@/lib/recording/recorder";
 import { rms } from "@/lib/voice/audio";
 import { AdaptiveStt, ServerStt, WebSpeechStt, browserSttAvailable, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
 import { WithdrawButton } from "./flow";
@@ -49,7 +50,10 @@ export function MeetingRoom({
   const [session, setSession] = useState<JoinResult | null>(join ?? (mode === "text" ? { mode: "text", stream: null, audioContext: null } : null));
   const [rejoinError, setRejoinError] = useState<string | null>(null);
 
+  const rejoining = useRef(false);
   async function rejoin() {
+    if (rejoining.current) return; // a second click must not open a second audio context and microphone
+    rejoining.current = true;
     setRejoinError(null);
     const audioContext = new AudioContext();
     void audioContext.resume();
@@ -119,6 +123,9 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const avatarRef = useRef<AvatarProvider | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
   const queueRef = useRef<SpeechQueue | null>(null);
+  // Set only when the candidate agreed to a recorded interview (config.recorded) and this browser can record.
+  const recorderRef = useRef<InterviewRecorder | null>(null);
+  const [recording, setRecording] = useState(false);
   const pendingRef = useRef<TurnBody | null>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
   // Each turn gets a number; anything still running for an older turn stops when it changes.
@@ -163,8 +170,13 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     sttRef.current?.destroy();
     queueRef.current?.cancel();
     avatarRef.current?.destroy();
+    // The recorder is told to stop before the camera and microphone are released; its last piece then uploads in the
+    // background (the closing page says so), and the audio context it mixes in closes once that piece is out.
+    const saving = recorderRef.current?.finish();
+    recorderRef.current = null;
+    setRecording(false);
     session.stream?.getTracks().forEach((t) => t.stop());
-    void session.audioContext?.close().catch(() => {});
+    void (saving ?? Promise.resolve()).finally(() => session.audioContext?.close().catch(() => {}));
     go("ended");
     onEndedRef.current(reason);
   }, [go, session]);
@@ -417,7 +429,14 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       lang: config.language,
       soundOn: () => state.soundOn,
       onSentenceStart: (text) => state.soundOn && setCaption((c) => (c && !c.endsWith(text) ? `${c} ${text}` : text)),
+      record: () => recorderRef.current,
     });
+    // Recorded interview: camera and both voices, from the moment the room opens. Text mode never records.
+    if (config.recorded && voice && session.stream && !recorderRef.current) {
+      recorderRef.current = InterviewRecorder.create(session.audioContext, session.stream);
+      setRecording(Boolean(recorderRef.current));
+    }
+    window.addEventListener("beforeunload", warnOnLeave);
 
     const handlers = {
       onInterim: (text: string) => setHeard(`${voiceDraft.current.text} ${text}`.trim()),
@@ -442,6 +461,13 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
           clearCountdown();
           void runTurn({ kind: "answer", text: draft.text, durationMs: draft.durationMs, source: "voice", receipt: draft.receipt });
         }, 1000);
+      },
+      // A failed recording or transcription keeps the candidate on the microphone: say so, then listen again.
+      onRetry: (message: string) => {
+        setNotice(message);
+        setTimeout(() => {
+          if (live.current.phase === "listening" && !live.current.typing && !live.current.muted) sttRef.current?.start();
+        }, 1500);
       },
       onError: (message: string) => {
         setNotice(message);
@@ -503,6 +529,9 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       queueRef.current?.cancel();
       avatarRef.current?.destroy();
       avatarRef.current = null;
+      void recorderRef.current?.finish();
+      recorderRef.current = null;
+      window.removeEventListener("beforeunload", warnOnLeave);
       state.busy = false;
     };
     // Runs once per room; the session and config do not change while it is mounted.
@@ -706,6 +735,12 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       <header inert={offline} className="px-4 pt-3 pb-2 sm:px-6 [@media(max-height:420px)]:py-1">
         <div className="flex items-center gap-x-4">
           <div className="min-w-0 flex-1">{brand}</div>
+          {recording && (
+            <p className="text-caption flex shrink-0 items-center gap-2 text-room-ink-2">
+              <span aria-hidden className="size-2 rounded-full bg-room-warn" />
+              {W.RECORDING_ON}
+            </p>
+          )}
           <p className="text-caption shrink-0 text-room-ink-2">
             Part {roundIndex + 1} of {partCount}
             {partTitle ? <span className="hidden sm:inline">: {partTitle}</span> : null}

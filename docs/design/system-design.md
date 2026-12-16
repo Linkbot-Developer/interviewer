@@ -309,6 +309,18 @@ An event holds the candidate, the step and the time. It holds no email text, no 
 - **Reminders:** a test confirms there are never more than two per invitation and that none is sent after the candidate has started.
 
 
+# Interview recording
+
+An administrator can set a job to record its AI interviews: the candidate's camera, their voice and the interviewer's voice. Legal approved it on 2026-12-16. Nothing is recorded where `RECORDING_APPROVED_AT` is not set. The full design, with the choices and their reasons, is in `docs/design/recording-plan.md`; the compliance terms are in `COMPLIANCE.md`, "Interview recording".
+
+**Capture.** In the room, `InterviewRecorder` (`src/lib/recording/recorder.ts`) records the camera track and one audio track. That audio track is the microphone and the interviewer's speech, mixed in the page's audio context. It starts a new piece every two minutes. Each piece is kept in IndexedDB until the server confirms it, so a dropped connection or a closed tab loses at most the piece in progress, and a reopened link resumes the upload. A sentence the browser could not mix in is reported by its signed id, and the server mixes it in later.
+
+**Upload and processing.** The browser asks for a piece (`/api/interview/recording/piece`), uploads it (straight to private Blob with a token for that one path, or to the server on disk), then reports it complete. After the response, the server turns each piece into one HLS file with ffmpeg (`src/lib/recording/process.ts`). H.264 video is copied as it is; anything else is converted. The daily maintenance job retries any piece that failed, marks pieces that never arrived as lost, and empties the deletion queue.
+
+**Playback.** The review page builds one playlist from the processed pieces. Each piece is placed by the server time it ended, so it lines up with the transcript turn times (`turns.at`). Every byte is served through a recruiter-authenticated route. The transcript times become play buttons, and the turn playing is highlighted. A blind second rater gets sound and captions only, and no download.
+
+**Erasure.** The files are deleted with the candidate, from the same database batch that deletes the rows, through a queue that retries until the store confirms. See "Privacy and the data lifecycle".
+
 # Data model
 
 <!--FIG:data-model-->
@@ -433,7 +445,7 @@ The health route, `/api/health`, answers 200 when the app is healthy and 503 whe
 
 ## Maintenance
 
-One job does all the background work. It runs seven steps.
+One job does all the background work. It runs eight steps.
 
 | Step | Who it serves | What it does |
 |---|---|---|
@@ -443,6 +455,7 @@ One job does all the background work. It runs seven steps.
 | Reports | Recruiters | Retries scorecards that failed |
 | Calendar | Candidates | Retries calendar cancellations that failed |
 | Orphans | Candidates | Removes rows with no parent |
+| Recording | Candidates | Marks pieces that never arrived as lost, retries processing, deletes queued recording files |
 | Prune | Candidates | Trims old counters |
 
 A lease of 5 minutes keeps two runs from overlapping. The candidate-facing steps have a 20-second budget and the recruiter steps have 120 seconds, so a slow step cannot hold up a candidate's page.
@@ -532,7 +545,7 @@ These are the items to finish before a real person is invited. Each is a task, n
 4. **Set the secrets.** `SESSION_SECRET` of 32 or more characters, `CRON_SECRET` of 24 or more, and the keys for the AI model and speech service.
 5. **Decide whether Assisted mode is ever turned on.** It stays off until the agreement report has at least 30 pairs and the figures hold up for every competency.
 6. **Run one full interview end to end** on the production deployment: invite, interview, scorecard, rating, decision and erasure.
-7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all seven steps.
+7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all eight steps.
 8. **Set up backups** if the database is a local file. Turso keeps its own.
 9. **Confirm the calendar and transcript providers** the agency uses are switched on in settings, and that the notice names them.
 

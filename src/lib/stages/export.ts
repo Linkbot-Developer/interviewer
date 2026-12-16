@@ -56,6 +56,8 @@ export async function sessionPacket(db: Db, viewer: Viewer, candidate: Candidate
       completedAt: iso(candidate.completedAt),
       endedReason: candidate.endedReason,
       scheduledDeletion: iso(candidate.purgeAfter),
+      // Whether the candidate agreed to a recorded interview. The recording itself is a separate download (MP4).
+      recorded: candidate.recording === "on",
     },
     transcript: history.map((t) => ({ turn: t.seq, speaker: t.role, secondsFromStart: Math.round(t.tMs / 1000), text: t.text, answeredBy: t.source ?? null, howCaptured: t.source ? HOW_CAPTURED[t.source] : null })),
     aiAssessment: !report

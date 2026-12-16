@@ -20,8 +20,16 @@ export function Transcript({
   lang,
   defaultSource = "voice",
   evidence = [],
+  starts,
+  onSeek,
+  activeSeq = null,
 }: {
   lines: Line[];
+  /** Recorded interview: where each turn starts in the recording, in seconds, by seq. With `onSeek` the times become play buttons. */
+  starts?: ReadonlyMap<number, number>;
+  onSeek?: (seconds: number, seq: number) => void;
+  /** The turn the recording is playing now. */
+  activeSeq?: number | null;
   candidateName: string;
   interviewerLabel?: string;
   /** BCP 47 code of the interview language, for `lang` on the candidate's words. */
@@ -75,9 +83,24 @@ export function Transcript({
                   <h3 className="text-caption font-semibold tracking-wide text-ink-3 uppercase">{line.round}</h3>
                 </li>
               )}
-              <li id={`turn-${line.seq}`} className="scroll-mt-16 rounded-control px-2 py-2 target:bg-desk target:outline-2 target:outline-ink">
+              <li
+                id={`turn-${line.seq}`}
+                aria-current={activeSeq === line.seq ? "true" : undefined}
+                className="scroll-mt-16 rounded-control px-2 py-2 target:bg-desk target:outline-2 target:outline-ink aria-[current]:bg-desk"
+              >
                 <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3">
-                  <span className="num pt-1 font-mono text-caption text-ink-3">{formatClock(line.tMs)}</span>
+                  {onSeek && starts?.has(line.seq) ? (
+                    <button
+                      type="button"
+                      className="num -mx-1 self-start rounded-control px-1 pt-1 text-left font-mono text-caption text-accent-ink underline underline-offset-4 hover:bg-desk"
+                      aria-label={`Play the recording from ${formatClock(line.tMs)}, ${candidate ? candidateName : interviewerLabel}`}
+                      onClick={() => onSeek(starts.get(line.seq)!, line.seq)}
+                    >
+                      {formatClock(line.tMs)}
+                    </button>
+                  ) : (
+                    <span className="num pt-1 font-mono text-caption text-ink-3">{formatClock(line.tMs)}</span>
+                  )}
                   <div className="min-w-0">
                     <p className="text-caption">
                       <span className={candidate ? "font-semibold text-ink" : "font-semibold text-ink-3"}>{candidate ? candidateName : interviewerLabel}</span>

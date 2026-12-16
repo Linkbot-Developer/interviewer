@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { recorderStatus } from "@/lib/recording/recorder";
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Note } from "@/components/ui/note";
@@ -17,6 +18,17 @@ import type { CandidateConfig, JoinResult, Stage } from "./types";
 import * as W from "./wording";
 
 export { focusHeading };
+
+/** On the closing page of a recorded interview: whether the last part of the recording has reached the server yet. */
+function RecordingSaveNote() {
+  const status = useSyncExternalStore(recorderStatus.subscribe, recorderStatus.get, recorderStatus.get);
+  const text = W.recordingSave(status.state, status.pending);
+  return text ? (
+    <p className="text-caption text-ink-2" role="status">
+      {text}
+    </p>
+  ) : null;
+}
 
 /** Withdraws consent: deletes the candidate's data from the closing screen or the room. Resolves with what the page may say (see withdraw-result.ts). */
 async function withdraw(token: string): Promise<WithdrawOutcome> {
@@ -179,7 +191,9 @@ function WithdrawAgreement({ config, onDeleted }: { config: CandidateConfig; onD
 export function CandidateFlow({ config, initialStage }: { config: CandidateConfig; initialStage: Stage }) {
   const [stage, setStage] = useState<Stage>(initialStage);
   const [join, setJoin] = useState<JoinResult | null>(null);
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel };
+  // Typed answers are never recorded, so a candidate who joined that way gets the unrecorded closing text.
+  const recorded = Boolean(config.recorded) && join?.mode !== "text";
+  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel, recorded };
 
   if (stage.kind === "invalid") {
     return (
@@ -249,6 +263,7 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
       <TerminalPage config={config} title={config.firstName ? `Thank you, ${config.firstName}` : "Thank you"} icon="check" tone="ok" contact={false} hero>
         {config.stage && <p className="text-callout text-ink">{W.stageFinished(config.stage.stageN, config.stage.stageM)}</p>}
         <p className="text-callout text-ink">{W.CLOSING[stage.reason ?? "completed"] ?? W.CLOSING.completed}</p>
+        {recorded && <RecordingSaveNote />}
         {/* Two short blocks, no rules. The rights text and the withdrawal are required here, so both stay visible. */}
         <section aria-labelledby="next-steps" className="pt-3">
           <h2 id="next-steps" className="text-title3 text-ink">

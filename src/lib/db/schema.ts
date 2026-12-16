@@ -45,6 +45,8 @@ export const jobs = sqliteTable("jobs", {
   stageMode: text("stage_mode", { enum: STAGE_MODES }).notNull().default("combined"),
   /** The stage plan. Null: one implicit stage holding every round. */
   stages: text("stages", { mode: "json" }).$type<StageDef[]>(),
+  /** Record the AI interview (camera, the candidate's voice and the interviewer's voice). Off unless an administrator turns it on. */
+  recordSession: integer("record_session", { mode: "boolean" }).notNull().default(false),
 });
 
 /**
@@ -150,6 +152,11 @@ export const candidates = sqliteTable(
     unlockedBy: text("unlocked_by"),
     /** When a recruiter was handed this session's link. Null: a stage row exists but its link was never issued (sendNextLink mints it once). */
     linkIssuedAt: ts("link_issued_at"),
+    /**
+     * Whether this interview is recorded, frozen at Join from the job's setting and the notice the candidate accepted:
+     * "on" (camera when there is one, and both voices) or "off". Null: never joined. Each piece says whether it has video.
+     */
+    recording: text("recording", { enum: ["off", "on"] }),
   },
   (t) => [
     // A cancelled row stays; a re-advance creates a new row at the same index.
@@ -196,8 +203,68 @@ export const turns = sqliteTable(
     durationMs: integer("duration_ms"), // spoken answer length, voice mode only
     // voice: transcribed by the server (/api/stt receipt verified); device: transcribed in the candidate's browser, not checked by the server; text: typed.
     source: text("source", { enum: ["voice", "text", "device"] }),
+    /**
+     * Server clock when the turn's request arrived: the end of a candidate's answer, or just before the interviewer starts
+     * speaking. Lines the turn up with the recording, which `tMs` cannot (it leaves out dropped-connection time). Null on
+     * rows written before recording existed and on imported meeting transcripts.
+     */
+    at: ts("at"),
   },
   (t) => [uniqueIndex("turns_candidate_seq").on(t.candidateId, t.seq)],
+);
+
+export const RECORDING_PIECE_STATES = ["open", "uploaded", "ready", "lost", "failed"] as const;
+export type RecordingPieceState = (typeof RECORDING_PIECE_STATES)[number];
+
+/** One interviewer sentence that did not reach the recording's sound (browser speech, a failed fetch): filled in by the server. */
+export type UnmixedSentence = { seq: number; n: number; sig: string; text: string; offsetMs: number };
+/** The HLS lines ffmpeg wrote for one processed piece: its init section and its fragments, addressed by byte range. */
+export type PiecePlaylist = { map: string; fragments: { duration: number; range: string }[] };
+
+/**
+ * A recorded stretch of an interview, about two minutes: one complete file from the candidate's browser, converted on its
+ * own into a seekable HLS fMP4 file. The recording is the pieces in order; gaps between them are shown, not hidden.
+ */
+export const recordingPieces = sqliteTable(
+  "recording_pieces",
+  {
+    id: text("id").primaryKey(),
+    candidateId: text("candidate_id").notNull().references(() => candidates.id),
+    seq: integer("seq").notNull(),
+    /** Where the browser's file was uploaded; cleared once the processed file exists. */
+    rawPath: text("raw_path"),
+    /** The processed, seekable file. Null until processed. */
+    path: text("path"),
+    mime: text("mime"),
+    /** Server clock: `endedAt` is when the browser reported the piece finished; `startedAt` = endedAt − duration once processed. */
+    startedAt: ts("started_at"),
+    endedAt: ts("ended_at"),
+    durationMs: integer("duration_ms"),
+    bytes: integer("bytes"),
+    hasVideo: integer("has_video", { mode: "boolean" }).notNull().default(true),
+    playlist: text("playlist", { mode: "json" }).$type<PiecePlaylist>(),
+    /** Sentences to fill in; emptied once mixed. `filled` keeps how many were recreated, for the review page. */
+    unmixed: text("unmixed", { mode: "json" }).$type<UnmixedSentence[]>(),
+    filled: integer("filled").notNull().default(0),
+    state: text("state", { enum: RECORDING_PIECE_STATES }).notNull().default("open"),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("recording_pieces_candidate_seq").on(t.candidateId, t.seq), index("recording_pieces_state").on(t.state)],
+);
+
+/**
+ * Stored files waiting to be deleted. Erasure writes here in its own step and never waits on the storage provider; the
+ * maintenance job retries until the delete succeeds. Holds a path only: no candidate id, no name.
+ */
+export const blobDeletions = sqliteTable(
+  "blob_deletions",
+  {
+    path: text("path").primaryKey(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAt: ts("next_at").notNull(),
+  },
+  (t) => [index("blob_deletions_next").on(t.nextAt)],
 );
 
 export const INTEGRITY_TYPES = ["tab_blur", "tab_hidden", "window_blur", "paste", "copy", "shortcut", "typed_text", "extra_display", "long_silence", "camera_off", "connection_lost", "ai_instruction"] as const;
@@ -355,6 +422,7 @@ export type Rating = typeof ratings.$inferSelect;
 export type Job = typeof jobs.$inferSelect;
 export type Candidate = typeof candidates.$inferSelect;
 export type Turn = typeof turns.$inferSelect;
+export type RecordingPiece = typeof recordingPieces.$inferSelect;
 export type IntegrityEvent = typeof integrityEvents.$inferSelect;
 export type Settings = typeof settings.$inferSelect;
 export type AuditEntry = typeof auditLog.$inferSelect;

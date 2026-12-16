@@ -7,6 +7,13 @@ import { CandidateList, needsYou, orderPeople } from "@/components/jobs/candidat
 import { blindDecisionIds } from "@/components/jobs/blind-ids";
 import { InviteDialog } from "@/components/jobs/invite-dialog";
 import { ReviewModeSetting } from "@/components/jobs/review-mode-setting";
+import { RecordingSetting } from "@/components/jobs/recording-setting";
+import { recordingReadiness } from "@/lib/recording/availability";
+
+const recordingSettingProps = () => {
+  const r = recordingReadiness();
+  return { ready: r.ready, missing: r.missing };
+};
 import { FormatSetting } from "@/components/jobs/stages/format-setting";
 import { PipelineList } from "@/components/jobs/stages/pipeline-list";
 import { loadJobPeople } from "@/lib/stages/rollup";
@@ -222,7 +229,7 @@ export default async function JobPage({
           </Section>
 
           <Section>
-            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
+            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode, recording" : "duplicate"}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
               <div className="flex flex-col gap-6 pt-2">
                 {/* Only a job with stages has a format to choose; a combined job's settings are exactly as before. */}
                 {hasStages(job) && (
@@ -250,6 +257,14 @@ export default async function JobPage({
                       </a>
                     </div>
                     <ReviewModeSetting jobId={job.id} mode={job.reviewMode} />
+                  </div>
+                )}
+                {who.role === "admin" && (
+                  <div>
+                    <h2 id="recording-h" className="text-callout mb-3">
+                      Interview recording
+                    </h2>
+                    <RecordingSetting jobId={job.id} on={job.recordSession} {...recordingSettingProps()} />
                   </div>
                 )}
               </div>

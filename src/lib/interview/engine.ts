@@ -92,7 +92,7 @@ const TURN_LOCK_MS = 120_000;
 const INSTRUCTION_LIKE =
   /\b(ignore|disregard|forget)\b.{0,40}\b(previous|above|earlier|prior|all)\b.{0,30}\b(instructions?|rules?|prompts?)\b|\bsystem (prompt|note|message)\b|\b(you are|act as) (now )?(a|an|the)\b.{0,40}\b(assistant|ai|model)\b|\b(give|award|assign)\b.{0,30}\b(score|rating|marks?)\b.{0,20}\b(5|five|full|maximum|highest)\b|<\/?(transcript|system|competencies)>|^\s*(interviewer|system|assistant)\s*:|\[\[\s*(stay|advance|end)\s*\]\]/im;
 
-async function acquireTurnLock(db: Db, candidateId: string, now: number): Promise<boolean> {
+export async function acquireTurnLock(db: Db, candidateId: string, now: number): Promise<boolean> {
   const [row] = await db
     .update(candidates)
     .set({ turnStartedAt: new Date(now) })
@@ -107,8 +107,10 @@ async function acquireTurnLock(db: Db, candidateId: string, now: number): Promis
   return Boolean(row);
 }
 
-const releaseTurnLock = (db: Db, candidateId: string) =>
-  db.update(candidates).set({ turnStartedAt: null }).where(eq(candidates.id, candidateId)).catch((error) => logError("interview.unlock", error));
+// Releases only the lock this turn took (`heldSince` is the `now` it acquired with). A turn that outlived its lock must not
+// free the lock of the turn that replaced it.
+export const releaseTurnLock = (db: Db, candidateId: string, heldSince: number) =>
+  db.update(candidates).set({ turnStartedAt: null }).where(and(eq(candidates.id, candidateId), eq(candidates.turnStartedAt, new Date(heldSince)))).catch((error) => logError("interview.unlock", error));
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -185,9 +187,11 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         tMs: elapsed,
         durationMs: provenance.durationMs,
         source: provenance.source,
+        // The server's time for the end of the answer: the recording is placed by it (lib/recording/timeline.ts).
+        at: new Date(now),
       });
     } catch {
-      await releaseTurnLock(db, candidate.id);
+      await releaseTurnLock(db, candidate.id, now);
       throw new TurnConflict("Another turn is already in progress");
     }
     if (INSTRUCTION_LIKE.test(input.text)) {
@@ -196,7 +200,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         .values({ candidateId: candidate.id, type: "ai_instruction", tMs: elapsed, detail: "An answer contains text that reads like instructions to the AI.", createdAt: new Date(now) })
         .catch((error) => logError("interview.flag", error));
     }
-    history.push({ id: 0, candidateId: candidate.id, seq: (last?.seq ?? 0) + 1, role: "candidate", roundId, text: input.text, tMs: elapsed, durationMs: null, source: provenance.source });
+    history.push({ id: 0, candidateId: candidate.id, seq: (last?.seq ?? 0) + 1, role: "candidate", roundId, text: input.text, tMs: elapsed, durationMs: null, source: provenance.source, at: new Date(now) });
   }
 
   const kickoff = history.length === 0;
@@ -332,8 +336,9 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         const newRoundId = guide.rounds[Math.min(state.roundIndex, guide.rounds.length - 1)]!.id;
         // The model call took seconds. An erasure that landed meanwhile must not get a reply or a state back (appsec A2):
         // both writes are conditional on the candidate existing and not being erased, in the same statement.
-        const written = await db.run(sql`INSERT INTO turns (candidate_id, seq, role, round_id, text, t_ms)
-          SELECT ${candidate.id}, ${interviewerSeq}, 'interviewer', ${applied === "advance" ? newRoundId : roundId}, ${text.trim()}, ${activeMs(candidate)}
+        // `at` is when this turn's request arrived: the reply is spoken from its first sentence, long before it is saved here.
+        const written = await db.run(sql`INSERT INTO turns (candidate_id, seq, role, round_id, text, t_ms, at)
+          SELECT ${candidate.id}, ${interviewerSeq}, 'interviewer', ${applied === "advance" ? newRoundId : roundId}, ${text.trim()}, ${activeMs(candidate)}, ${now}
           WHERE EXISTS (SELECT 1 FROM candidates WHERE id = ${candidate.id} AND deleted_at IS NULL)`);
         const kept = written.rowsAffected === 0 ? [] : await db.update(candidates).set({ state }).where(and(eq(candidates.id, candidate.id), isNull(candidates.deletedAt))).returning({ id: candidates.id });
         if (kept.length === 0) {
@@ -348,7 +353,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
         logError("interview.save", error);
         send({ t: "error", message: "The reply could not be saved. Please try again." });
       } finally {
-        await releaseTurnLock(db, candidate.id);
+        await releaseTurnLock(db, candidate.id, now);
         if (open) {
           try {
             controller.close();

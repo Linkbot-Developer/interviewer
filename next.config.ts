@@ -8,7 +8,16 @@ const nextConfig: NextConfig = {
   turbopack: { root: process.cwd() },
   // Migrations are read from disk at runtime (src/lib/db/index.ts), which tracing cannot see.
   // Without this, serverless functions ship without them and the first query fails.
-  outputFileTracingIncludes: { "/*": ["./drizzle/**/*"] },
+  // The ffmpeg binary (interview recording) is loaded at runtime too, and only the routes that process or join recording
+  // pieces ship it; it is about 45 MB. Maintenance run from other routes leaves the pieces to these (lib/recording/process.ts).
+  outputFileTracingIncludes: {
+    "/*": ["./drizzle/**/*"],
+    "/api/interview/recording/complete": ["./node_modules/ffmpeg-static/ffmpeg"],
+    "/api/cron/maintenance": ["./node_modules/ffmpeg-static/ffmpeg"],
+    "/api/candidates/\\[id\\]/recording/download": ["./node_modules/ffmpeg-static/ffmpeg"],
+  },
+  // Resolved with require() at runtime so its own path to the binary stays right.
+  serverExternalPackages: ["ffmpeg-static"],
   // Keep the candidate link out of referrers and stop pages being framed.
   async headers() {
     return [

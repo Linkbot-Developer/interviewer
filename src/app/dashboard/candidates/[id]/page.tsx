@@ -20,6 +20,8 @@ import { ScoreRow } from "@/components/review/score-row";
 import { DeliveryMetricsSection, IntegritySignals } from "@/components/review/signals";
 import { FocusNotice } from "@/components/shell/focus-notice";
 import { Transcript } from "@/components/transcript";
+import { RecordingReview } from "@/components/review/recording-review";
+import { recordingView } from "@/lib/recording/review";
 import { Button, LinkButton } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Help } from "@/components/ui/field";
@@ -152,6 +154,17 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const delivery = view.hasReport && !meeting ? deliveryMetrics(history.filter((t) => t.role === "candidate")) : null;
   const skipped = candidate.state?.skipped ?? [];
   const adjusted = candidate.timeFactor > 100 || candidate.allowText;
+  // A recorded interview: the player sits beside the transcript. A blind second rater gets sound and captions only.
+  const recording = !meeting && candidate.recording === "on" ? await recordingView(db, id, blind) : null;
+  const transcriptProps = {
+    interviewerLabel: meeting ? "Interviewer" : "AI interviewer",
+    candidateName: candidate.name,
+    lang: job.language,
+    defaultSource: candidate.mode === "text" ? ("text" as const) : ("voice" as const),
+    evidence,
+    lines: history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source })),
+  };
+  const transcriptView = recording ? <RecordingReview recording={recording} transcript={transcriptProps} /> : <Transcript {...transcriptProps} />;
 
   // One note at a time, the most important first; the rest are listed under Details instead of stacking up.
   const notes: PageNote[] = [];
@@ -402,34 +415,12 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       {nothingYet ? null : blind ? (
       <Sheet labelledBy="transcript">
         <h2 id="transcript" className="text-title3 mb-3 scroll-mt-4">Transcript</h2>
-        {history.length === 0 ? (
-          <p className="text-body text-ink-3">Nothing was said yet.</p>
-        ) : (
-          <Transcript
-            interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
-            candidateName={candidate.name}
-            lang={job.language}
-            defaultSource={candidate.mode === "text" ? "text" : "voice"}
-            evidence={evidence}
-            lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
-          />
-        )}
+        {history.length === 0 ? <p className="text-body text-ink-3">Nothing was said yet.</p> : transcriptView}
       </Sheet>
       ) : (
       <Sheet>
-        <Disclosure summary={<Title id="transcript">Transcript</Title>} meta={history.length ? `${history.length} turns` : undefined}>
-        {history.length === 0 ? (
-          <p className="text-body text-ink-3">Nothing was said yet.</p>
-        ) : (
-          <Transcript
-            interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
-            candidateName={candidate.name}
-            lang={job.language}
-            defaultSource={candidate.mode === "text" ? "text" : "voice"}
-            evidence={evidence}
-            lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
-          />
-        )}
+        <Disclosure summary={<Title id="transcript">{recording ? "Recording and transcript" : "Transcript"}</Title>} meta={history.length ? `${history.length} turns` : undefined}>
+        {history.length === 0 ? <p className="text-body text-ink-3">Nothing was said yet.</p> : transcriptView}
         </Disclosure>
       </Sheet>
       )}

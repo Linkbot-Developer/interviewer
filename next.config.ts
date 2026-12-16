@@ -1,7 +1,14 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
+
+// Whether the build has the ffmpeg binary that the recording routes ship (see outputFileTracingIncludes). Pages that only
+// check whether recording is possible do not ship the binary, so they cannot look for it at run time; they read this.
+const ffmpegShipped = existsSync(path.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg"));
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  env: { FFMPEG_SHIPPED: ffmpegShipped ? "1" : "" },
   // Lets a second build live beside the running one (used for verification builds).
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // The project lives inside a folder that has other lockfiles above it.

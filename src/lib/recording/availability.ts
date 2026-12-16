@@ -47,7 +47,9 @@ export function recordingReadiness(): RecordingReadiness {
   const approved = recordingApprovedAt() !== null;
   const store = storeKind();
   const tts = capabilities().serverTts;
-  const ff = ffmpegPath() !== null;
+  // Asked from functions that do not carry the binary (pages, the notice, Join): the build says whether the processing
+  // routes ship it. FFMPEG_PATH (Docker) or a binary found here counts too.
+  const ff = process.env.FFMPEG_SHIPPED === "1" || ffmpegPath() !== null;
   const signing = sessionSecretOk();
   const missing: string[] = [];
   if (!approved) missing.push("legal sign-off is not recorded (RECORDING_APPROVED_AT)");

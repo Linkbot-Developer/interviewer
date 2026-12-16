@@ -27,31 +27,35 @@ export type RecordingProps = {
 
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
-/** Native HLS where the browser has it (Safari, recent Chrome); hls.js otherwise (Firefox), loaded only then. */
+/**
+ * hls.js wherever the browser has Media Source (Chrome, Edge, Firefox, Safari on a Mac, iPhone from iOS 17.1); the
+ * browser's own HLS player only where hls.js cannot run. Chrome's built-in HLS player cannot parse these byte-range fMP4
+ * pieces once it seeks (DEMUXER_ERROR_COULD_NOT_PARSE), so it is not used even though it says it can play them.
+ */
 function useHls(video: HTMLVideoElement | null, url: string) {
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!video) return;
     let destroy = () => {};
     let cancelled = false;
-    if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = url;
-    } else {
-      void import("hls.js").then(
-        ({ default: Hls }) => {
-          if (cancelled) return;
-          if (!Hls.isSupported()) return setError(true);
-          const hls = new Hls({ enableWorker: false });
-          hls.on(Hls.Events.ERROR, (_e, data) => {
-            if (data.fatal) setError(true);
-          });
-          hls.loadSource(url);
-          hls.attachMedia(video);
-          destroy = () => hls.destroy();
-        },
-        () => setError(true),
-      );
-    }
+    const native = () => {
+      if (video.canPlayType("application/vnd.apple.mpegurl")) video.src = url;
+      else setError(true);
+    };
+    void import("hls.js").then(
+      ({ default: Hls }) => {
+        if (cancelled) return;
+        if (!Hls.isSupported()) return native();
+        const hls = new Hls({ enableWorker: false });
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (data.fatal) setError(true);
+        });
+        hls.loadSource(url);
+        hls.attachMedia(video);
+        destroy = () => hls.destroy();
+      },
+      () => !cancelled && native(),
+    );
     return () => {
       cancelled = true;
       destroy();

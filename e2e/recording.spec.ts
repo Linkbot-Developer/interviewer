@@ -88,6 +88,14 @@ test("R1 a recorded interview plays back beside its transcript", async ({ page }
   await page.getByRole("button", { name: /^Play the recording from / }).nth(1).click();
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15_000 }).toBeGreaterThan(0.5);
   await expect(page.locator("li[aria-current='true']")).toHaveCount(1);
+  // It plays on from the seek. Chrome's built-in HLS player failed exactly here (DEMUXER_ERROR_COULD_NOT_PARSE).
+  const from = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.muted = true;
+    return v.play();
+  });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15_000 }).toBeGreaterThan(from + 1);
+  expect(await video.evaluate((v: HTMLVideoElement) => v.error?.message ?? null)).toBeNull();
 
   // The interviewer's voice is in the recording: the microphone was silent, so the opening seconds (Anna's greeting)
   // are loud only if the recorder mixed in the server speech.

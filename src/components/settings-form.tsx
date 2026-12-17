@@ -8,18 +8,16 @@ import { Field, Help, Label } from "@/components/ui/field";
 import { SaveStatus } from "@/components/ui/save-status";
 import { Sheet } from "@/components/ui/sheet";
 import { DEFAULT_ACCENT } from "@/components/ui/accent";
-
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+import { nowClock } from "@/lib/format";
 
 export function SettingsForm({ agencyName, accentColor, retentionDays, hasLogo, privacyContact }: { agencyName: string; accentColor: string; retentionDays: number; hasLogo: boolean; privacyContact: string }) {
   const [state, action, pending] = useActionState(
-    async (prev: { message: string; ok: boolean; at?: string } | null, data: FormData) => ({ ...(await saveSettings(prev, data)), at: clock() }),
+    async (prev: { message: string; ok: boolean; at?: string } | null, data: FormData) => ({ ...(await saveSettings(prev, data)), at: nowClock() }),
     null,
   );
   const [accent, setAccent] = useState(accentColor);
   const [name, setName] = useState(agencyName);
   const [file, setFile] = useState("");
-  // React resets the file input after a save; the name next to it follows.
   useEffect(() => {
     if (state?.ok) setFile("");
   }, [state]);
@@ -33,7 +31,6 @@ export function SettingsForm({ agencyName, accentColor, retentionDays, hasLogo, 
           <div>
             <span id="logo-label" className="ui-label">Logo (PNG, JPEG or WebP, up to 300 KB)</span>
             <div className="flex flex-wrap items-center gap-3">
-              {/* A visible control around the real input, which stays focusable (focus ring on the label). */}
               <label className="ui-btn ui-btn-sm cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
                 Choose file
                 <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-labelledby="logo-label" onChange={(e) => setFile(e.currentTarget.files?.[0]?.name ?? "")} />

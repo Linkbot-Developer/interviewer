@@ -1,7 +1,5 @@
 import Link from "next/link";
 
-// Seen by candidates with a broken link as often as by recruiters: neutral, the link advice first,
-// recruiter sign-in only as a small link.
 export default function NotFound() {
   return (
     <main id="content" className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center px-6 py-12">

@@ -1,29 +1,17 @@
+/** The agency accent as derived colour tokens that always meet contrast. Port of tools/contrast.py derive(). */
 import type { CSSProperties } from "react";
+import { clamp } from "@/lib/clamp";
 
-/**
- * The agency accent as six tokens that always meet contrast (DESIGN.md, "Agency accent rule").
- * Port of tools/contrast.py derive(): 1% mix steps, WCAG 2.x relative luminance.
- * The raw agency colour is never used directly; see `accentStyle` for the CSS variables.
- */
+export const DEFAULT_ACCENT = "#2f67e0";
 
-export const DEFAULT_ACCENT = "#2f67e0"; // Linkbot blue-fill (wave 6 brand); white text on it is 5.08:1
-
-export type AccentTokens = {
-  /** The agency value, #rrggbb (the default when the input was not a colour). */
+type AccentTokens = {
   accent: string;
-  /** --accent-fill: the accent, or nudged toward white or ink until its on-colour reaches 4.5:1. */
   fill: string;
-  /** --on-accent: the better of ink and white on the fill. */
   on: "#171a21" | "#ffffff";
-  /** --accent-hover: the fill stepped (mostly away from its on-colour, so contrast goes up); on-colour stays at 4.5:1. */
   hover: string;
-  /** --accent-pressed: the fill stepped further away from its on-colour. */
   pressed: string;
-  /** fill differs from accent: Settings says the colour was adjusted slightly. */
   adjusted: boolean;
-  /** --accent-ink: toward ink until 4.5:1 on sheet and desk (link text, current-page underline, lines). */
   ink: string;
-  /** --accent-on-dark: toward white until 3:1 on room and room tile. */
   onDark: string;
 };
 
@@ -31,15 +19,13 @@ const INK = "#171a21";
 const WHITE = "#ffffff";
 const SHEET = "#fcfcfb";
 const DESK = "#e9ecef";
-const ROOM = "#15182a"; // wave 6 brand: navy-2
-const TILE = "#1e212e"; // wave 6 brand: navy
+const ROOM = "#15182a";
+const TILE = "#1e212e";
 
 type Rgb = [number, number, number];
 
 const rgb = (h: string): Rgb => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as Rgb;
 
-// Python's round() sends exact halves to the even neighbour; Math.round sends them up.
-// Mirroring it keeps this file identical to the reference on every input.
 function roundHalfEven(v: number): number {
   const floor = Math.floor(v);
   const diff = v - floor;
@@ -49,7 +35,7 @@ function roundHalfEven(v: number): number {
 }
 
 const hex = (c: Rgb): string =>
-  "#" + c.map((v) => Math.max(0, Math.min(255, roundHalfEven(v))).toString(16).padStart(2, "0")).join("");
+  "#" + c.map((v) => clamp(roundHalfEven(v), 0, 255).toString(16).padStart(2, "0")).join("");
 
 function luminance(h: string): number {
   const [r, g, b] = rgb(h).map((v) => {
@@ -78,20 +64,31 @@ function bestOn(c: string): { on: AccentTokens["on"]; ratio: number } {
   return withInk >= withWhite ? { on: INK, ratio: withInk } : { on: WHITE, ratio: withWhite };
 }
 
-/** First 1% step from `accent` toward `target` whose colour satisfies `ok`; 101 steps if none does. */
-function stepToward(accent: string, target: string, ok: (c: string) => boolean): { steps: number; color: string } {
+/** First 1% step from `from` toward `target` whose colour satisfies `ok`; the target itself if none does. */
+function stepToward(from: string, target: string, ok: (c: string) => boolean): { steps: number; color: string } {
   for (let i = 0; i <= 100; i++) {
-    const color = mix(accent, target, i / 100);
+    const color = mix(from, target, i / 100);
     if (ok(color)) return { steps: i, color };
   }
-  return { steps: 101, color: accent };
+  return { steps: 101, color: target };
 }
 
-const NORMAL_HEX = /^#?([0-9a-f]{6})$/i;
+const meets = (need: number, surfaces: string[]) => (c: string) => surfaces.every((s) => contrast(c, s) >= need);
+
+/**
+ * Steps `fill` by `t` away from its on-colour. When that barely changes it, steps toward the on-colour
+ * instead, as long as the on-colour keeps 4.5:1.
+ */
+function pressStep(fill: string, on: AccentTokens["on"], t: number): string {
+  const far = mix(fill, on === WHITE ? INK : WHITE, t);
+  if (contrast(far, fill) >= 1.05) return far;
+  const near = mix(fill, on, t);
+  return contrast(near, on) >= 4.5 ? near : far;
+}
 
 /** Any input that is not six hex digits (with or without #) derives from DEFAULT_ACCENT. */
 export function deriveAccent(input: string): AccentTokens {
-  const m = NORMAL_HEX.exec(typeof input === "string" ? input.trim() : "");
+  const m = /^#?([0-9a-f]{6})$/i.exec(typeof input === "string" ? input.trim() : "");
   const accent = m ? `#${m[1]!.toLowerCase()}` : DEFAULT_ACCENT;
 
   let fill = accent;
@@ -102,39 +99,20 @@ export function deriveAccent(input: string): AccentTokens {
     fill = towardWhite.steps < towardInk.steps ? towardWhite.color : towardInk.color;
   }
 
-  const toward = (target: string, need: number, surfaces: string[]) => {
-    for (let i = 0; i <= 100; i++) {
-      const c = mix(accent, target, i / 100);
-      if (surfaces.every((s) => contrast(c, s) >= need)) return c;
-    }
-    return target;
-  };
-
   const on = bestOn(fill).on;
-  // Away from the on-colour: toward ink under white text, toward white under ink text, so contrast only goes
-  // up. A fill that already sits next to that extreme (#1a1a1a under white) would not visibly change, so
-  // then the step goes the other way, only as far as 4.5:1 allows.
-  const away = on === WHITE ? INK : WHITE;
-  const press = (t: number) => {
-    const far = mix(fill, away, t);
-    if (contrast(far, fill) >= 1.05) return far;
-    const near = mix(fill, on, t);
-    return contrast(near, on) >= 4.5 ? near : far;
-  };
-
   return {
     accent,
     fill,
-    hover: press(0.08),
-    pressed: press(0.16),
+    hover: pressStep(fill, on, 0.08),
+    pressed: pressStep(fill, on, 0.16),
     on,
     adjusted: fill !== accent,
-    ink: toward(INK, 4.5, [SHEET, DESK]),
-    onDark: toward(WHITE, 3, [ROOM, TILE]),
+    ink: stepToward(accent, INK, meets(4.5, [SHEET, DESK])).color,
+    onDark: stepToward(accent, WHITE, meets(3, [ROOM, TILE])).color,
   };
 }
 
-/** Style object for a page's wrapper element: sets the six tokens the primitives read. */
+/** Style object for a page's wrapper element: sets the six CSS variables the primitives read. */
 export function accentStyle(input: string): CSSProperties {
   const t = deriveAccent(input);
   return {

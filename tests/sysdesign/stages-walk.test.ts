@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkInvariants, checkStep, derivedStatus, transition, type SessionSnap, type Snapshot, type StageCtx } from "@/lib/stages/machine";
+import { checkInvariants, checkStep, derivedStatus, type SessionSnap, type Snapshot } from "@/lib/stages/invariants";
+import { transition, type StageCtx } from "@/lib/stages/machine";
 import { STAGE_EVENTS, type StageDecision, type StageEvent, type StageKind, type StageMode, type StageState } from "@/lib/stages/types";
 
 // b1 step 3: 10,000 seeded random walks over the FULL event set, with two actors whose actions interleave, against an

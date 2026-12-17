@@ -48,7 +48,6 @@ const WRITERS: Record<string, { files: Record<string, string>; pattern: RegExp }
       "src/lib/erasure-sweep.ts": "clears the date on a tombstone",
       "src/lib/invite.ts": "creates a single session with link expiry + retention (today's rule)",
       "src/lib/stages/invite-applicant.ts": "sets the one application date when it creates the application and its sessions",
-      "src/lib/stages/machine.ts": "a type of the derived state; it writes nothing",
       "src/lib/stages/decide.ts": "a new stage copies its application's date in the insert",
       "src/lib/interview/session.ts": "finalize: single-session rule only (multi-stage skips it and calls recomputeRetention)",
       "src/lib/meetings/import.ts": "import: single-session rule only (multi-stage skips it and calls recomputeRetention)",
@@ -84,7 +83,7 @@ function violations(files: Array<{ file: string; text: string }>): string[] {
   const out: string[] = [];
   for (const [rule, { files: allowed, pattern }] of Object.entries(WRITERS)) {
     for (const { file, text } of files) {
-      if (file === "src/lib/db/schema.ts" || allowed[file]) continue;
+      if (file === "src/lib/db/schema.ts" || file.startsWith("src/lib/db/tables/") || allowed[file]) continue;
       if (pattern.test(text) && isWrite(text)) out.push(`${rule}: ${file}`);
     }
   }

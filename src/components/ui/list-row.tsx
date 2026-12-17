@@ -3,9 +3,7 @@ import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
 
-// Width of the list (not the screen) under which the columns stack: a container query on `.ui-divide`.
-// A fixed set, so every case is a static class.
-export type StackBelow = 640 | 760 | 900 | 1000;
+type StackBelow = 640 | 760 | 900 | 1000;
 const STACK: Record<StackBelow, string> = {
   640: "ui-row-stack-640",
   760: "ui-row-stack-760",
@@ -14,9 +12,8 @@ const STACK: Record<StackBelow, string> = {
 };
 
 /**
- * A 56px row for a <ul className="ui-divide">. The whole row is the link when `href` is set and there
- * are no `actions`; with actions, only the primary text links. Actions are visible buttons named for the
- * person (no popover menu).
+ * A row for a <ul className="ui-divide">. With `href` and no `actions` the whole row is the link;
+ * with actions, only the primary text links.
  */
 export function ListRow({
   href,
@@ -35,28 +32,17 @@ export function ListRow({
   actions?: ReactNode;
   stackBelow?: StackBelow;
 }) {
-  const stack = STACK[stackBelow] ?? STACK[760];
-  const text = (
-    <div className="min-w-0">
-      <div className="text-body font-medium">{primary}</div>
-      {secondary && <div className="text-caption text-ink-2">{secondary}</div>}
-    </div>
-  );
-  const side =
-    meta || actions ? (
-      <div className="ui-row-meta">
-        {meta}
-        {actions}
-      </div>
-    ) : null;
+  const rowClass = cx("ui-row", STACK[stackBelow]);
+  const secondaryLine = secondary && <div className="text-caption text-ink-2">{secondary}</div>;
 
   if (href && !actions) {
-    // The chevron is the sign that the row navigates.
     return (
       <li>
-        {/* No aria-label: the row text (name first) is the link name, so the visible and spoken names match (WCAG 2.5.3). */}
-        <Link href={href} className={cx("ui-row", stack)}>
-          {text}
+        <Link href={href} className={rowClass}>
+          <div className="min-w-0">
+            <div className="text-body font-medium">{primary}</div>
+            {secondaryLine}
+          </div>
           <div className="ui-row-meta">
             {meta}
             <Icon name="chev" size={16} className="ui-row-chev -rotate-90" />
@@ -67,18 +53,23 @@ export function ListRow({
   }
   return (
     <li>
-      <div className={cx("ui-row", stack)}>
-        {href ? (
-          <div className="min-w-0">
+      <div className={rowClass}>
+        <div className="min-w-0">
+          {href ? (
             <Link href={href} aria-label={ariaLabel} className="ui-row-link text-body font-medium underline-offset-4 hover:underline">
               {primary}
             </Link>
-            {secondary && <div className="text-caption text-ink-2">{secondary}</div>}
+          ) : (
+            <div className="text-body font-medium">{primary}</div>
+          )}
+          {secondaryLine}
+        </div>
+        {meta || actions ? (
+          <div className="ui-row-meta">
+            {meta}
+            {actions}
           </div>
-        ) : (
-          text
-        )}
-        {side}
+        ) : null}
       </div>
     </li>
   );

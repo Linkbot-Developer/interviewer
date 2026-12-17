@@ -1,21 +1,22 @@
 // Runs once when a server process starts. A long-running Node server keeps the
 // timer; on Vercel there is no timer, and POST /api/cron/maintenance runs on a
 // schedule instead, besides the runs from traffic (see README).
+import { hasEnv } from "@/lib/env";
+
 const INTERVAL_MS = 60 * 1000;
 
 const line = (level: string, scope: string, message: string) => console.error(JSON.stringify({ level, scope, message, at: new Date().toISOString() }));
 
 /** Configuration problems are reported at start-up, not by the first person to hit them. */
 function checkEnvironment() {
-  const has = (name: string) => Boolean(process.env[name]?.trim());
   const problems: string[] = [];
-  for (const name of ["RECRUITER_EMAIL", "RECRUITER_PASSWORD_HASH", "SESSION_SECRET"]) if (!has(name)) problems.push(`${name} is not set`);
-  if (has("SESSION_SECRET") && process.env.SESSION_SECRET!.trim().length < 32) problems.push("SESSION_SECRET is shorter than 32 characters");
+  for (const name of ["RECRUITER_EMAIL", "RECRUITER_PASSWORD_HASH", "SESSION_SECRET"]) if (!hasEnv(name)) problems.push(`${name} is not set`);
+  if (hasEnv("SESSION_SECRET") && process.env.SESSION_SECRET!.trim().length < 32) problems.push("SESSION_SECRET is shorter than 32 characters");
   if (process.env.NODE_ENV === "production") {
-    if (!has("APP_URL")) problems.push("APP_URL is not set; invite links cannot be created");
-    const model = has("ANTHROPIC_API_KEY") || has("ANTHROPIC_AUTH_TOKEN") || has("ANTHROPIC_PROFILE") || has("AI_GATEWAY_API_KEY") || has("VERCEL_OIDC_TOKEN");
+    if (!hasEnv("APP_URL")) problems.push("APP_URL is not set; invite links cannot be created");
+    const model = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"].some(hasEnv);
     if (!model && process.env.ALLOW_DEMO_MODE !== "true") problems.push("no AI model key is set; interviews are switched off");
-    if (!has("TRUSTED_PROXY_HOPS")) problems.push("TRUSTED_PROXY_HOPS is not set; rate limits cannot tell clients apart, so 30 wrong passwords in 10 minutes will lock sign-in for everyone");
+    if (!hasEnv("TRUSTED_PROXY_HOPS")) problems.push("TRUSTED_PROXY_HOPS is not set; rate limits cannot tell clients apart, so 30 wrong passwords in 10 minutes will lock sign-in for everyone");
   }
   for (const p of problems) line("error", "config", p);
 }

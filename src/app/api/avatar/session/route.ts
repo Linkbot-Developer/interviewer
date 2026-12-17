@@ -1,20 +1,20 @@
 import { and, eq, lt, sql } from "drizzle-orm";
 import { candidates } from "@/lib/db/schema";
 import { AVATAR_SESSION_BUDGET, capabilities } from "@/lib/env";
-import { getCandidateSession } from "@/lib/interview/session";
+import { allowedMinutes, getCandidateSession } from "@/lib/interview/session";
 import { logError } from "@/lib/log";
 
-// Hosted avatar: Simli (https://docs.simli.com/api-reference/simli-webrtc).
-// The API key stays here; the browser only receives a session token that is
-// valid for 5 minutes, plus ICE servers for the peer connection.
 const SIMLI_API = "https://api.simli.ai";
+const FALLBACK_ICE_SERVERS = [{ urls: ["stun:stun.l.google.com:19302"] }];
 
+const notCreated = () => Response.json({ error: "Avatar session could not be created." }, { status: 502 });
+
+/** Starts a hosted Simli avatar session and returns its short-lived token and the ICE servers for the peer connection. */
 export async function POST() {
   const session = await getCandidateSession();
   if (!session || session.candidate.status !== "started") return Response.json({ error: "Session not found." }, { status: 401 });
   if (capabilities().avatar !== "hosted") return Response.json({ error: "Hosted avatar is not configured." }, { status: 501 });
 
-  // A few sessions per interview cover reloads and reconnects; more than that is not an interview.
   const [charged] = await session.db
     .update(candidates)
     .set({ avatarSessions: sql`${candidates.avatarSessions} + 1` })
@@ -32,7 +32,7 @@ export async function POST() {
         body: JSON.stringify({
           faceId: process.env.HOSTED_AVATAR_ID!.trim(),
           handleSilence: true,
-          maxSessionLength: Math.ceil(((session.job.lengthMinutes * session.candidate.timeFactor) / 100 + 10) * 60),
+          maxSessionLength: Math.ceil((allowedMinutes(session.job, session.candidate) + 10) * 60),
           maxIdleTime: 300,
         }),
       }),
@@ -40,15 +40,15 @@ export async function POST() {
     ]);
     if (!tokenRes.ok) {
       logError("avatar.token", new Error(`status ${tokenRes.status}`));
-      return Response.json({ error: "Avatar session could not be created." }, { status: 502 });
+      return notCreated();
     }
     const { session_token } = (await tokenRes.json()) as { session_token?: unknown };
-    if (typeof session_token !== "string" || !session_token) return Response.json({ error: "Avatar session could not be created." }, { status: 502 });
+    if (typeof session_token !== "string" || !session_token) return notCreated();
     const ice = iceRes?.ok ? ((await iceRes.json().catch(() => null)) as unknown) : null;
-    const iceServers = Array.isArray(ice) ? ice : [{ urls: ["stun:stun.l.google.com:19302"] }];
+    const iceServers = Array.isArray(ice) ? ice : FALLBACK_ICE_SERVERS;
     return Response.json({ session_token, iceServers }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     logError("avatar.token", error);
-    return Response.json({ error: "Avatar session could not be created." }, { status: 502 });
+    return notCreated();
   }
 }

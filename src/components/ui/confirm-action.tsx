@@ -5,13 +5,9 @@ import { useFormStatus } from "react-dom";
 import { Button } from "./button";
 
 /**
- * Inline two-step confirm for destructive actions (no modal). The trigger is replaced by a group:
- * the question (focused, so Enter cannot confirm by accident), an optional `consequence` slot that is
- * announced with it, the confirm button and Cancel. Cancel returns focus to the trigger.
- *
- * Without `onConfirm` the confirm button is type="submit" for the surrounding form (as ConfirmButton was).
- * With `onConfirm` it is type="button"; the group closes when the promise resolves. If it rejects the group
- * stays open so the caller can show the error.
+ * Inline two-step confirm: the trigger is replaced by the question, an optional `consequence`, the confirm
+ * button and Cancel. Without `onConfirm` the confirm button submits the surrounding form. With it, the group
+ * closes when the promise resolves and stays open when it rejects.
  */
 export function ConfirmAction({
   label,
@@ -40,25 +36,22 @@ export function ConfirmAction({
   const questionId = useId();
   const consequenceId = useId();
 
-  // Move focus only after the user has acted: never on first render.
   useEffect(() => {
     if (!touched.current) return;
     if (armed) (questionEl.current ?? cancel.current)?.focus();
     else trigger.current?.focus();
   }, [armed]);
 
-  // Only Cancel says "Cancelled.": after a confirm the caller's own result message is the news.
-  const set = (next: boolean, say = true) => {
+  const changeArmed = (next: boolean, sayCancelled = true) => {
     touched.current = true;
     setArmed(next);
-    setSaid(next ? `Confirm: ${confirmLabel}, or cancel. Nothing has been changed yet.` : say ? "Cancelled." : "");
+    setSaid(next ? `Confirm: ${confirmLabel}, or cancel. Nothing has been changed yet.` : sayCancelled ? "Cancelled." : "");
   };
 
-  // Inside <form action={serverAction}> the group disarms by itself when the action has finished.
   const { pending: formPending } = useFormStatus();
   const wasPending = useRef(false);
   useEffect(() => {
-    if (wasPending.current && !formPending) set(false, false);
+    if (wasPending.current && !formPending) changeArmed(false, false);
     wasPending.current = formPending;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formPending]);
@@ -68,7 +61,7 @@ export function ConfirmAction({
     setBusy(true);
     try {
       await onConfirm();
-      set(false, false);
+      changeArmed(false, false);
     } finally {
       setBusy(false);
     }
@@ -104,13 +97,13 @@ export function ConfirmAction({
             >
               {confirmLabel}
             </Button>
-            <Button type="button" ref={cancel} disabled={working} onClick={() => set(false)}>
+            <Button type="button" ref={cancel} disabled={working} onClick={() => changeArmed(false)}>
               Cancel
             </Button>
           </span>
         </div>
       ) : (
-        <Button type="button" ref={trigger} onClick={() => set(true)}>
+        <Button type="button" ref={trigger} onClick={() => changeArmed(true)}>
           {label}
         </Button>
       )}

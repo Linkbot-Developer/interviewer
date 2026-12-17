@@ -2,14 +2,12 @@ import { and, eq, max } from "drizzle-orm";
 import { recordingPieces, type RecordingPiece } from "@/lib/db/schema";
 import { newId } from "@/lib/ids";
 import type { CandidateSession } from "@/lib/interview/session";
+import { withinLimit } from "@/lib/rate-limit";
 import { END_GRACE_MS } from "./config";
 
-export type RecordingRefusal = { status: number; error: string };
+type RecordingRefusal = { status: number; error: string };
 
-/**
- * The candidate's session (from getCandidateSession, which is strict: not erased, not cancelled), when it may add to its
- * recording: it agreed to be recorded at Join, and the interview is running or ended less than END_GRACE_MS ago.
- */
+/** The session when it may add to its recording, otherwise the HTTP refusal. */
 export function recordingAllowed(session: CandidateSession | null, now = Date.now()): CandidateSession | RecordingRefusal {
   if (!session) return { status: 401, error: "Session not found." };
   const c = session.candidate;
@@ -21,12 +19,12 @@ export function recordingAllowed(session: CandidateSession | null, now = Date.no
 
 export const refused = (r: CandidateSession | RecordingRefusal): r is RecordingRefusal => "status" in r;
 
+/** Counts one recording request for this candidate: at most 40 per 10 minutes. */
+export const withinRecordingLimit = ({ db, candidate }: CandidateSession) => withinLimit(db, `rec:${candidate.id}`, 40, 10 * 60 * 1000);
+
 type NewPiece = Omit<typeof recordingPieces.$inferInsert, "id" | "candidateId" | "seq" | "createdAt">;
 
-/**
- * Adds the next row of this candidate's recording and returns its id, or null after three tries. Two tabs (a rejoin) can
- * race for the next number: the unique index refuses one, which then takes the next.
- */
+/** Adds the next row of this candidate's recording and returns its id, or null after three tries. */
 export async function addPiece(session: CandidateSession, fields: (id: string) => NewPiece): Promise<string | null> {
   const { db, candidate } = session;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -35,14 +33,12 @@ export async function addPiece(session: CandidateSession, fields: (id: string) =
     try {
       await db.insert(recordingPieces).values({ ...fields(id), id, candidateId: candidate.id, seq: (top ?? -1) + 1, createdAt: new Date() });
       return id;
-    } catch {
-      // seq taken; try the next one
-    }
+    } catch {}
   }
   return null;
 }
 
-/** One of this candidate's pieces, by id. Never another candidate's: the id alone is not enough. */
+/** This candidate's piece with this id, or null. */
 export async function ownPiece(session: CandidateSession, pieceId: unknown): Promise<RecordingPiece | null> {
   if (typeof pieceId !== "string" || !/^[A-Za-z0-9_-]{6,40}$/.test(pieceId)) return null;
   const [piece] = await session.db

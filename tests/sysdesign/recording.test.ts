@@ -29,7 +29,9 @@ import { ffmpegPath, probe } from "@/lib/recording/ffmpeg";
 import { buildCaptions, buildPlaylist, parsePiecePlaylist } from "@/lib/recording/playlist";
 import { processPending, processPiece } from "@/lib/recording/process";
 import { loadRecording } from "@/lib/recording/review";
-import { assertPath, getStore, isWholeFilePath, parseRange, pieceFilePath, pieceRawPath, wholeFilePath } from "@/lib/recording/store";
+import { getStore } from "@/lib/recording/store";
+import { parseRange } from "@/lib/recording/store-disk";
+import { assertPath, isWholeFilePath, pieceFilePath, pieceRawPath, wholeFilePath } from "@/lib/recording/store-paths";
 import { placePieces, turnAt, turnStart, turnStarts } from "@/lib/recording/timeline";
 import { saveDueWholes, saveWhole } from "@/lib/recording/whole";
 import { deleteCandidateData } from "@/lib/retention";
@@ -239,7 +241,7 @@ describe.skipIf(!ff)("processing a piece (ffmpeg, disk store)", () => {
   async function uploaded(cid: string, file: string, ext: "mp4" | "webm", extra: Partial<typeof recordingPieces.$inferInsert> = {}) {
     const id = `p${++n}x${Date.now().toString(36)}`;
     const raw = pieceRawPath(cid, id, ext);
-    await store().write(raw, file, `video/${ext}`, 30);
+    await store().write(raw, file, `video/${ext}`);
     await db.insert(recordingPieces).values({ id, candidateId: cid, seq: n, rawPath: raw, mime: `video/${ext}`, hasVideo: true, state: "uploaded", endedAt: new Date(t0.getTime() + 60_000), createdAt: t0, ...extra });
     return id;
   }
@@ -342,7 +344,7 @@ describe.skipIf(!ff)("processing a piece (ffmpeg, disk store)", () => {
     expect(await db.select().from(recordingPieces).where(eq(recordingPieces.candidateId, c.id))).toEqual([]);
     expect(existsSync(file)).toBe(false);
     // A piece uploaded with a token issued just before the erasure: the folder is listed and emptied again later.
-    await store().write(pieceRawPath(c.id, "late1", "mp4"), path.join(dir, "in.mp4"), "video/mp4", 30);
+    await store().write(pieceRawPath(c.id, "late1", "mp4"), path.join(dir, "in.mp4"), "video/mp4");
     await flushDeletions(db, { now: new Date(Date.now() + 16 * 60 * 1000) });
     expect(existsSync(path.join(root(), "rec", c.id))).toBe(false);
     expect(await db.select().from(blobDeletions).where(eq(blobDeletions.path, `rec/${c.id}/`))).toEqual([]);

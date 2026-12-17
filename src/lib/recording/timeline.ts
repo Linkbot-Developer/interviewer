@@ -1,8 +1,4 @@
-// Pure: where things are in a recording. The recording is the ready pieces in order, played back to back; a stretch
-// that was not recorded is not in the playlist, so it is reported as a gap rather than as silence.
-//
-// Server clock throughout. A piece is placed by when the browser reported it finished (`endedAt`) minus its measured
-// duration, because browsers drop a fraction of a second at the start of a recording, never at the end.
+// Pure: where each piece and turn sits in a recording's playlist, which plays the ready pieces back to back and skips gaps.
 
 export type PlacedPiece = {
   id: string;
@@ -18,13 +14,12 @@ export type PlacedPiece = {
 };
 
 export type Gap = {
-  /** Seconds into the playlist where the gap sits (the playlist jumps over it). */
+  /** Seconds into the playlist where the gap sits. */
   at: number;
   /** How much was not recorded, in ms. */
   missingMs: number;
 };
 
-/** Pieces shorter than this apart are back to back: the restart between two pieces takes a few hundred ms. */
 const JOIN_TOLERANCE_MS = 1_500;
 
 export function placePieces(pieces: { id: string; startedAt: Date | number | null; durationMs: number | null; hasVideo: boolean; filled: number }[]): { placed: PlacedPiece[]; gaps: Gap[]; totalS: number } {
@@ -38,7 +33,6 @@ export function placePieces(pieces: { id: string; startedAt: Date | number | nul
   for (const p of usable) {
     const prev = placed[placed.length - 1];
     if (prev && p.start - prev.end > JOIN_TOLERANCE_MS) gaps.push({ at: offset, missingMs: p.start - prev.end });
-    // Two pieces that overlap (a rejoin before the old tab's last piece arrived) are both kept; the later one starts where the earlier ended.
     const start = prev ? Math.max(p.start, prev.end) : p.start;
     const durationS = p.durationMs / 1000;
     placed.push({ id: p.id, start, end: start + p.durationMs, offset, durationS, hasVideo: p.hasVideo, filled: p.filled });
@@ -48,7 +42,7 @@ export function placePieces(pieces: { id: string; startedAt: Date | number | nul
 }
 
 /** Seconds into the playlist for a server time. A time in a gap maps to the start of the next piece; before the first, to 0. */
-export function playlistTimeAt(placed: PlacedPiece[], serverMs: number): number | null {
+function playlistTimeAt(placed: PlacedPiece[], serverMs: number): number | null {
   if (placed.length === 0) return null;
   for (const p of placed) {
     if (serverMs < p.start) return p.offset;
@@ -58,15 +52,13 @@ export function playlistTimeAt(placed: PlacedPiece[], serverMs: number): number 
   return last.offset + last.durationS;
 }
 
-/** Seconds of lead-in before a turn, so a seek never lands mid-word. */
 const LEAD_IN_MS = 800;
 
-export type TimedTurn = { seq: number; role: "interviewer" | "candidate"; at: Date | number | null; durationMs: number | null; text: string };
+type TimedTurn = { seq: number; role: "interviewer" | "candidate"; at: Date | number | null; durationMs: number | null; text: string };
 
 /**
- * Where a turn starts in the playlist. An interviewer turn's `at` is when its request arrived, just before the voice;
- * a candidate's `at` is the end of the answer, so a spoken answer's duration is taken off. Null: no server time (a turn
- * written before recording existed) or nothing recorded.
+ * Where a turn starts in the playlist, with a short lead-in. An interviewer turn's `at` is just before the voice; a
+ * candidate's `at` is the end of the answer, so the answer's duration is taken off. Null: no server time or nothing recorded.
  */
 export function turnStart(placed: PlacedPiece[], turn: TimedTurn): number | null {
   if (turn.at == null) return null;
@@ -75,7 +67,7 @@ export function turnStart(placed: PlacedPiece[], turn: TimedTurn): number | null
   return t == null ? null : Math.max(0, t);
 }
 
-/** Every turn's start, in transcript order; a turn without a time takes the previous turn's, so the list stays ordered. */
+/** Every turn's start, in transcript order, never earlier than the start of a turn before it. */
 export function turnStarts(placed: PlacedPiece[], turns: TimedTurn[]): { seq: number; start: number | null }[] {
   let last = 0;
   return turns.map((t) => {
@@ -95,12 +87,4 @@ export function turnAt(starts: { seq: number; start: number | null }[], t: numbe
     else break;
   }
   return current;
-}
-
-/** "2 min", "45 s": how a gap is named on the timeline. */
-export function formatGap(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.round(s / 60);
-  return `${m} min`;
 }

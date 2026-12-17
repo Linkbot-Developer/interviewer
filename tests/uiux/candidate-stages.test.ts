@@ -9,7 +9,8 @@ import { inShort } from "@/components/candidate/notice-parts";
 import { applyStageView, platformLine, stageVersionOk } from "@/components/candidate/stage-map";
 import { StageStatePage } from "@/components/candidate/stage-pages";
 import { stageTimes } from "@/components/candidate/stage-time";
-import type { CandidateConfig, Stage, StageInfo } from "@/components/candidate/types";
+import type { CandidateConfig, Stage } from "@/components/candidate/types";
+import type { StageContext } from "@/lib/stages/types";
 import * as W from "@/components/candidate/wording";
 import { WITHDRAW_MESSAGE, withdrawOutcome } from "@/components/candidate/withdraw-result";
 import { stagesMaxRetentionDays } from "@/lib/retention";
@@ -39,8 +40,6 @@ describe("approved wording, section R (rev 6): the source text equals the fixtur
   });
 
   it("R1. L4: both sentences show, word for word the approved text (the second went on with t77's green continuity canary)", () => {
-    expect(W.L4_FIRST).toBe(true);
-    expect(W.L4_SECOND).toBe(true);
     expect(L4_SECOND).toBe("It is not told your scores or what you said.");
     for (const kind of ["none", "contact_if_next", "next_planned"] as const) expect(W.stageBlockLines(3, kind)).toContain(approved["R1.L4"]);
     const wording = src("src/components/candidate/wording.ts");
@@ -172,7 +171,7 @@ describe("time for a stage link", () => {
 });
 
 describe("each stage view maps to one page (approved R6)", () => {
-  const views: StageInfo["view"][] = ["open", "not_open_yet", "confirming", "closed", "cancelled", "done", "withdrawn"];
+  const views: StageContext["view"][] = ["open", "not_open_yet", "confirming", "closed", "cancelled", "done", "withdrawn"];
   const lobby: Stage = { kind: "lobby" };
 
   it("returns today's stage untouched without a stage context", () => {
@@ -242,7 +241,7 @@ const config: CandidateConfig = {
 // A stage link carries t77's composed stage version (approved R9).
 const STAGE_VERSION = "test-version#stages.1";
 const plannedStart = Date.UTC(2026, 11, 18, 7, 0);
-const stageOf = (over: Partial<StageInfo> = {}): StageInfo => ({
+const stageOf = (over: Partial<StageContext> = {}): StageContext => ({
   stageN: 2,
   stageM: 3,
   title: "Deep dive",
@@ -255,7 +254,7 @@ const stageOf = (over: Partial<StageInfo> = {}): StageInfo => ({
   nextStepKind: "contact_if_next",
   ...over,
 });
-const stageConfig = (over: Partial<StageInfo> = {}): CandidateConfig => ({ ...config, noticeVersion: STAGE_VERSION, retentionCapDays: 180, stage: stageOf(over) });
+const stageConfig = (over: Partial<StageContext> = {}): CandidateConfig => ({ ...config, noticeVersion: STAGE_VERSION, retentionCapDays: 180, stage: stageOf(over) });
 
 /** The visible words of a static render, in order. */
 const words = (html: string) =>
@@ -351,7 +350,7 @@ describe("combined and single-stage links are exactly today's flow", () => {
 
 describe("the stage states (R5, R6): one page each, no notice and no consent", () => {
   const stub = h("button", { type: "button" }, "Stop and delete my data");
-  const page = (view: "not_open_yet" | "confirming" | "closed" | "cancelled", over: Partial<StageInfo> = {}) => renderToStaticMarkup(h(StageStatePage, { config: stageConfig({ view, ...over }), view, withdraw: stub }));
+  const page = (view: "not_open_yet" | "confirming" | "closed" | "cancelled", over: Partial<StageContext> = {}) => renderToStaticMarkup(h(StageStatePage, { config: stageConfig({ view, ...over }), view, withdraw: stub }));
 
   it("not open yet: the stage, when it opens, the join time and 'nothing to do'", () => {
     const t = words(page("not_open_yet"));
@@ -489,7 +488,6 @@ describe("what the erase says for each answer of the withdraw route", () => {
     expect(flowSrc).toContain("else setError(WITHDRAW_MESSAGE[outcome]);");
     expect(flowSrc).toContain("return withdrawOutcome(response.status);");
     expect(flowSrc).toContain("return withdrawOutcome(null);");
-    expect(src("src/components/candidate/withdraw-result.ts")).toContain('showing "deleted" is right');
   });
 });
 

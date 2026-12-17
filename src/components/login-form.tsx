@@ -15,7 +15,6 @@ export function LoginForm() {
     <form action={action} className="flex flex-col gap-4">
       {error && (
         <div id="login-error">
-          {/* The problem tier is announced (role="alert"). */}
           <Note tier="problem">{error}</Note>
         </div>
       )}
@@ -34,7 +33,6 @@ export function LoginForm() {
             required
             {...invalid}
           />
-          {/* Words, not an icon: the label stays "Show" / "Hide" for voice control. */}
           <Button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show} aria-controls="password">
             {show ? "Hide" : "Show"}
             <span className="sr-only"> password</span>

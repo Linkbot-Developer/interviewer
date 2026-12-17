@@ -2,7 +2,7 @@ import type { Rich } from "./wording";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Renders approved text with its bold parts. With `mailto`, a bold part that is an email address becomes a link. */
+/** Renders text with its bold parts. With `mailto`, a bold part that is an email address becomes a link. */
 export function RichText({ value, mailto = false }: { value: Rich | string; mailto?: boolean }) {
   if (typeof value === "string") return <>{value}</>;
   return (

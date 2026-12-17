@@ -10,17 +10,12 @@ export const NAV = [
   { href: "/dashboard/settings", label: "Settings" },
 ] as const;
 
-/** The dashboard section owns everything that is not the audit log or Settings (jobs, candidates, new job). */
+/** "/dashboard" is current on every path outside the other sections; the others match by prefix. */
 export function isCurrentSection(path: string, href: string): boolean {
   if (href === "/dashboard") return !NAV.slice(1).some((n) => path.startsWith(n.href));
   return path.startsWith(href);
 }
 
-/**
- * Main navigation: three plain words. The current section is marked for assistive technology
- * (`aria-current`) and by weight and colour, not by a box or an underline. 44px hit areas.
- * On a phone it sits on its own row under the bar's first row (no menu to open).
- */
 export function MainNav() {
   const path = usePathname();
   return (

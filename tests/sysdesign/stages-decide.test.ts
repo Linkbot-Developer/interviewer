@@ -8,7 +8,7 @@ import { applications, candidates, jobs, settings } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { generateToken, hashToken } from "@/lib/invite";
 import { closeApplication, decide } from "@/lib/stages/decide";
-import { checkInvariants } from "@/lib/stages/machine";
+import { checkInvariants } from "@/lib/stages/invariants";
 import type { StageDef, StageMode } from "@/lib/stages/types";
 
 // b1 step 5: one decision writer, conditional batches, races on a real DB file (design-v2 D4).

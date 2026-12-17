@@ -5,18 +5,6 @@ export function normalizeHex(input: string): string | null {
   return m ? `#${m[1]!.toLowerCase()}` : null;
 }
 
-/** Black or white, whichever reads better on the given background (WCAG relative luminance). */
-export function readableOn(hex: string): "#ffffff" | "#111318" {
-  const n = normalizeHex(hex) ?? DEFAULT_ACCENT;
-  const channel = (i: number) => {
-    const v = parseInt(n.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  const lum = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-  // Contrast against white is (1.05)/(lum+0.05); against near-black roughly (lum+0.05)/0.056.
-  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.056 ? "#ffffff" : "#111318";
-}
-
 export const LOGO_MAX_BYTES = 300 * 1024;
 export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 

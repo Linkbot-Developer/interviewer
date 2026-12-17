@@ -2,12 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "./icon";
 
-/**
- * The wayfinding header of a screen: where am I (the title), how do I get out ("Back to X"), what can I do
- * here (at most ONE primary action at the right, which wraps under the title on a phone). Server-safe.
- * `back.label` is the name of the place you go back to: `{ href: "/dashboard/settings", label: "Settings" }`
- * reads "Back to Settings".
- */
+/** A screen's header: an optional "Back to {back.label}" link, the h1 title with one action, and a subtitle. */
 export function PageHeader({
   title,
   back,

@@ -7,15 +7,14 @@ import { Field, FieldError, Help } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
 import { SaveStatus } from "@/components/ui/save-status";
 import { Sheet } from "@/components/ui/sheet";
+import { nowClock } from "@/lib/format";
 
-export type ProviderStatus = { id: string; label: string; missing: string[] };
-
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+type ProviderStatus = { id: string; label: string; missing: string[] };
 
 /** Settings: the calendar used for invitations, and the platforms whose transcripts may be imported. */
 export function IntegrationsForm({ calendars, calendarProvider, platforms, enabled }: { calendars: ProviderStatus[]; calendarProvider: string | null; platforms: ProviderStatus[]; enabled: string[] }) {
   const [state, action, pending] = useActionState(
-    async (prev: { message: string; ok: boolean; at?: string } | null, data: FormData) => ({ ...(await saveIntegrations(prev, data)), at: clock() }),
+    async (prev: { message: string; ok: boolean; at?: string } | null, data: FormData) => ({ ...(await saveIntegrations(prev, data)), at: nowClock() }),
     null,
   );
   const notConnected = calendars.filter((c) => c.missing.length);
@@ -113,7 +112,6 @@ export function TranscriptImport({ candidateId, platformLabel, platformConnected
             {fetching ? "Fetching…" : `Fetch from ${platformLabel}`}
           </Button>
         )}
-        {/* A visible control: the real file input is hidden but keeps focus, and the label shows the focus ring. */}
         <label className="ui-btn cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
           Upload transcript file
           <input type="file" id={`${ids}-file`} accept=".vtt,.srt,.txt,text/vtt,text/plain" className="sr-only" onChange={(e) => void onFile(e.currentTarget.files?.[0])} />

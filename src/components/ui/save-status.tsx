@@ -1,9 +1,6 @@
 import { Icon } from "./icon";
 
-/**
- * Inline save feedback next to a control; no toasts. The live region is always in the page, so a change
- * from idle to saved is announced. Retry sits outside the region so it is not read as part of the status.
- */
+/** Inline save feedback next to a control, with Retry outside the live region. */
 export function SaveStatus({
   state,
   at,
@@ -11,7 +8,7 @@ export function SaveStatus({
   errorText = "Could not save.",
 }: {
   state: "idle" | "saving" | "saved" | "error";
-  /** Time to show after "Saved", already formatted: "14:32". */
+  /** Already formatted, shown after "Saved": "14:32". */
   at?: string;
   onRetry?: () => void;
   errorText?: string;

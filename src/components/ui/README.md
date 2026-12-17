@@ -26,9 +26,9 @@ New files (import each from its own file):
 | `page-header.tsx` | `PageHeader({ title, back?: { href, label }, subtitle?, action? })` | The wayfinding header: `<h1>` in title2, `back` renders "Back to {label}" with a chevron, at most ONE primary `action` at the right (under the title on a phone). Put it first in a PageShell. |
 | `action-bar.tsx` | `ActionBar({ action, children?, label? })` | The sticky translucent bar at the foot of a long page (review decision, guide Save, Invite): `children` = a status line on the left, `action` = the buttons on the right. One per screen. |
 | `dialog-sheet.tsx` | `DialogSheet({ open, onClose, title, description?, footer?, children })` (client) | A modal sheet on a native `<dialog>`: focus trap, Esc and a backdrop click call `onClose` (you set `open` false), focus returns to what had it, bottom sheet under 640px. Title is the dialog's name. Use it for "Invite" etc. |
-| `icon-button.tsx` | `IconButton({ icon, label, variant?: "default" \| "quiet" \| "danger", loading?, disabled? })` (client) | 44px round icon button; `label` is required (accessible name and tooltip). |
-| `skeleton.tsx` | `PageSkeleton`, `SkeletonBar` | Static grey rows, no spinner. |
-| `stage-track.tsx` | `StageTrack({ stages: { title, state: "done" \| "current" \| "upcoming" \| "closed" }[], label })`, `stageTrack(stages)`, `TrackStage`, `TrackState` | Multi-stage interviews (spec s1, section 3). Server-safe. See "StageTrack" below. |
+| `icon-button.tsx` | `IconButton({ icon, label, variant?: "default" \| "quiet", disabled? })` (client) | 44px round icon button; `label` is required (accessible name and tooltip). |
+| `skeleton.tsx` | `PageSkeleton({ label? })` | Static grey rows, no spinner. |
+| `stage-track.tsx` | `StageTrack({ stages: { title, state: "done" \| "current" \| "upcoming" \| "closed" }[], label })`, `stageTrack(stages)`, `TrackStage` | Multi-stage interviews (spec s1, section 3). Server-safe. See "StageTrack" below. |
 
 **StageTrack** (frozen props: `stages`, `label`). An `<ol aria-label="Stages">` with one 20px shaped step per stage and your `label` ("Stage 2 of 3 · Deep dive") in a caption beside it. The four states are four shapes, never colour alone: **done** = tick in a ring (ok colour), **current** = dot in a ring (accent ink, `aria-current="step"`), **upcoming** = empty ring (ink 3), **closed** = cross in a ring (ink 3, "will not happen"). Each `<li>` carries `sr-only` text "Stage 2, Deep dive, current" (others: "done", "not started", "will not happen"). Strokes only, so forced-colors keeps it; renders nothing for an empty list. Use it in a `ListRow` (the pipeline) or under a page header (the candidate page); do not show a one-step track (combined jobs).
 `stageTrack(stages: { n, title, state: StageState }[])` returns `{ stages, label }` from the server's stage states so screens do not each re-derive it: a stage is **done** once a later stage has been reached or its decision is final (advanced, shortlisted, rejected); the last stage reached is **current** (open, started, completed and waiting, held, missed); after an advance or before anything starts the next planned stage is current and later ones **upcoming**; **cancelled** and everything after a **rejection** is **closed**; a missed stage makes the label end "· Missed". It only draws what the server said; it never decides anything.
@@ -60,16 +60,16 @@ Import each from its own file: `import { Button } from "@/components/ui/button"`
 
 | File | Exports | Client? |
 |---|---|---|
-| `accent.ts` | `deriveAccent`, `accentStyle`, `contrast`, `DEFAULT_ACCENT`, `AccentTokens` | no |
+| `accent.ts` | `deriveAccent`, `accentStyle`, `contrast`, `DEFAULT_ACCENT` | no |
 | `icon.tsx` | `Icon`, `IconName` | no |
-| `button.tsx` | `Button`, `LinkButton`, `ButtonVariant`, `ButtonOwnProps` | yes (click guard) |
-| `field.tsx` | `Field`, `Label`, `Help`, `FieldError`, `FieldProps` | no |
-| `segmented.tsx` | `Segmented`, `SegmentedOption` | yes |
+| `button.tsx` | `Button`, `LinkButton`, `guardClick` | yes (click guard) |
+| `field.tsx` | `Field`, `Label`, `Help`, `FieldError` | no |
+| `segmented.tsx` | `Segmented` | yes |
 | `status-chip.tsx` | `StatusChip`, `StatusKey` | no |
 | `note.tsx` | `Note` | no |
 | `sheet.tsx` | `Sheet`, `Section`, `Disclosure` | no |
 | `empty-state.tsx` | `EmptyState` | no |
-| `list-row.tsx` | `ListRow`, `StackBelow` | no |
+| `list-row.tsx` | `ListRow` | no |
 | `save-status.tsx` | `SaveStatus` | no |
 | `confirm-action.tsx` | `ConfirmAction` | yes |
 | `cx.ts` | `cx(...classes)` (internal helper, free to use) | no |
@@ -101,7 +101,7 @@ Tested against `tools/accent-derived.json` and a 206-colour sweep (`tests/uiux/a
 
 ## `Icon`
 
-`<Icon name size? title? className? />`. Names: check alert info x chev back next mic cam kbd vol clock link copy file user more shield pause send.
+`<Icon name size? title? className? />`. Names: check alert info x chev next mic cam vol clock link copy file user shield pause send.
 Sizes 14, 16, 20 (default), 24. Stroke 2 below 16, else 1.5. Decorative (`aria-hidden`) unless `title` is given, which makes it `role="img"` with that name. Colour is `currentColor`.
 
 ```tsx
@@ -161,7 +161,7 @@ Help is `${id}-help`, the error is `${id}-error` and is `role="alert"`.
 <Field as="select" id="role" name="role" label="Role"><option value="recruiter">Recruiter</option></Field>
 ```
 
-`Label` is `{ htmlFor, optional?, children }` ("(optional)" after the label). `Help` is `{ id?, children }`. `FieldError` is `{ id?, live?, children }`: icon plus words; `live` makes it `role="alert"`.
+`Label` is `{ htmlFor, children }`. `Help` is `{ id?, children }`. `FieldError` is `{ id?, live?, children }`: icon plus words; `live` makes it `role="alert"`.
 Keep the `name` of every input that a server action reads: `tests/uiux/form-contract.test.ts` checks them.
 
 ## `Segmented`
@@ -175,8 +175,7 @@ The 1 to 5 score control and the two-up choice cards. Native radios inside a `ro
 | `options` | `{ value, label, description?, ariaLabel? }[]` | |
 | `value` | `string \| null` | start value; a later change from the parent replaces the state and drops a pending commit |
 | `onChange` | `(v \| null) => void` | every change |
-| `onCommit` | `(v \| null) => void` | once per burst: `commitDelayMs` after the last change, when focus leaves the group, on unmount, or from Clear (null). A repeat of the last committed value is skipped. |
-| `commitDelayMs` | `number` | default 600 |
+| `onCommit` | `(v \| null) => void` | once per burst: 600ms after the last change, when focus leaves the group, on unmount, or from Clear (null). A repeat of the last committed value is skipped. |
 | `clearLabel` | `string` | when set, a quiet button with this label shows while a value exists; it sets null and commits at once |
 | `variant` | `"segments" \| "cards"` | segments: selected = ink fill. cards: selected = Edge plus inset ink plus the visible word "Selected". |
 | `disabled` | `boolean` | |
@@ -187,7 +186,7 @@ The 1 to 5 score control and the two-up choice cards. Native radios inside a `ro
   onCommit={(v) => save(v)} clearLabel="Clear score" />
 ```
 
-A pending change is committed on blur, on unmount (navigation) and after `commitDelayMs`; it is lost if the tab is closed inside that window.
+A pending change is committed on blur, on unmount (navigation) and 600ms after the last change; it is lost if the tab is closed inside that window.
 The parent's `value` is an echo when it equals what is shown or the last commit; an echo never reverts a newer pick, so it is safe to pass the server's value back after a save.
 
 ## `StatusChip`
@@ -250,7 +249,7 @@ A row with a negative side margin (`-8px`) clips inside a parent with `overflow:
 
 ## `ConfirmAction`
 
-Replaces `confirm-button.tsx`. Props: `label`, `confirmLabel`, `question?`, `consequence?` (any content, announced with the group), `tone?` (`"danger"` default, or `"default"`), `pending?`, `onConfirm?`.
+Props: `label`, `confirmLabel`, `question?`, `consequence?` (any content, announced with the group), `tone?` (`"danger"` default, or `"default"`), `pending?`, `onConfirm?`.
 Armed: the trigger is replaced by a group with the question (focused), the consequence, the confirm button and Cancel. It announces "Confirm: {confirmLabel}, or cancel. Nothing has been changed yet." and "Cancelled." on Cancel only (after a confirm it says nothing: your own result message is the news); Cancel returns focus to the trigger.
 No `onConfirm`: the confirm button is `type="submit"` for the surrounding form, and when that form's action has finished (`useFormStatus`) the group closes by itself and `pending` is not needed. With `onConfirm`: `type="button"`, the group closes when the promise resolves and stays open if it rejects. **Catch your own errors** in `onConfirm`: a rejection is re-thrown from the click handler as an unhandled rejection.
 

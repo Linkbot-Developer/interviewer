@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import {
   changeUserRole,
   disableUser,
@@ -12,22 +12,32 @@ import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
-import { Note } from "@/components/ui/note";
 import { Disclosure } from "@/components/ui/sheet";
 import { StatusChip } from "@/components/ui/status-chip";
+import { ActionResult } from "./action-result";
+
+type Role = "admin" | "recruiter";
 
 export type PersonRow = {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "recruiter";
+  role: Role;
   disabled: boolean;
-  /** Formatted on the server, so the server and the browser print the same text. */
   added: string;
   self: boolean;
 };
 
-export function RoleChip({ role }: { role: "admin" | "recruiter" }) {
+const ACTIONS = {
+  disable: disableUser,
+  enable: enableUser,
+  reset: resetUserPassword,
+  role: changeUserRole,
+} as const;
+
+type Act = keyof typeof ACTIONS;
+
+export function RoleChip({ role }: { role: Role }) {
   return (
     <span className="ui-chip">
       <Icon name={role === "admin" ? "shield" : "user"} size={14} />
@@ -36,39 +46,41 @@ export function RoleChip({ role }: { role: "admin" | "recruiter" }) {
   );
 }
 
-/**
- * One person as a row: name and email, the role, and (when disabled) a Disabled chip. The actions an
- * administrator has on them (reset password, change role, disable or enable) sit one level deeper, in the
- * row's disclosure. All four share one result region, announced politely; an error is announced at once
- * (role="alert"). The disable and role controls are not offered on your own row: the server refuses them
- * too, and says why.
- */
+function ActionForm({
+  act,
+  userId,
+  dispatch,
+  className,
+  children,
+}: {
+  act: Act;
+  userId: string;
+  dispatch: (formData: FormData) => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <form action={dispatch} className={className}>
+      <input type="hidden" name="do" value={act} />
+      <input type="hidden" name="userId" value={userId} />
+      {children}
+    </form>
+  );
+}
+
 export function UserRow({ person }: { person: PersonRow }) {
   const { id, name, email, role, disabled, added, self } = person;
   const [resetting, setResetting] = useState(false);
   const [state, dispatch, pending] = useActionState<UserActionResult | null, FormData>(async (_prev, formData) => {
-    let result: UserActionResult;
-    switch (formData.get("do")) {
-      case "disable":
-        result = await disableUser(null, formData);
-        break;
-      case "enable":
-        result = await enableUser(null, formData);
-        break;
-      case "reset":
-        result = await resetUserPassword(null, formData);
-        if (result.ok) setResetting(false);
-        break;
-      case "role":
-        result = await changeUserRole(null, formData);
-        break;
-      default:
-        result = { ok: false, error: "That action is not available." };
-    }
+    const act = formData.get("do");
+    if (typeof act !== "string" || !Object.hasOwn(ACTIONS, act)) return { ok: false, error: "That action is not available." };
+    const result = await ACTIONS[act as Act](null, formData);
+    if (act === "reset" && result.ok) setResetting(false);
     return result;
   }, null);
 
-  const other = role === "admin" ? "recruiter" : "admin";
+  const other: Role = role === "admin" ? "recruiter" : "admin";
+  const otherWithArticle = other === "admin" ? "an administrator" : "a recruiter";
   const who = name || email;
 
   return (
@@ -101,26 +113,22 @@ export function UserRow({ person }: { person: PersonRow }) {
             )}
 
             {!self && disabled && (
-              <form action={dispatch}>
-                <input type="hidden" name="do" value="enable" />
-                <input type="hidden" name="userId" value={id} />
+              <ActionForm act="enable" userId={id} dispatch={dispatch}>
                 <Button size="sm" aria-label={`Enable ${who}`} disabled={pending}>
                   Enable
                 </Button>
-              </form>
+              </ActionForm>
             )}
 
             {!self && !disabled && (
               <>
-                <form action={dispatch}>
-                  <input type="hidden" name="do" value="role" />
-                  <input type="hidden" name="userId" value={id} />
+                <ActionForm act="role" userId={id} dispatch={dispatch}>
                   <input type="hidden" name="role" value={other} />
                   <ConfirmAction
                     tone="default"
-                    label={other === "admin" ? `Make ${who} an administrator` : `Make ${who} a recruiter`}
-                    confirmLabel={other === "admin" ? `Yes, make ${who} an administrator` : `Yes, make ${who} a recruiter`}
-                    question={other === "admin" ? `Make ${who} an administrator?` : `Make ${who} a recruiter?`}
+                    label={`Make ${who} ${otherWithArticle}`}
+                    confirmLabel={`Yes, make ${who} ${otherWithArticle}`}
+                    question={`Make ${who} ${otherWithArticle}?`}
                     consequence={
                       other === "admin"
                         ? "Administrators can add people, reset passwords, change roles and disable accounts."
@@ -128,10 +136,8 @@ export function UserRow({ person }: { person: PersonRow }) {
                     }
                     pending={pending}
                   />
-                </form>
-                <form action={dispatch}>
-                  <input type="hidden" name="do" value="disable" />
-                  <input type="hidden" name="userId" value={id} />
+                </ActionForm>
+                <ActionForm act="disable" userId={id} dispatch={dispatch}>
                   <ConfirmAction
                     label={`Disable ${who}`}
                     confirmLabel={`Yes, disable ${who}`}
@@ -139,7 +145,7 @@ export function UserRow({ person }: { person: PersonRow }) {
                     consequence={`${who} can no longer sign in, and their open sessions end now. Reviews, decisions and notes ${who} recorded stay, and the audit log keeps the name. You can enable the account again.`}
                     pending={pending}
                   />
-                </form>
+                </ActionForm>
               </>
             )}
           </div>
@@ -147,9 +153,7 @@ export function UserRow({ person }: { person: PersonRow }) {
           {self && <p className="text-caption text-ink-3">You cannot disable your own account or change your own role. Ask another administrator.</p>}
 
           {resetting && (
-            <form action={dispatch} className="flex max-w-sm flex-col gap-3">
-              <input type="hidden" name="do" value="reset" />
-              <input type="hidden" name="userId" value={id} />
+            <ActionForm act="reset" userId={id} dispatch={dispatch} className="flex max-w-sm flex-col gap-3">
               <Field
                 id={`pw-${id}`}
                 name="password"
@@ -167,19 +171,10 @@ export function UserRow({ person }: { person: PersonRow }) {
                   Cancel
                 </Button>
               </div>
-            </form>
+            </ActionForm>
           )}
 
-          <div aria-live="polite" className="empty:hidden">
-            {state &&
-              (state.ok ? (
-                <Note tier="info" icon="check" role="status">
-                  {state.message}
-                </Note>
-              ) : (
-                <Note tier="problem">{state.error}</Note>
-              ))}
-          </div>
+          <ActionResult state={state} />
         </div>
       </Disclosure>
     </li>

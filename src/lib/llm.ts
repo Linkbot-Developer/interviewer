@@ -20,7 +20,6 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 type Effort = "low" | "medium" | "high";
 
 let claudeClient: Anthropic | undefined;
-// Explicit limits: the SDK default is a 10-minute timeout with two retries.
 const claude = () => (claudeClient ??= new Anthropic({ timeout: 90_000, maxRetries: 1 }));
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -136,10 +135,7 @@ export async function* streamReply(opts: {
   if (backend === "claude") {
     const model = models.claudeInterview();
     try {
-      // Caching: the system prompt and the transcript so far are the same on every
-      // turn, so both carry a cache marker and later turns read them from cache.
-      // The per-turn instruction changes every time, so it goes last, as a system
-      // message after the transcript, where it cannot invalidate anything before it.
+      // The stable prompt and the last message carry cache markers; the per-turn directive goes after them.
       const last = opts.messages.length - 1;
       const endsWithUser = opts.messages[last]?.role === "user";
       const messages: Anthropic.Beta.BetaMessageParam[] = opts.messages.map((m, i) =>
@@ -151,7 +147,6 @@ export async function* streamReply(opts: {
       const stream = claude().beta.messages.stream({
         model,
         max_tokens: 2000,
-        // Spoken replies are short; low effort keeps the turn latency down.
         output_config: { effort: "low" },
         system: endsWithUser
           ? [{ type: "text", text: opts.stable, cache_control: { type: "ephemeral" } }]
@@ -162,8 +157,6 @@ export async function* streamReply(opts: {
         messages,
         ...fallbackParams(model),
       });
-      // The client timeout covers the wait for a response; this covers a stream
-      // that opens and then goes silent, and caps the whole reply.
       const watchdog = streamWatchdog(() => stream.abort());
       const startedAt = Date.now();
       let firstTextAt: number | null = null;

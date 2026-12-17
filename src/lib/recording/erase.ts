@@ -1,37 +1,41 @@
-import { and, asc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte, or } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { blobDeletions, candidates, recordingPieces } from "@/lib/db/schema";
 import { logError } from "@/lib/log";
 import { END_GRACE_MS } from "./config";
-import { candidatePrefix, getStore, wholeFilePath } from "./store";
+import { getStore } from "./store";
+import { candidatePrefix, wholeFilePath } from "./store-paths";
 
-/**
- * Files never block erasure. Erasure deletes the rows and queues the files in one database batch; the files then go as
- * soon as the store answers, retried by the maintenance job with backoff until it does. Each erased candidate's whole
- * folder is also queued once more, a little later: a piece uploaded with a token issued just before the erasure lands
- * after it, and that delayed listing catches it. The store's own expiry (ttlDays, set on every file) is the last resort.
- */
+const PREFIX_SWEEP_DELAY_MS = 15 * 60 * 1000;
+const MAX_RETRY_WAIT_MS = 6 * 60 * 60 * 1000;
 
-/** Upload tokens last 10 minutes (routes/recording/upload); the folder is listed again after they have all expired. */
-export const PREFIX_SWEEP_DELAY_MS = 15 * 60 * 1000;
+const deletionRow = (path: string, nextAt: Date) => ({ path, attempts: 0, nextAt });
+
+const retryWaitMs = (attempts: number) => Math.min(MAX_RETRY_WAIT_MS, 60_000 * 2 ** Math.min(attempts, 9));
 
 export async function queueDeletion(db: Db, paths: (string | null | undefined)[], delayMs = 0, now = new Date()) {
-  const rows = [...new Set(paths.filter((p): p is string => Boolean(p)))].map((path) => ({ path, attempts: 0, nextAt: new Date(now.getTime() + delayMs) }));
+  const nextAt = new Date(now.getTime() + delayMs);
+  const rows = [...new Set(paths.filter((p): p is string => Boolean(p)))].map((path) => deletionRow(path, nextAt));
   if (rows.length === 0) return;
   for (let i = 0; i < rows.length; i += 200) await db.insert(blobDeletions).values(rows.slice(i, i + 200)).onConflictDoNothing();
 }
 
 type PieceFiles = { candidateId: string; id: string; state: string; rawPath: string | null; path: string | null };
 
-/**
- * Every stored file these rows account for: each piece's upload and processed file, and each candidate's whole-interview
- * MP4, whose name follows from the ready pieces alone (wholeFilePath). An older whole file left by a failed clean-up goes
- * with the folder sweep.
- */
+/** Every stored file these rows account for: each piece's upload and processed file, and each candidate's whole-interview MP4. */
 function filesOf(rows: PieceFiles[]): string[] {
-  const ready = new Map<string, string[]>();
-  for (const r of rows) if (r.state === "ready") ready.set(r.candidateId, [...(ready.get(r.candidateId) ?? []), r.id]);
-  return [...rows.flatMap((r) => [r.rawPath, r.path]), ...[...ready].map(([cid, ids]) => wholeFilePath(cid, ids))].filter((p): p is string => Boolean(p));
+  const files: string[] = [];
+  const readyIds = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.rawPath) files.push(r.rawPath);
+    if (r.path) files.push(r.path);
+    if (r.state !== "ready") continue;
+    const ids = readyIds.get(r.candidateId);
+    if (ids) ids.push(r.id);
+    else readyIds.set(r.candidateId, [r.id]);
+  }
+  for (const [candidateId, ids] of readyIds) files.push(wholeFilePath(candidateId, ids));
+  return files;
 }
 
 const pieceFiles = { candidateId: recordingPieces.candidateId, id: recordingPieces.id, state: recordingPieces.state, rawPath: recordingPieces.rawPath, path: recordingPieces.path };
@@ -42,20 +46,15 @@ export async function recordingPathsFor(db: Db, candidateIds: string[]): Promise
   return filesOf(await db.select(pieceFiles).from(recordingPieces).where(inArray(recordingPieces.candidateId, candidateIds)));
 }
 
-/**
- * Statements to put in an erasure batch: queue the files (now) and each folder (after the token window), and delete the
- * rows. `paths` comes from recordingPathsFor, read just before the batch.
- */
+/** Erasure batch statements: queue the files now and each candidate's folder later, and delete the piece rows. */
 export function recordingErasureStatements(db: Db, candidateIds: string[], paths: string[], now = new Date()) {
   if (candidateIds.length === 0) return [];
-  const rows = [
-    ...[...new Set(paths)].map((path) => ({ path, attempts: 0, nextAt: now })),
-    ...candidateIds.map((id) => ({ path: candidatePrefix(id), attempts: 0, nextAt: new Date(now.getTime() + PREFIX_SWEEP_DELAY_MS) })),
-  ];
+  const sweepAt = new Date(now.getTime() + PREFIX_SWEEP_DELAY_MS);
+  const rows = [...[...new Set(paths)].map((path) => deletionRow(path, now)), ...candidateIds.map((id) => deletionRow(candidatePrefix(id), sweepAt))];
   return [db.insert(blobDeletions).values(rows).onConflictDoNothing(), db.delete(recordingPieces).where(inArray(recordingPieces.candidateId, candidateIds))] as const;
 }
 
-/** Deletes queued files that are due. A failure pushes that path back with backoff (1, 2, 4 … minutes, at most 6 hours). */
+/** Deletes the queued files that are due and returns how many went. A failed path is retried later with backoff. */
 export async function flushDeletions(db: Db, opts: { limit?: number; now?: Date } = {}): Promise<number> {
   const store = getStore();
   if (!store) return 0;
@@ -69,17 +68,13 @@ export async function flushDeletions(db: Db, opts: { limit?: number; now?: Date 
       done += 1;
     } catch (error) {
       logError("recording.delete", error, { attempts: row.attempts });
-      const waitMs = Math.min(6 * 60 * 60 * 1000, 60_000 * 2 ** Math.min(row.attempts, 9));
-      await db.update(blobDeletions).set({ attempts: row.attempts + 1, nextAt: new Date(now.getTime() + waitMs) }).where(eq(blobDeletions.path, row.path));
+      await db.update(blobDeletions).set({ attempts: row.attempts + 1, nextAt: new Date(now.getTime() + retryWaitMs(row.attempts)) }).where(eq(blobDeletions.path, row.path));
     }
   }
   return done;
 }
 
-/**
- * Pieces that will never arrive: started but not uploaded, and the interview finished more than the grace period ago (or
- * the piece is over an hour old). They become `lost`, which the review page shows as a gap.
- */
+/** Marks open pieces as lost once the interview finished over END_GRACE_MS ago or the piece is over an hour old. */
 export async function markLostPieces(db: Db, now = new Date()): Promise<number> {
   const graceEdge = new Date(now.getTime() - END_GRACE_MS);
   const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
@@ -91,7 +86,7 @@ export async function markLostPieces(db: Db, now = new Date()): Promise<number> 
   return r.rowsAffected;
 }
 
-/** For the sweep after erasure: pieces still attached to an erased candidate (a writer racing the batch). */
+/** Erases the pieces still attached to erased candidates and returns how many there were. */
 export async function sweepErasedRecordings(db: Db): Promise<number> {
   const erased = db.select({ id: candidates.id }).from(candidates).where(isNotNull(candidates.deletedAt));
   const late = await db.select(pieceFiles).from(recordingPieces).where(inArray(recordingPieces.candidateId, erased));
@@ -101,5 +96,3 @@ export async function sweepErasedRecordings(db: Db): Promise<number> {
   await flushDeletions(db).catch((error) => logError("recording.flush", error));
   return late.length;
 }
-
-export const pendingDeletions = async (db: Db) => (await db.select({ n: sql<number>`count(*)` }).from(blobDeletions))[0]?.n ?? 0;

@@ -4,23 +4,36 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/note";
+import { postJson } from "@/lib/post-json";
 import { RichText } from "./rich";
 import { CandidateShell } from "./shell";
 import { StageBlock } from "./stage-view";
 import type { CandidateConfig, MeetingInfo } from "./types";
 import * as W from "./wording";
 
-/**
- * Consent page for an interview a person runs on a meeting platform. Nothing is
- * imported unless the candidate agrees here; they can change their mind until the link expires.
- * The text is approved-wording section G (wording.ts), the same services list as the lobby (the page builds it).
- */
-export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: CandidateConfig; meeting: MeetingInfo; onDeleted: () => void; /** A meeting stage: the whole-application "Stop and delete my data" control (approved R7, owner decision D-S1). */ erase?: React.ReactNode }) {
-  // 'withdrawn' (t77's meetingConsent) = agreed, then withdrew: on a multi-stage application that ended the stage, so the page never offers "I agree" again (approved R15.2).
+const SAVE_FAILED = "Your choice could not be saved. Check your connection and try again.";
+
+type ConsentError = { message: string; stale: boolean };
+
+/** Posts the candidate's meeting transcript choice. `stale` marks a 409: the notice changed and the page must reload. */
+export async function sendMeetingChoice(body: { token: string; choice: "agree" | "decline"; noticeVersion: string }): Promise<{ ok: true; state?: string } | { ok: false; error: ConsentError }> {
+  try {
+    const res = await postJson("/api/meeting/consent", body);
+    const data = (await res.json().catch(() => ({}))) as { state?: string; error?: string };
+    if (res.ok) return { ok: true, state: data.state };
+    const message = data.error ?? "failed";
+    return { ok: false, error: { message: message !== "failed" ? message : SAVE_FAILED, stale: res.status === 409 } };
+  } catch (e) {
+    return { ok: false, error: { message: e instanceof Error && e.message !== "failed" ? e.message : SAVE_FAILED, stale: false } };
+  }
+}
+
+/** Consent page for an interview a person runs on a meeting platform: the candidate agrees or declines to the transcript import. */
+export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: CandidateConfig; meeting: MeetingInfo; onDeleted: () => void; erase?: React.ReactNode }) {
   const [withdrawn, setWithdrawn] = useState(config.stage?.meetingConsent === "withdrawn");
   const [state, setState] = useState(withdrawn ? "declined" : meeting.state);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; stale: boolean } | null>(null);
+  const [error, setError] = useState<ConsentError | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const status = useRef<HTMLDivElement>(null);
   const chose = useRef(false);
@@ -28,7 +41,6 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
     document.title = "Your interview";
     heading.current?.focus();
   }, []);
-  // The button that was pressed changes or goes away, so focus lands on the status line that says what happened.
   useEffect(() => {
     if (chose.current) status.current?.focus();
   }, [state]);
@@ -38,24 +50,12 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
     setError(null);
     chose.current = true;
     const wasAgreed = state === "agreed";
-    try {
-      const res = await fetch("/api/meeting/consent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: config.token, choice, noticeVersion: meeting.noticeVersion }) });
-      const data = (await res.json().catch(() => ({}))) as { state?: string; error?: string };
-      if (!res.ok) {
-        const message = data.error ?? "failed";
-        throw Object.assign(new Error(message), { stale: res.status === 409 });
-      }
-      // On a multi-stage application the server ends this stage only (D-S1): the page stays and says so (R15.2), and the
-      // every-stage withdrawn page is reserved for "Stop and delete my data". Declining before ever agreeing is not a withdrawal.
-      if (data.state === "deleted" && !config.stage) return onDeleted();
-      if (config.stage && choice === "decline" && (wasAgreed || data.state === "deleted")) setWithdrawn(true);
-      setState(data.state === "agreed" ? "agreed" : "declined");
-    } catch (e) {
-      const message = e instanceof Error && e.message !== "failed" ? e.message : "Your choice could not be saved. Check your connection and try again.";
-      setError({ message, stale: Boolean((e as { stale?: boolean }).stale) });
-    } finally {
-      setBusy(false);
-    }
+    const data = await sendMeetingChoice({ token: config.token, choice, noticeVersion: meeting.noticeVersion });
+    setBusy(false);
+    if (!data.ok) return setError(data.error);
+    if (data.state === "deleted" && !config.stage) return onDeleted();
+    if (config.stage && choice === "decline" && (wasAgreed || data.state === "deleted")) setWithdrawn(true);
+    setState(data.state === "agreed" ? "agreed" : "declined");
   };
 
   const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: meeting.providerLabel };
@@ -88,10 +88,8 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
         </p>
       )}
 
-      {/* A meeting stage: the stage block goes above the bullets, open (approved R8). The page only renders while the stage is open (R6). */}
       {config.stage && <StageBlock stage={config.stage} />}
 
-      {/* The points are the notice for this page, so they are a plain visible list: nothing collapses here (approved-wording Q1.7). */}
       <h2 className="text-title3 mt-8">{W.MEETING_HEADING}</h2>
       <ul className="mt-3 list-disc space-y-3 pl-6 text-ink-2">
         {points.map((point, i) => (
@@ -99,7 +97,6 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
             <RichText value={point} />
           </li>
         ))}
-        {/* A meeting stage adds one bullet about withdrawing (approved R15.4). */}
         {stages && <li>{W.STAGE_MEETING_CHOICE}</li>}
       </ul>
       <p className="mt-4 text-ink-2">
@@ -113,7 +110,6 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
         <span>{statusText}</span>
       </div>
 
-      {/* After a withdrawal the stage has ended: neither button is offered (approved R15.2). */}
       {!stageEnded && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {state !== "agreed" && (

@@ -4,6 +4,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { regenerateInviteAction, type InviteResult } from "@/app/dashboard/actions";
+import { idField } from "@/app/dashboard/id-field";
 import { audit } from "@/lib/audit";
 import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -17,18 +18,11 @@ export type AdjustInviteResult = { ok: true; message: string; calendarNeedsResen
 const refuse = (error: string): AdjustInviteResult => ({ ok: false, error });
 
 const input = z.object({
-  candidateId: z.string().trim().min(1).max(64),
+  candidateId: idField,
   timeFactor: z.coerce.number().refine((n) => (TIME_FACTORS as readonly number[]).includes(n), "Pick a time allowance from the list."),
 });
 
-/**
- * formData: candidateId, timeFactor (100, 125, 150 or 200).
- *
- * Changes extra time on an AI invite whose link has not been used.
- * An interview that was reopened is invited again but has a start time, so it is refused like a started one.
- * The audit entry names the invite and the person who changed it, and carries no detail:
- * what was adjusted is not written to the log.
- */
+/** Changes the time allowance of an AI invite that was never started. formData: candidateId, timeFactor (100, 125, 150 or 200). */
 export async function adjustInvite(_prev: AdjustInviteResult | null, formData: FormData): Promise<AdjustInviteResult> {
   const who = await requireRecruiter();
   const parsed = input.safeParse({ candidateId: formData.get("candidateId") ?? "", timeFactor: String(formData.get("timeFactor") ?? "") || "NaN" });
@@ -36,11 +30,9 @@ export async function adjustInvite(_prev: AdjustInviteResult | null, formData: F
   const { candidateId, timeFactor } = parsed.data;
 
   const db = await getDb();
-  // One conditional write: an invite that starts between a check and this write is not changed.
   const [updated] = await db
     .update(candidates)
     .set({ timeFactor })
-    // startedAt: a reopened interview is "invited" with its link unused again, but it has been started once.
     .where(and(eq(candidates.id, candidateId), isNull(candidates.deletedAt), isNull(candidates.tokenConsumedAt), isNull(candidates.startedAt), eq(candidates.status, "invited"), eq(candidates.kind, "ai")))
     .returning({ id: candidates.id, jobId: candidates.jobId });
   if (!updated) {
@@ -51,7 +43,6 @@ export async function adjustInvite(_prev: AdjustInviteResult | null, formData: F
   }
   await audit(db, { actor: who.email, action: "invite_adjusted", candidateId: updated.id, jobId: updated.jobId });
   revalidatePath("/dashboard", "layout");
-  // The calendar event's end time and text were set when it was sent; the link in it is not stored, so it cannot be rebuilt here.
   const calendarNeedsResend = (await activeEvents(db, updated.id)).length > 0;
   return { ok: true, message: "Adjustment saved.", calendarNeedsResend };
 }

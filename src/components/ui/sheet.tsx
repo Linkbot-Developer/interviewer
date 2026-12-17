@@ -2,10 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
 
-/**
- * One sheet per screen. Full bleed under 640px. `density="candidate"` makes the text 17px and
- * the controls inside it 48px tall. `padded` defaults to true (24px, 16px on phones).
- */
+/** The page's card. `density="candidate"` sets 17px text and 48px controls inside it. */
 export function Sheet({
   as = "section",
   labelledBy,
@@ -26,7 +23,6 @@ export function Sheet({
   );
 }
 
-/** A 1px rule above and 20px of space; the first section in a sheet has no rule. */
 export function Section({
   title,
   titleId,
@@ -36,7 +32,6 @@ export function Section({
 }: {
   title?: ReactNode;
   titleId?: string;
-  /** The heading level of `title`: 2 (default), or 3 for a section inside a section. */
   level?: 2 | 3;
   action?: ReactNode;
   children: ReactNode;
@@ -54,10 +49,7 @@ export function Section({
   );
 }
 
-/**
- * A native <details> with a 56px summary row and a chevron. Pass `open` and `onToggle` to control it,
- * or `defaultOpen` to leave it to the browser.
- */
+/** A native <details>. Pass `open` and `onToggle` to control it, or `defaultOpen` to leave it to the browser. */
 export function Disclosure({
   summary,
   meta,

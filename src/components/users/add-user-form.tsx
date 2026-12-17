@@ -4,14 +4,10 @@ import { useActionState, useState } from "react";
 import { createUser, type UserActionResult } from "@/app/dashboard/users/actions";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { Note } from "@/components/ui/note";
+import { ActionResult } from "./action-result";
 
-/**
- * Add a person. React clears an uncontrolled form after every action, so name, email and role are kept in
- * state and used as the defaults: a refused attempt keeps what was typed, a successful one empties them.
- * The password is never kept.
- */
-export function AddUserForm({ onDone }: { onDone?: (message: string) => void }) {
+/** Keeps name, email and role after a refused attempt and clears them on success. The password is never kept. */
+export function AddUserForm({ onDone }: { onDone: (message: string) => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("recruiter");
@@ -21,7 +17,7 @@ export function AddUserForm({ onDone }: { onDone?: (message: string) => void }) 
       setName("");
       setEmail("");
       setRole("recruiter");
-      onDone?.(result.message);
+      onDone(result.message);
     }
     return result;
   }, null);
@@ -56,16 +52,7 @@ export function AddUserForm({ onDone }: { onDone?: (message: string) => void }) 
       <Button variant="primary" loading={pending}>
         {pending ? "Adding…" : "Add person"}
       </Button>
-      <div aria-live="polite" className="empty:hidden">
-        {state &&
-          (state.ok ? (
-            <Note tier="info" icon="check" role="status">
-              {state.message}
-            </Note>
-          ) : (
-            <Note tier="problem">{state.error}</Note>
-          ))}
-      </div>
+      <ActionResult state={state} />
     </form>
   );
 }

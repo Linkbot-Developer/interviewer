@@ -2,17 +2,16 @@ import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { Icon, type IconName } from "./icon";
 
-const TIER: Record<"info" | "attention" | "problem" | "plain", string | false> = {
+type Tier = "info" | "attention" | "problem" | "plain";
+
+const TIER: Record<Tier, string | false> = {
   info: false,
   attention: "ui-note-attention",
   problem: "ui-note-problem",
   plain: "ui-note-plain",
 };
 
-/**
- * A banner: icon plus words, no side stripe. `problem` is announced (role="alert") unless you pass a role.
- * Use role="status" for a note that changes while the page is open.
- */
+/** A banner with an icon. A `problem` note is role="alert" unless you pass a role. */
 export function Note({
   tier,
   title,
@@ -20,7 +19,7 @@ export function Note({
   role,
   children,
 }: {
-  tier: "info" | "attention" | "problem" | "plain";
+  tier: Tier;
   title?: ReactNode;
   icon?: IconName;
   role?: "status" | "alert" | "note";

@@ -126,7 +126,7 @@ Optional, off until configured. See [docs/meetings.md](docs/meetings.md) for adm
 
 ## Not included
 
-Multi-tenancy, sign-up, billing, email sending, and ATS integration. `src/lib/ats.ts` has a typed `exportCandidate()` stub to build on.
+Multi-tenancy, sign-up, billing, email sending, and ATS integration.
 
 ## Known limitations
 

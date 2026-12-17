@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/note";
 import { postJson } from "@/lib/post-json";
+import { AddToCalendar } from "./add-to-calendar";
 import { RichText } from "./rich";
 import { CandidateShell } from "./shell";
 import { StageBlock } from "./stage-view";
@@ -87,6 +88,8 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
           </a>
         </p>
       )}
+
+      {config.calendar && <AddToCalendar calendar={config.calendar} showTime={false} />}
 
       {config.stage && <StageBlock stage={config.stage} />}
 

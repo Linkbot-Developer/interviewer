@@ -118,7 +118,7 @@ const inviteInput = z.object({
   kind: z.enum(["ai", "meeting"]).default("ai"),
   meetingProvider: z.enum(["lark", "microsoft", "google", "zoom"]).optional(),
   meetingRef: z.string().trim().max(2000).optional(),
-  /** When the interview takes place, as an ISO instant; with a calendar configured, an invitation is sent. */
+  /** When the interview takes place, as an ISO instant. An AI interview's link offers it as a calendar event; a meeting can also get an invitation from the connected calendar. */
   startsAt: z.iso.datetime({ offset: true }).optional(),
   timeZone: z.string().trim().max(64).optional(),
   sendInvitation: z.boolean().default(false),
@@ -163,19 +163,20 @@ export async function createInviteAction(jobId: string, input: { name: string; e
     if (!(cfg?.transcriptProviders ?? []).includes(d.meetingProvider)) return { ok: false, error: `Transcript import for ${MEETING_LABELS[d.meetingProvider]} is switched off in Settings.` };
     meeting = { provider: d.meetingProvider, ref: d.meetingRef || null, at: startsAt };
   }
-  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, timeFactor: d.timeFactor, meeting, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
+  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, timeFactor: d.timeFactor, meeting, scheduledAt: startsAt, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
   // Action code only: extra time is an adjustment and stays out of the audit text.
   await audit(db, { actor: who.email, action: "invite_created", candidateId: candidate.id, jobId });
   const link = `${base}/i/${token}`;
   let calendar: { ok: boolean; message: string } | undefined;
   const provider = activeCalendar(cfg?.calendarProvider);
-  if (d.sendInvitation && startsAt) {
+  // A meeting goes on the interviewer's calendar through the connected provider. An AI interview's planned time is
+  // offered on the candidate's link as an event for any calendar app (Google, Apple, Outlook), so nothing is sent here.
+  if (meeting && d.sendInvitation && startsAt) {
     if (!provider) {
       calendar = { ok: false, message: "No calendar is connected (see Settings). Send the link yourself." };
     } else {
-      // A stage session's invitation says the stage's length; any other session's says the job's, as before.
-      const minutes = meeting ? job.lengthMinutes : Math.round(((await loadSessionJob(db, job, candidate)).lengthMinutes * candidate.timeFactor) / 100);
-      const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: meeting ? { kind: "meeting", providerLabel: MEETING_LABELS[meeting.provider], meetingUrl: /^https:\/\/\S+$/.test(meeting.ref ?? "") ? meeting.ref : null } : { kind: "ai" } });
+      const minutes = job.lengthMinutes;
+      const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: { kind: "meeting", providerLabel: MEETING_LABELS[meeting.provider], meetingUrl: /^https:\/\/\S+$/.test(meeting.ref ?? "") ? meeting.ref : null } });
       const sent = await sendInvitation(db, { provider, candidate, text, when: { start: startsAt, end: new Date(startsAt.getTime() + (minutes + 5) * 60 * 1000), timeZone: validZone(d.timeZone) }, actor: who.email, organizer: await currentOrganizer(provider) });
       calendar = sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error };
     }

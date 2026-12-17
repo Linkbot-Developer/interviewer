@@ -281,16 +281,17 @@ describe("M5 privacy: lowering retention lowers existing deletion dates", () => 
 });
 
 describe("m2 at the call sites: the actions pass the signed-in person to the calendar", () => {
-  it("createInviteAction (with an invitation) and regenerateInviteAction write calendar_invite_* rows under the recruiter's email, never 'recruiter'", async () => {
+  it("createInviteAction (a meeting with an invitation) and regenerateInviteAction write calendar_invite_* rows under the recruiter's email, never 'recruiter'", async () => {
     await signIn();
-    await db.update(settings).set({ calendarProvider: "google" }).where(eq(settings.id, 1));
+    // Only a meeting invite goes through the connected calendar; an AI interview's time is an Add to calendar event on the link.
+    await db.update(settings).set({ calendarProvider: "google", transcriptProviders: ["google"] }).where(eq(settings.id, 1));
     // a calendar counts as connected when its adapter reports nothing missing and an organizer email exists (RECRUITER_EMAIL)
     vi.spyOn(CALENDARS.google, "missing").mockReturnValue([]);
     vi.spyOn(CALENDARS.google, "schedule").mockResolvedValue({ provider: "google", eventId: "ev1", calendarId: "cal1" });
     const update = vi.spyOn(CALENDARS.google, "update").mockResolvedValue(undefined);
     try {
       const to = email();
-      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, sendInvitation: true, startsAt: new Date(Date.now() + DAY).toISOString(), timeZone: "UTC" });
+      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, kind: "meeting", meetingProvider: "google", sendInvitation: true, startsAt: new Date(Date.now() + DAY).toISOString(), timeZone: "UTC" });
       expect(created).toMatchObject({ ok: true, calendar: { ok: true } });
       const [candidate] = await db.select().from(candidates).where(eq(candidates.email, to));
       const id = candidate!.id;
@@ -304,6 +305,25 @@ describe("m2 at the call sites: the actions pass the signed-in person to the cal
         ["calendar_invite_sent", ENV_EMAIL],
         ["calendar_invite_updated", ENV_EMAIL],
       ]);
+    } finally {
+      await db.update(settings).set({ calendarProvider: null, transcriptProviders: [] }).where(eq(settings.id, 1));
+    }
+  });
+
+  it("an AI invite with a time stores it for the link's calendar event and sends nothing through the connected calendar", async () => {
+    await signIn();
+    await db.update(settings).set({ calendarProvider: "google" }).where(eq(settings.id, 1));
+    vi.spyOn(CALENDARS.google, "missing").mockReturnValue([]);
+    const schedule = vi.spyOn(CALENDARS.google, "schedule");
+    try {
+      const to = email();
+      const at = new Date(Date.now() + DAY);
+      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, startsAt: at.toISOString(), timeZone: "UTC" });
+      expect(created).toMatchObject({ ok: true });
+      expect(created).not.toHaveProperty("calendar.ok");
+      expect(schedule).not.toHaveBeenCalled();
+      const [candidate] = await db.select().from(candidates).where(eq(candidates.email, to));
+      expect(candidate!.scheduledAt?.getTime()).toBe(at.getTime());
     } finally {
       await db.update(settings).set({ calendarProvider: null }).where(eq(settings.id, 1));
     }

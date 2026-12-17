@@ -25,23 +25,22 @@ export function batchBlocker(rows: (Pick<InviteRow, "name" | "email"> & { starts
     const problem = rowProblem(r);
     if (problem === "name") return `Enter a name for person ${i + 1}.`;
     if (problem === "email") return `Enter a valid email for person ${i + 1}.`;
-    // A calendar invitation needs a time to be sent for.
-    if (opts.needsTime && !r.startsAt) return `Pick a date and time for person ${i + 1}, or turn the calendar invitation off.`;
+    if (opts.needsTime && !r.startsAt) return `Pick a date and time for person ${i + 1}, or untick Give each person a date and time.`;
   }
   return null;
 }
 
 /**
- * What one row sends to the create-invite action. With a calendar invitation asked for and a time given, the
- * time goes as an instant plus the recruiter's zone (a datetime-local value is their local time); otherwise
- * nothing about time is sent, so the result is exactly the link-only invite.
+ * What one row sends to the create-invite action. With a time asked for and given, the time goes as an instant plus
+ * the recruiter's zone (a datetime-local value is their local time); otherwise nothing about time is sent, so the
+ * result is exactly the link-only invite.
  */
-export function aiInviteInput(row: InviteRow, sendInvitation: boolean, timeZone: string) {
+export function aiInviteInput(row: InviteRow, withTime: boolean, timeZone: string) {
   const base = { name: row.name.trim(), email: row.email.trim(), timeFactor: row.timeFactor, kind: "ai" as const };
-  if (!sendInvitation || !row.startsAt) return base;
+  if (!withTime || !row.startsAt) return base;
   const when = new Date(row.startsAt);
   if (Number.isNaN(when.getTime())) return base;
-  return { ...base, startsAt: when.toISOString(), timeZone, sendInvitation: true };
+  return { ...base, startsAt: when.toISOString(), timeZone };
 }
 
 /** No reply: the request may have reached the server, so the link may exist. Retrying blindly could invite the person twice. */

@@ -85,26 +85,25 @@ describe("createBatch", () => {
   });
 });
 
-describe("calendar invitation for an AI interview", () => {
+describe("planned time for an AI interview", () => {
   const a = row("a", "  Aisha ", " a@example.com ", { startsAt: "2027-03-02T09:30" });
 
-  it("sends nothing about time unless an invitation is asked for", () => {
+  it("sends nothing about time unless a time is asked for", () => {
     expect(aiInviteInput(a, false, "Asia/Singapore")).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai" });
   });
 
-  it("sends the instant, the zone and the flag when it is asked for", () => {
+  it("sends the instant and the zone, and asks for no server-sent invitation", () => {
     const out = aiInviteInput(a, true, "Asia/Singapore");
-    expect(out).toMatchObject({ name: "Aisha", sendInvitation: true, timeZone: "Asia/Singapore", kind: "ai" });
-    expect(out).toHaveProperty("startsAt", new Date("2027-03-02T09:30").toISOString());
+    expect(out).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai", timeZone: "Asia/Singapore", startsAt: new Date("2027-03-02T09:30").toISOString() });
   });
 
   it("falls back to the link-only invite for a row without a time", () => {
-    expect(aiInviteInput({ ...a, startsAt: "" }, true, "UTC")).not.toHaveProperty("sendInvitation");
+    expect(aiInviteInput({ ...a, startsAt: "" }, true, "UTC")).not.toHaveProperty("startsAt");
   });
 
   it("blocks the button, naming the person, when a time is missing", () => {
     const rows = [a, row("b", "Ben", "b@example.com")];
-    expect(batchBlocker(rows, { needsTime: true })).toBe("Pick a date and time for person 2, or turn the calendar invitation off.");
+    expect(batchBlocker(rows, { needsTime: true })).toBe("Pick a date and time for person 2, or untick Give each person a date and time.");
     expect(batchBlocker(rows)).toBeNull();
     expect(batchBlocker([a, { ...rows[1]!, startsAt: "2027-03-02T10:30" }], { needsTime: true })).toBeNull();
   });

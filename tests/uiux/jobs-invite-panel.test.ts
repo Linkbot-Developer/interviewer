@@ -71,25 +71,25 @@ describe("form contract of the invite forms", () => {
     expect(out).not.toContain("Remove person");
   });
 
-  it("AI rows: offers a calendar invitation when a calendar is connected, and says how to connect one when it is not", () => {
-    const on = html(h(AiInviteRows, { jobId: "j1", onCreated: noop, calendarLabel: "Google Calendar" }));
-    expect(on).toContain("Send a calendar invitation through Google Calendar");
-    expect(on).not.toContain("connect a calendar in Settings");
-    expect(on).not.toContain('type="datetime-local"'); // the time field appears once the box is ticked
-    const off = html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
-    expect(off).not.toContain("Send a calendar invitation");
-    expect(off).toContain("connect a calendar in Settings");
-    expect(off).toContain('href="/dashboard/settings"');
+  it("AI rows: offer a planned time that works with any calendar app, with no provider and no email", () => {
+    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
+    expect(out).toContain("Give each person a date and time");
+    expect(out).toContain("Add to calendar for Google Calendar, Apple Calendar and Outlook");
+    expect(out).toContain("You send each link yourself");
+    expect(out).not.toMatch(/Lark|Send a calendar invitation|connect a calendar/);
+    expect(out).not.toContain('type="datetime-local"'); // the time field appears once the box is ticked
   });
 
   it("a staged invitation does not offer it (its create call has no time)", () => {
-    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop, calendarLabel: "Google Calendar", withAdjustments: false, create: async () => ({ ok: false as const, error: "x" }) }));
-    expect(out).not.toContain("calendar invitation");
-    expect(out).not.toContain("connect a calendar");
+    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop, withAdjustments: false, create: async () => ({ ok: false as const, error: "x" }) }));
+    expect(out).not.toContain("Give each person a date and time");
+    expect(out).not.toContain("calendar");
   });
 
-  it("the invite panel passes the connected calendar to the AI rows", () => {
-    expect(read("src/components/invite-panel.tsx")).toMatch(/<AiInviteRows[^>]*calendarLabel=\{calendarLabel\}/);
+  it("the invite panel passes the connected calendar to the meeting form only, never to the AI rows", () => {
+    const panel = read("src/components/invite-panel.tsx");
+    expect(panel).toMatch(/<HumanInviteForm[^>]*calendarLabel=\{calendarLabel\} calendarPerson=\{calendarPerson\}/);
+    expect(panel).not.toMatch(/<AiInviteRows[^>]*calendar/);
   });
 
   it("human-led form: the fields createInviteAction's meeting kind reads", () => {

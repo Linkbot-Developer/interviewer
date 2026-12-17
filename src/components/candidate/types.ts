@@ -26,6 +26,17 @@ export type CandidateConfig = {
   stage?: StageContext;
   /** Before Join: whether the server will record the interview. After Join: what the candidate agreed to. */
   recorded?: boolean;
+  /** Set when the interview has a planned time: the link offers it as a calendar event. */
+  calendar?: CalendarInfo;
+};
+
+export type CalendarInfo = {
+  /** ISO instant the interview starts. */
+  startsAt: string;
+  /** Google Calendar's filled-in "add event" page. */
+  googleUrl: string;
+  /** This link's .ics file, for Apple Calendar, Outlook and other calendar apps. */
+  icsUrl: string;
 };
 
 export type MeetingInfo = {

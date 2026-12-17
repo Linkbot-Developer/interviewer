@@ -90,9 +90,7 @@ export default async function JobPage({
   const headCount = staged ? pipeline.length + listed.length : people.length;
   const stageJob = hasStages(job) ? { mode: jobStageMode(job), stages: jobStages(job)! } : undefined;
   const recording = recordingReadiness();
-  const inviteWhat = calendar
-    ? `Creates an interview link for each person. With a date and time, ${CALENDAR_LABELS[calendar]} sends the candidate an invitation that carries the link.`
-    : "Creates a private interview link for each person.";
+  const inviteWhat = "Creates an interview link for each person. Nothing is emailed: copy the link and send it yourself. With a date and time, the link lets the candidate add the interview to Google Calendar, Apple Calendar or Outlook.";
 
   return (
     <PageShell width="wide">

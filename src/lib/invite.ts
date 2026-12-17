@@ -29,7 +29,7 @@ export function inviteStatus(c: Pick<Candidate, "status" | "tokenExpiresAt">, no
 
 export async function createInvite(
   db: Db,
-  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
+  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** When an AI interview is planned to take place; the link offers it as a calendar event. */ scheduledAt?: Date | null; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
 ): Promise<{ candidate: Candidate; token: string; /** Live invites on the same job with the same email (any case). A warning only: the invite is still created. */ duplicateOf: string[] }> {
   const now = input.now ?? new Date();
   const emailKey = input.email.trim().toLowerCase();
@@ -54,6 +54,7 @@ export async function createInvite(
       meetingProvider: input.meeting?.provider ?? null,
       meetingRef: input.meeting?.ref ?? null,
       meetingAt: input.meeting?.at ?? null,
+      scheduledAt: input.meeting ? null : (input.scheduledAt ?? null),
       createdAt: now,
     })
     .returning();

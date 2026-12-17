@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createInviteAction, type InviteResult } from "@/app/dashboard/actions";
 import { Button } from "@/components/ui/button";
@@ -8,8 +7,6 @@ import { Field, FieldError, Help } from "@/components/ui/field";
 import { Disclosure } from "@/components/ui/sheet";
 import { StatusChip } from "@/components/ui/status-chip";
 import { AdjustmentFields, timeFactorLabel } from "./adjustment-fields";
-import { AvailabilityNote } from "./availability-note";
-import { CalendarPersonLine } from "./calendar-person-line";
 import type { CreatedLinkData } from "./created-link";
 import { aiInviteInput, batchBlocker, blankRow, createBatch, type InviteRow } from "./invite-batch";
 
@@ -24,15 +21,9 @@ export function AiInviteRows({
   onCreated,
   create,
   withAdjustments = true,
-  calendarLabel = null,
-  calendarPerson = null,
 }: {
   /** False when the call that creates the link cannot carry extra time. */
   withAdjustments?: boolean;
-  /** Connected calendar, if any. Offers an invitation per person; ignored when `create` replaces the call. */
-  calendarLabel?: string | null;
-  /** Present when the calendar is Lark: who is signed in to it on this device (null name: nobody), and where to sign in. */
-  calendarPerson?: { name: string | null; connectHref: string } | null;
   jobId: string;
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
   /** Replaces the call that creates one link (a staged job creates the stage 1 link through inviteApplicant). Today's call when omitted. */
@@ -45,9 +36,9 @@ export function AiInviteRows({
   const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
   const [said, setSaid] = useState("");
   const [pending, setPending] = useState(false);
-  const canInvite = Boolean(calendarLabel) && !create;
-  const [sendCal, setSendCal] = useState(false);
-  const withTime = canInvite && sendCal;
+  // A planned time per person: their link then offers the interview as a calendar event. A staged job has its own schedule.
+  const [timed, setTimed] = useState(false);
+  const withTime = timed && !create;
 
   // Focus follows add, remove and a finished batch; the message in the status line says why.
   const focusId = useRef<string | null>(null);
@@ -155,16 +146,6 @@ export function AiInviteRows({
                   required
                 />
               )}
-              {withTime && calendarPerson && calendarLabel && (
-                <AvailabilityNote
-                  id={`inv-free-${row.id}`}
-                  jobId={jobId}
-                  startsAt={row.startsAt}
-                  timeFactor={row.timeFactor}
-                  calendarLabel={calendarLabel}
-                  onPick={(local) => patch(row.id, { startsAt: local })}
-                />
-              )}
               {withAdjustments && (
               <Disclosure
                 summary={
@@ -193,19 +174,15 @@ export function AiInviteRows({
       </Button>
       {rows.length >= 20 && <Help id="invite-max">Create these links first, then add more people.</Help>}
 
-      {!calendarLabel && !create && (
-        <Help>
-          To send calendar invitations with the links, <Link href="/dashboard/settings" className="underline">connect a calendar in Settings</Link>.
-        </Help>
-      )}
-      {canInvite && (
+      {!create && (
         <div className="space-y-1">
           <label className="flex min-h-6 items-center gap-2 text-body">
-            <input type="checkbox" checked={sendCal} onChange={(e) => setSendCal(e.target.checked)} className="size-4" aria-describedby="invite-cal-help" />
-            Send a calendar invitation through {calendarLabel}
+            <input type="checkbox" checked={timed} onChange={(e) => setTimed(e.target.checked)} className="size-4" aria-describedby="invite-cal-help" />
+            Give each person a date and time
           </label>
-          <Help id="invite-cal-help">Each person gets an invitation for their own date and time, with their private link inside. Without it, you send the link yourself.</Help>
-          {sendCal && calendarPerson && calendarLabel && <CalendarPersonLine person={calendarPerson} calendarLabel={calendarLabel} />}
+          <Help id="invite-cal-help">
+            Their link then shows Add to calendar for Google Calendar, Apple Calendar and Outlook. You send each link yourself: copy it after it is created.
+          </Help>
         </div>
       )}
 

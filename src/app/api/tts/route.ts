@@ -2,7 +2,7 @@ import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/lib/db";
 import { candidates, turns, type Candidate } from "@/lib/db/schema";
-import { verifySentence } from "@/lib/voice/sentence";
+import { readSentence } from "@/lib/voice/sentence";
 import { synthesize } from "@/lib/voice/tts";
 import { TTS_CHAR_BUDGET, capabilities } from "@/lib/env";
 import { readJson } from "@/lib/http";
@@ -45,9 +45,8 @@ export async function POST(request: Request) {
   const { db, candidate, job } = session;
 
   // Only a sentence this server signed for this candidate (as it streamed the reply) is spoken. The reply need not be saved yet.
-  if (!verifySentence(parsed.data.sig, { candidateId: candidate.id, seq: parsed.data.seq, n: parsed.data.n, text })) {
-    return Response.json({ error: "Nothing to speak." }, { status: 403 });
-  }
+  const kind = readSentence(parsed.data.sig, { candidateId: candidate.id, seq: parsed.data.seq, n: parsed.data.n, text });
+  if (!kind) return Response.json({ error: "Nothing to speak." }, { status: 403 });
   if (candidate.status !== "started" && !(await isGoodbye(db, candidate, parsed.data.seq))) {
     return Response.json({ error: "Session not found." }, { status: 401 });
   }
@@ -61,7 +60,8 @@ export async function POST(request: Request) {
   if (!charged) return Response.json({ error: "Speech limit reached for this interview." }, { status: 429 });
 
   try {
-    const speech = await synthesize(text, job.language);
+    // The budget above is charged either way: it limits what one interview can ask for, whatever the voicing costs.
+    const speech = await synthesize(text, job.language, { shared: kind === "shared" });
     return new Response(Buffer.from(speech.audio), {
       headers: { "Content-Type": speech.mediaType, "Cache-Control": "no-store" },
     });

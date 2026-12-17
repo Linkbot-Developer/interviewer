@@ -122,6 +122,7 @@ import { templateGuide } from "@/lib/guide/mock";
 import { runTurn } from "@/lib/interview/engine";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite } from "@/lib/invite";
+import { readSentence } from "@/lib/voice/sentence";
 
 // ---------- the fixture interview ----------
 
@@ -287,7 +288,7 @@ let invites = 0;
 const MIN = 60_000;
 
 /** Runs the fixture interview for one new candidate and returns every model request and every signed sentence. */
-async function interview(backend: "claude" | "gateway", opts: { rttMs?: number } = {}) {
+async function interview(backend: "claude" | "gateway", opts: { rttMs?: number; name?: string } = {}) {
   if (backend === "claude") {
     process.env.ANTHROPIC_API_KEY = "test-not-a-real-key";
     delete process.env.AI_GATEWAY_API_KEY;
@@ -296,7 +297,7 @@ async function interview(backend: "claude" | "gateway", opts: { rttMs?: number }
     process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key";
   }
   invites += 1;
-  const { candidate, token } = await createInvite(db, { jobId: "job-cost", name: "Ana Putri", email: `ana${invites}@example.com`, ttlDays: 7 });
+  const { candidate, token } = await createInvite(db, { jobId: "job-cost", name: opts.name ?? "Ana Putri", email: `ana${invites}@example.com`, ttlDays: 7 });
   const started = await consumeInvite(db, token, { state: initialState(), now: new Date(Date.now() - MIN) });
   if (!started.ok) throw new Error("could not start");
   const firstCall = sdk.calls.length;
@@ -479,6 +480,50 @@ describe("one fixture interview: what the live turns send", () => {
       if (backend === "claude") expect(counted).toHaveLength(turns.length);
       else expect(counted.length).toBeGreaterThan(turns.length / 2);
     }
+  });
+
+  it("measures how much of the spoken text is the same for every candidate of the job", async () => {
+    // Another candidate, whose model words all differ: what both hear is the text the guide and the agency fix.
+    sdk.reply = (d) => reply(d).replace(/([.?!])(\s|$)/g, " indeed$1$2");
+    const other = await interview("claude", { name: "Budi Santoso" }).finally(() => (sdk.reply = reply));
+    const left = new Map<string, number>();
+    for (const s of other.sentences) left.set(s.v!, (left.get(s.v!) ?? 0) + 1);
+    let shared = 0;
+    for (const s of claudeRun.sentences) {
+      const n = left.get(s.v!) ?? 0;
+      if (n > 0) {
+        shared += s.v!.length;
+        left.set(s.v!, n - 1);
+      }
+    }
+    const seen = new Set<string>();
+    let repeated = 0;
+    for (const s of claudeRun.sentences) {
+      if (seen.has(s.v!)) repeated += s.v!.length;
+      seen.add(s.v!);
+    }
+    const total = claudeRun.sentences.reduce((a, s) => a + s.v!.length, 0);
+    // What the turn stream signs as shared, so /api/tts may reuse its audio.
+    const kinds = claudeRun.sentences.map((s) => ({ text: s.v!, kind: readSentence(s.sig!, { candidateId: claudeRun.candidateId, seq: s.q!, n: s.n!, text: s.v! }) }));
+    const signedShared = kinds.filter((k) => k.kind === "shared");
+    const sharedChars = signedShared.reduce((a, k) => a + k.text.length, 0);
+    if (process.env.COST_REPORT) {
+      console.log(`TTS chars: ${total} total, ${shared} the same for another candidate (${Math.round((100 * shared) / total)}%), ${repeated} repeated within the interview`);
+      const again = new Set<string>();
+      const repeatedShared = signedShared.reduce((a, k) => (again.has(k.text) ? a + k.text.length : (again.add(k.text), a)), 0);
+      console.log(`signed shared: ${sharedChars} chars (${Math.round((100 * sharedChars) / total)}%) in ${signedShared.length} of ${kinds.length} sentences, ${repeatedShared} of them repeats within the interview`);
+    }
+    expect(kinds.every((k) => k.kind !== null)).toBe(true);
+    // Never words only this candidate hears: everything signed shared is also spoken to the other candidate.
+    const otherTexts = new Set(other.sentences.map((s) => s.v!));
+    for (const k of signedShared) expect(otherTexts.has(k.text)).toBe(true);
+    // The guide's questions are shared; the name and the model's own words are not.
+    const kindOf = (text: string) => kinds.find((k) => k.text === text)?.kind;
+    expect(kindOf("Which part of your recent work are you most proud of, and why?")).toBe("shared");
+    expect(kindOf("That brings us to the end of the interview.")).toBe("shared");
+    expect(kindOf("Thank you, Ana.")).toBe("private");
+    expect(kindOf("Mm-hm, so the ledger work took about five months.")).toBe("private");
+    expect(sharedChars).toBeGreaterThan(shared / 2);
   });
 
   it("measures both text backends and prints the report when COST_REPORT=1", async () => {

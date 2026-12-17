@@ -3,6 +3,8 @@ import type { Guide } from "@/lib/guide/schema";
 import type { Job, Turn } from "@/lib/db/schema";
 import type { ChatMessage } from "@/lib/llm";
 import type { StageRef } from "@/lib/stages/guide";
+import { squashSentence } from "@/lib/voice/sentence";
+import { createSentenceSplitter } from "@/lib/voice/speaker";
 import type { Action, Directive, InterviewState, Step } from "./state";
 
 export const INTERVIEWER_NAME = "Anna";
@@ -55,6 +57,31 @@ export type StagePrompt = { ref: StageRef; continuity?: string | null };
 /** The few words that bring the candidate back to the guide's question after a side answer. Rotated so the seam is not the same every time. */
 export const ANSWER_BRIDGES = ["Coming back to my question:", "Back to where we were:", "Picking up where we left off:", "To pick that up again:"] as const;
 export const answerBridge = (n: number) => ANSWER_BRIDGES[Math.abs(n) % ANSWER_BRIDGES.length]!;
+
+/**
+ * The sentences every candidate of this job hears word for word: the guide's questions (also after a bridge phrase) and the
+ * goodbye without the sentence that carries the name. Decided by the words, not by who wrote them, so model text that
+ * merely repeats a question is the same audio too. Split the way the turn stream splits its sentences.
+ */
+export function sharedSentences(guide: Guide, firstName: string, agency: string, stage?: StageRef | null): Set<string> {
+  const out = new Set<string>();
+  const add = (text: string, keep: (sentence: string) => boolean = () => true) => {
+    const splitter = createSentenceSplitter((s) => {
+      const sentence = squashSentence(s);
+      if (keep(sentence)) out.add(sentence);
+    });
+    splitter.push(`${text} `);
+    splitter.flush();
+  };
+  for (const round of guide.rounds) {
+    for (const question of round.questions) {
+      add(question);
+      for (const bridge of ANSWER_BRIDGES) add(`${bridge} ${question}`);
+    }
+  }
+  add(closingLine(firstName, agency, stage), (s) => firstName.trim() !== "" && !s.includes(firstName));
+  return out;
+}
 
 export function stepTail(step: Step, action: Action = "stay", n = 0): string | null {
   switch (step.kind) {

@@ -3,6 +3,7 @@ import path from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { ComingUpList } from "@/components/dashboard/coming-up";
 import { AvailabilityNote } from "@/components/jobs/availability-note";
 import { CalendarPersonLine } from "@/components/jobs/calendar-person-line";
 import { toLocalInputValue } from "@/components/jobs/invite-batch";
@@ -58,9 +59,11 @@ describe("where it is wired", () => {
   });
 
   it("links to the list from the dashboard home, only when something is scheduled", () => {
-    const src = read("src/app/dashboard/page.tsx");
-    expect(src).toContain("/dashboard/interviews");
-    expect(src).toMatch(/comingUp > 0/);
+    const empty = { scheduled: [], scheduledTotal: 0, today: 0, expiring: [], expiringTotal: 0 };
+    const now = Date.now();
+    expect(html(h(ComingUpList, { data: empty, allScheduled: 0, now }))).not.toContain('href="/dashboard/interviews"');
+    expect(html(h(ComingUpList, { data: empty, allScheduled: 2, now }))).toContain('href="/dashboard/interviews"');
+    expect(read("src/app/dashboard/page.tsx")).toMatch(/allScheduled=\{/);
   });
 
   it("guards the Lark routes with the recruiter session in the proxy and in the handlers", () => {

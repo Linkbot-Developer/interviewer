@@ -50,7 +50,7 @@ test("J1 recruiter logs in, creates, edits, drafts and publishes a job", async (
 
   // Right one accepted.
   await login(page);
-  await expect(page.getByRole("heading", { name: "Jobs", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true, level: 1 })).toBeVisible();
 
   // Create the job.
   const jobId = await createJob(page, JOB_TITLE);
@@ -73,7 +73,7 @@ test("J1 recruiter logs in, creates, edits, drafts and publishes a job", async (
   await openScoredRound(page); // w5: weights are inside "Scoring"
   await expect(page.getByLabel(/^Weight of /).first()).toHaveValue("1");
   await page.goto("/dashboard");
-  await expect(page.getByRole("listitem").filter({ hasText: JOB_TITLE }).first()).toContainText("Draft");
+  await expect(page.getByRole("row").filter({ hasText: JOB_TITLE }).first()).toContainText("Draft");
 
   // Publish.
   await page.goto(`/dashboard/jobs/${jobId}`);

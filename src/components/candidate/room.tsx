@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mountAvatar, type AvatarProvider } from "@/lib/avatar";
-import { Icon, type IconName } from "@/components/ui/icon";
 import { formatClock } from "@/lib/format";
 import type { PublicState } from "@/lib/interview/state";
 import { SpeechQueue, createSentenceSplitter } from "@/lib/voice/speaker";
@@ -10,12 +9,13 @@ import { InterviewRecorder, warnOnLeave } from "@/lib/recording/recorder";
 import { rms } from "@/lib/voice/audio";
 import { AdaptiveStt, ServerStt, WebSpeechStt, browserSttAvailable, endOfSpeechMs, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
 import { WithdrawButton } from "./flow";
+import { Captions, EndConfirm, EndControl, MicMeter, RoomIcon, RoomToggle, SelfView, StatusPill } from "./room-parts";
+import { avatarState, roomView, speakingMoment, withHeard, withText, withVoiced, type Moment, type Phase } from "./room-view";
 import { shortcutLabel } from "./session-keys";
 import { platformLine } from "./stage-map";
 import type { CandidateConfig, JoinResult } from "./types";
 import * as W from "./wording";
 
-type Phase = "connecting" | "speaking" | "listening" | "thinking" | "ended";
 type TurnBody = { kind: "answer"; text: string; durationMs?: number; source: "voice"; replyTo?: number; receipt?: string } | { kind: "continue" };
 type StateResponse = { status: string; endedReason: string | null; state: PublicState; demo: boolean; turns: { seq: number; role: "interviewer" | "candidate"; text: string }[] };
 
@@ -95,9 +95,8 @@ export function MeetingRoom({
 function Room({ config, session, brand, onEnded }: { config: CandidateConfig; session: JoinResult; brand: React.ReactNode; onEnded: (reason: string | null) => void }) {
   const hasCamera = session.stream.getVideoTracks().length > 0;
 
-  const [phase, setPhase] = useState<Phase>("connecting");
-  const [caption, setCaption] = useState("");
-  const [heard, setHeard] = useState("");
+  // One value for where the conversation is and the words that belong to it (room-view.ts). Entering a phase replaces it whole.
+  const [moment, setMoment] = useState<Moment>({ phase: "connecting" });
   const [pub, setPub] = useState<PublicState | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -109,11 +108,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const [notice, setNotice] = useState<string | null>(null);
   const demo = !config.caps.ai;
   const [confirmEnd, setConfirmEnd] = useState(false);
-  // Complete interviewer replies, for screen readers. Visible captions update too often to announce.
-  const [spoken, setSpoken] = useState("");
+  // The last complete reply: the question the candidate is answering. A listening phase keeps it for screen readers, and on screen when the sound is off.
+  const replyRef = useRef("");
 
   const tileRef = useRef<HTMLDivElement>(null);
-  const selfRef = useRef<HTMLVideoElement>(null);
   const avatarRef = useRef<AvatarProvider | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
   const queueRef = useRef<SpeechQueue | null>(null);
@@ -133,10 +131,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
 
-  const go = useCallback((next: Phase) => {
-    live.current.phase = next;
-    setPhase(next);
-    avatarRef.current?.setState(next === "connecting" || next === "ended" ? "idle" : next);
+  const enter = useCallback((next: Moment) => {
+    live.current.phase = next.phase;
+    setMoment(next);
+    avatarRef.current?.setState(avatarState(next.phase));
   }, []);
 
   const clearSilence = () => {
@@ -160,28 +158,29 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     setRecording(false);
     session.stream.getTracks().forEach((t) => t.stop());
     void (saving ?? Promise.resolve()).finally(() => session.audioContext.close().catch(() => {}));
-    go("ended");
+    enter({ phase: "ended" });
     onEndedRef.current(reason);
-  }, [go, session]);
+  }, [enter, session]);
 
   // The candidate cannot be heard: stop listening, and note no silence, until a reload brings the voice back.
+  // Stopping drops the words not yet sent, so they leave the screen too.
   const block = useCallback((why: Blocked) => {
     live.current.blocked = true;
     setBlocked(why);
     sttRef.current?.stop();
+    setMoment((m) => withHeard(m, ""));
     clearSilence();
   }, []);
 
   const listen = useCallback(() => {
-    go("listening");
-    setHeard("");
+    enter({ phase: "listening", heard: "", question: replyRef.current });
     clearSilence();
     if (live.current.blocked) return;
     // A candidate with extra time gets the same share more before a silence is noted.
     const silenceMs = (LONG_SILENCE_MS * config.timeFactor) / 100;
     silenceTimer.current = setTimeout(() => report("long_silence", `no answer for ${Math.round(silenceMs / 1000)}s after the question`), silenceMs);
     if (!live.current.muted) sttRef.current?.start();
-  }, [go, config.timeFactor]);
+  }, [enter, config.timeFactor]);
 
   const syncClock = (state: PublicState) => {
     anchor.current = { serverMs: state.elapsedMs, at: Date.now() };
@@ -255,9 +254,8 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     };
     clearSilence();
     sttRef.current?.stop();
-    setHeard("");
     setNotice(null);
-    go("thinking");
+    enter({ phase: "thinking" });
     if (body.kind === "answer" && body.replyTo === undefined) body = { ...body, replyTo: questionSeq.current };
     pendingRef.current = body;
 
@@ -311,8 +309,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
 
     // The server has the answer now; if the stream breaks, ask it to continue instead of resending.
     pendingRef.current = { kind: "continue" };
-    setCaption("");
-    go("speaking");
+    enter(speakingMoment());
     let streamed = "";
     const queue = queueRef.current!;
     // Sentences are spoken from the server's signed "s" events, which arrive while the reply streams. Only if a reply
@@ -340,8 +337,9 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
             queue.enqueue(event.v, event.sig ? { seq: event.q, n: event.n, sig: event.sig } : undefined);
           } else if (event.t === "d") {
             streamed += event.v;
-            // With sound on, captions follow the voice; with sound off they follow the text.
-            if (!live.current.soundOn) setCaption(streamed);
+            // Kept even with the sound on: turning it off mid-reply shows the text received so far.
+            const text = streamed;
+            setMoment((m) => withText(m, text));
           } else if (event.t === "end") {
             end = event;
           } else {
@@ -363,11 +361,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     pendingRef.current = null;
     syncClock(end.state);
     questionSeq.current = end.seq;
-    setSpoken(streamed);
+    replyRef.current = streamed;
+    setMoment((m) => withText(m, streamed, true));
     if (live.current.soundOn) await queue.drained();
     if (stale()) return;
-    // With the sound off, from the start or turned off while Anna spoke, the caption is the whole reply, not the part that was spoken.
-    if (!live.current.soundOn) setCaption(streamed);
     live.current.busy = false;
     if (live.current.ended || live.current.offline) return;
     if (end.state.done) {
@@ -376,7 +373,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       return finish("completed");
     }
     listen();
-  }, [finish, go, goOffline, listen]);
+  }, [finish, enter, goOffline, listen]);
 
   resumeRef.current = useCallback(async () => {
     let data: StateResponse;
@@ -407,7 +404,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       serverTts: config.caps.serverTts,
       lang: config.language,
       soundOn: () => state.soundOn,
-      onSentenceStart: (text) => state.soundOn && setCaption((c) => (c && !c.endsWith(text) ? `${c} ${text}` : text)),
+      onSentenceStart: (text) => setMoment((m) => withVoiced(m, text)),
       record: () => recorderRef.current,
     });
     // Recorded interview: camera and both voices, from the moment the room opens.
@@ -418,13 +415,14 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     window.addEventListener("beforeunload", warnOnLeave);
 
     const handlers = {
-      onInterim: (text: string) => setHeard(text),
+      onInterim: (text: string) => setMoment((m) => withHeard(m, text)),
       onSpeechStart: clearSilence,
       // The pause that ended the answer is the whole signal, as in a conversation: the answer goes to Anna at once.
       onFinal: (text: string, durationMs: number, receipt?: string) => void runTurn({ kind: "answer", text, durationMs, source: "voice", receipt }),
       // A failed recording or transcription keeps the candidate on the microphone: say so, then listen again.
       onRetry: (message: string) => {
         setNotice(message);
+        setMoment((m) => withHeard(m, ""));
         setTimeout(() => {
           if (live.current.phase === "listening" && !live.current.blocked && !live.current.muted) sttRef.current?.start();
         }, 1500);
@@ -446,7 +444,6 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       sttRef.current = new AdaptiveStt((onUnusable) => new WebSpeechStt(config.language, handlers, { level: probe, onUnusable, pauseMs }), server);
     } else if (server) sttRef.current = server();
     else block("recognition");
-    if (selfRef.current) selfRef.current.srcObject = stream;
     const videoTrack = stream.getVideoTracks()[0];
     const onCameraEnded = () => {
       setCameraOn(false);
@@ -583,8 +580,11 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     live.current.muted = next;
     setMuted(next);
     session.stream.getAudioTracks().forEach((t) => (t.enabled = !next));
-    if (next) sttRef.current?.stop();
-    else if (live.current.phase === "listening" && !live.current.blocked) sttRef.current?.start();
+    // Stopping the recogniser drops the words not yet sent, so they leave the screen too.
+    if (next) {
+      sttRef.current?.stop();
+      setMoment((m) => withHeard(m, ""));
+    } else if (live.current.phase === "listening" && !live.current.blocked) sttRef.current?.start();
   };
   const toggleCamera = () => {
     const next = !cameraOn;
@@ -613,23 +613,14 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const total = pub?.totalMs ?? config.lengthMinutes * 60_000;
   const partCount = rounds.length || config.roundCount;
   const partTitle = rounds[roundIndex]?.title;
-  const status =
-    phase === "connecting"
-      ? "Connecting…"
-      : phase === "thinking"
-        ? "Anna is thinking…"
-        : phase === "speaking"
-          ? "Anna is speaking"
-          : blocked
-            ? "Anna cannot hear you."
-            : muted
-              ? "You are muted. Press Unmute to answer."
-              : "Your turn. Anna is listening.";
-  // The state is a word and an icon, never colour alone: connecting and thinking wait, speaking is the speaker, your turn is the mic.
-  const stateIcon: IconName = phase === "connecting" || phase === "thinking" ? "clock" : phase === "speaking" ? "vol" : "mic";
+  const view = roomView(moment, { muted, blocked: blocked !== null, soundOn });
   // The microphone alert is the one thing on screen when it shows, so a notice line waits behind it.
-  const micAlert = phase === "connecting" ? null : blocked;
-  const listening = phase === "listening" && !muted && !blocked;
+  const micAlert = moment.phase === "connecting" ? null : blocked;
+  const speaking = moment.phase === "speaking";
+  const keepGoing = () => {
+    setConfirmEnd(false);
+    requestAnimationFrame(() => endButton.current?.focus());
+  };
 
   return (
     <div className="flex min-h-dvh flex-col bg-room text-room-ink">
@@ -643,145 +634,111 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
           </div>
         </div>
       )}
-      {/* One row: who is asking on the left, how far along on the right (Part N of M, then the clock). The segment bar is the same fact, drawn. */}
-      <header inert={offline} className="px-4 pt-3 pb-2 sm:px-6 [@media(max-height:420px)]:py-1">
-        <div className="flex items-center gap-x-4">
+      {/* Top, small: the agency, recording, the clock; then how far along (Part N of M), drawn once more as a segment bar. */}
+      <header inert={offline} className="px-4 pt-3 sm:px-6 [@media(max-height:420px)]:pt-1">
+        <div className="mx-auto flex max-w-6xl items-center gap-3">
           <div className="min-w-0 flex-1">{brand}</div>
           {recording && (
-            <p className="text-caption flex shrink-0 items-center gap-2 text-room-ink-2">
-              <span aria-hidden className="size-2 rounded-full bg-room-warn" />
+            <p className="text-caption flex shrink-0 items-center gap-2 rounded-pill bg-room-quiet px-3 py-1 font-medium">
+              <span aria-hidden className="size-2 rounded-full bg-room-rec motion-safe:animate-pulse" />
               {W.RECORDING_ON}
             </p>
           )}
-          <p className="text-caption shrink-0 text-room-ink-2">
-            Part {roundIndex + 1} of {partCount}
-            {partTitle ? <span className="hidden sm:inline">: {partTitle}</span> : null}
-          </p>
-          <span className="num text-caption shrink-0 whitespace-nowrap text-room-ink-2">
+          <span className="num text-caption shrink-0 rounded-pill bg-room-quiet px-3 py-1 whitespace-nowrap text-room-ink-2">
             <span className="sr-only">Time used: </span>
             <span className="text-room-ink">{formatClock(elapsed)}</span> <span aria-hidden>/</span>
             <span className="sr-only"> of </span> {formatClock(total)}
           </span>
         </div>
-        {demo && <p className="text-caption mt-1 text-room-warn [@media(max-height:420px)]:hidden">Demonstration, scripted interviewer</p>}
-        <ol className="mt-2 flex items-center gap-1 [@media(max-height:420px)]:hidden" aria-label="Interview parts">
-          {(rounds.length ? rounds : Array.from({ length: config.roundCount }, () => ({ title: "" }))).map((r, i) => (
-            <li key={i} className="min-w-0 flex-1" aria-current={i === roundIndex ? "step" : undefined}>
-              <span className="sr-only">
-                Part {i + 1}
-                {r.title ? `: ${r.title}` : ""}, {i < roundIndex ? "done" : i === roundIndex ? "current" : "not yet"}
-              </span>
-              <div aria-hidden className={`h-1 rounded-full ${i < roundIndex ? "bg-room-ink-2" : i === roundIndex ? "bg-accent-on-dark" : "bg-room-quiet"}`} />
-            </li>
-          ))}
-        </ol>
+        <div className="mx-auto mt-2 flex max-w-6xl items-center gap-3 [@media(max-height:420px)]:mt-1">
+          <p className="text-caption min-w-0 truncate text-room-ink-2">
+            Part {roundIndex + 1} of {partCount}
+            {partTitle ? <span className="hidden sm:inline">: {partTitle}</span> : null}
+          </p>
+          <ol className="flex min-w-24 flex-1 items-center gap-1" aria-label="Interview parts">
+            {(rounds.length ? rounds : Array.from({ length: config.roundCount }, () => ({ title: "" }))).map((r, i) => (
+              <li key={i} className="min-w-0 flex-1" aria-current={i === roundIndex ? "step" : undefined}>
+                <span className="sr-only">
+                  Part {i + 1}
+                  {r.title ? `: ${r.title}` : ""}, {i < roundIndex ? "done" : i === roundIndex ? "current" : "not yet"}
+                </span>
+                <div aria-hidden className={`h-1 rounded-full ${i < roundIndex ? "bg-room-ink-2" : i === roundIndex ? "bg-accent-on-dark" : "bg-room-quiet"}`} />
+              </li>
+            ))}
+          </ol>
+        </div>
+        {demo && <p className="text-caption mx-auto mt-1 max-w-6xl text-room-warn [@media(max-height:420px)]:hidden">Demonstration, scripted interviewer</p>}
       </header>
 
-      <main className="contents" inert={offline}>
-      <h1 ref={headingRef} tabIndex={-1} className="sr-only">Interview with Anna, the AI interviewer, for {config.jobTitle}</h1>
-      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 py-2 sm:px-6 lg:flex-row [@media(max-height:420px)]:py-0">
-        {/* The one focal point: the interviewer. The tile contract is unchanged (tileRef, overflow-hidden, min-h-0); only its corners, ring and label changed. */}
-        <section className={`relative min-h-0 flex-1 overflow-hidden rounded-card bg-room-tile ring-2 transition-shadow motion-reduce:transition-none ${phase === "speaking" ? "ring-accent-on-dark" : "ring-transparent"}`} aria-label="Interviewer video">
-          <div ref={tileRef} className="absolute inset-0" />
-          <div className="text-caption absolute bottom-2 left-2 flex items-center gap-2 rounded-control bg-room/80 px-2 py-1 font-medium">
-            <span className={`size-2 rounded-full ${phase === "speaking" ? "bg-room-ink" : "bg-room-edge"}`} aria-hidden />
-            Anna · AI interviewer
-          </div>
+      <main className="flex min-h-0 flex-1 flex-col" inert={offline}>
+        <h1 ref={headingRef} tabIndex={-1} className="sr-only">Interview with Anna, the AI interviewer, for {config.jobTitle}</h1>
+        {/* The interviewer is the one focal point; the candidate is the small tile in its corner. The tile contract is unchanged:
+            tileRef fills a relative, overflow-hidden, min-h-0 box. */}
+        <div className="flex min-h-48 flex-1 px-3 pt-3 sm:px-6 sm:pt-4 [@media(max-height:420px)]:min-h-32 [@media(max-height:420px)]:pt-1">
+          <section aria-label="Interviewer video" className={`relative mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-hidden rounded-card bg-room-tile ring-2 transition-shadow duration-200 ease-out ${speaking ? "ring-accent-on-dark" : "ring-transparent"}`}>
+            <div ref={tileRef} className="absolute inset-0" />
+            <div className="text-caption absolute bottom-3 left-3 flex items-center gap-2 rounded-pill bg-room/80 px-3 py-1 font-medium">
+              <span className={`size-2 rounded-full ${speaking ? "bg-accent-on-dark" : "bg-room-edge"}`} aria-hidden />
+              Anna · AI interviewer
+            </div>
+            {/* Lit while it is the candidate's turn and the microphone is open, as the interviewer's ring is while she speaks. */}
+            <div className={`absolute right-3 bottom-3 aspect-[3/4] w-24 overflow-hidden rounded-control bg-room-quiet ring-2 transition-shadow duration-200 ease-out sm:aspect-video sm:w-44 lg:w-56 ${view.meter ? "ring-room-ink/80" : "ring-room/70"}`}>
+              <SelfView stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} />
+            </div>
+          </section>
+        </div>
 
-          <div className="absolute top-2 right-2 aspect-video w-28 overflow-hidden rounded-control bg-room/70 ring-1 ring-room-edge sm:w-40 lg:hidden">
-            <SelfView videoRef={null} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} listening={listening} compact />
+        {/* Whose turn it is, then only the words of this turn: Anna's while she speaks, yours while you answer, nothing while she thinks. */}
+        <section aria-label="Live captions" className="px-4 pt-4 sm:px-6 [@media(max-height:420px)]:pt-1">
+          <div className="mx-auto flex max-w-3xl flex-col items-center">
+            <StatusPill status={view.status}>{view.meter && <MicMeter stream={session.stream} audioContext={session.audioContext} />}</StatusPill>
+            <Captions view={view} lang={config.language} />
+            {/* Screen readers get each complete reply once, not every caption update. */}
+            <p className="sr-only" aria-live="polite" lang={config.language}>
+              {view.announce}
+            </p>
           </div>
+          {notice && !micAlert && (
+            <p className="mx-auto mt-3 max-w-3xl rounded-control bg-room-warn/10 px-4 py-3 text-center text-room-warn" role="status">
+              {notice}
+            </p>
+          )}
         </section>
 
-        <aside className="hidden w-72 shrink-0 flex-col gap-3 lg:flex xl:w-80">
-          <div className="relative aspect-video overflow-hidden rounded-card bg-room-tile">
-            <SelfView videoRef={selfRef} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} listening={listening} />
+        {micAlert && (
+          <div role="alert" className="mx-auto mt-3 w-full max-w-3xl px-4 sm:px-6">
+            <div className="flex gap-3 rounded-card bg-room-warn/10 px-4 py-3 text-room-warn ring-1 ring-room-warn/40">
+              <RoomIcon name="alert" />
+              <div>
+                <p className="text-callout">{BLOCKED[micAlert].title}</p>
+                <p className="mt-1">This interview is answered by voice only. {BLOCKED[micAlert].fix} If that does not work, contact {config.privacyContact ?? `the recruiter at ${config.agencyName}`} to ask for a different way to take part.</p>
+                <button type="button" className="ui-btn mt-3 contrast-more:border-room-edge" onClick={() => window.location.reload()}>
+                  Reload and try again
+                </button>
+              </div>
+            </div>
           </div>
-        </aside>
-
-      </div>
-
-      {/* Under the interviewer: one state line (icon and word), the question large, then at most one row of actions. */}
-      <section className="px-4 sm:px-6" aria-label="Live captions">
-        <div className="mx-auto max-w-4xl">
-          <p className="text-callout flex items-center gap-2" role="status">
-            <Icon name={stateIcon} size={20} />
-            {status}
-          </p>
-          {/* The question is capped so the tile keeps at least ~160px: 80px under 700px tall (3 lines), 56px under 420px tall (2 lines); longer text scrolls inside. */}
-          <p className="text-title3 ui-scroll-cue mt-2 max-h-32 min-h-12 overflow-y-auto font-medium [@media(max-height:700px)]:max-h-20 [@media(max-height:420px)]:mt-1 [@media(max-height:420px)]:min-h-0 [@media(max-height:420px)]:max-h-14" lang={config.language} tabIndex={0} role="group" aria-label="Caption text">
-            {phase === "listening" && heard ? <><span className="text-room-ink-2" lang="en">You: </span>{heard}</> : caption ? <><span className="text-room-ink-2" lang="en">Anna: </span>{caption}</> : <span className="text-room-ink-2" lang="en">Captions appear here.</span>}
-          </p>
-          {/* Screen readers get each complete reply once, not every caption update. */}
-          <p className="sr-only" aria-live="polite" lang={config.language}>{spoken}</p>
-        </div>
-        {notice && !micAlert && <p className="mx-auto mt-3 max-w-4xl rounded-control bg-room-warn/10 px-4 py-3 text-room-warn" role="status">{notice}</p>}
-      </section>
-
-      {micAlert && (
-        <div role="alert" className="mx-auto mt-3 w-full max-w-4xl px-4 sm:px-6">
-          <div className="rounded-card bg-room-warn/10 px-4 py-3 text-room-warn">
-            <p className="text-callout">{BLOCKED[micAlert].title}</p>
-            <p className="mt-1">This interview is answered by voice only. {BLOCKED[micAlert].fix} If that does not work, contact {config.privacyContact ?? `the recruiter at ${config.agencyName}`} to ask for a different way to take part.</p>
-            <button type="button" className="ui-btn mt-3 contrast-more:border-room-edge" onClick={() => window.location.reload()}>Reload and try again</button>
-          </div>
-        </div>
-      )}
+        )}
       </main>
 
-      {/* One calm row: the controls for your microphone, camera and sound, grouped on the left; End, quiet, on the right. */}
-      <footer inert={offline} className="mt-3 flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6 [@media(max-height:420px)]:mt-1 [@media(max-height:420px)]:py-1">
-        <div role="group" aria-label="Room controls" className="flex flex-wrap items-center gap-2">
-          <RoomButton onClick={toggleMute} icon="mic" label={muted ? "Unmute" : "Mute"} />
-          {hasCamera && <RoomButton onClick={toggleCamera} icon="cam" label={cameraOn ? "Turn camera off" : "Turn camera on"} />}
-          <RoomButton onClick={toggleSound} icon="vol" label={soundOn ? "Turn sound off" : "Turn sound on"} />
-        </div>
-        {confirmEnd ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-card bg-room-tile p-4" role="group" aria-label="End the interview" aria-describedby="end-consequence">
-            <p id="end-consequence" className="max-w-prose text-center">{W.END_DIALOG}</p>
-            <span className="flex flex-wrap items-center justify-center gap-2">
-              <button type="button" className="ui-btn contrast-more:border-room-edge" autoFocus onClick={() => { setConfirmEnd(false); requestAnimationFrame(() => endButton.current?.focus()); }}>Keep going</button>
-              <button type="button" className="ui-btn ui-btn-danger" onClick={endInterview}>End interview now</button>
-            </span>
+      {/* The call controls, centred: your microphone, camera and sound, then End, set apart and red. */}
+      <footer inert={offline} className="relative px-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6 [@media(max-height:420px)]:pt-1 [@media(max-height:420px)]:pb-1">
+        {confirmEnd && (
+          <EndConfirm onKeepGoing={keepGoing} onEnd={endInterview}>
             <WithdrawButton dark stages={Boolean(config.stage)} token={config.token} platformLine={platformLine(config)} onDone={() => finish("withdrawn")} />
-          </div>
-        ) : (
-          <button ref={endButton} type="button" className="ui-btn ui-btn-quiet ml-auto contrast-more:border-room-edge" onClick={() => setConfirmEnd(true)}>End</button>
+          </EndConfirm>
         )}
+        <div className="flex items-start justify-center gap-2 sm:gap-4">
+          <div role="group" aria-label="Room controls" className="flex items-start gap-2 sm:gap-4">
+            <RoomToggle kind="mic" pressed={muted} onClick={toggleMute} />
+            {hasCamera && <RoomToggle kind="camera" pressed={!cameraOn} onClick={toggleCamera} />}
+            <RoomToggle kind="sound" pressed={!soundOn} onClick={toggleSound} />
+          </div>
+          {/* Centred on the round faces: 32px tall, 8px down a 48px face, 12px down a 56px one. */}
+          <span aria-hidden className="mx-1 mt-2 h-8 w-px bg-room-quiet sm:mx-2 sm:mt-3" />
+          <EndControl open={confirmEnd} onClick={() => (confirmEnd ? keepGoing() : setConfirmEnd(true))} buttonRef={endButton} />
+        </div>
       </footer>
     </div>
-  );
-}
-
-// A toggle that says what pressing it does ("Mute" / "Unmute", "Turn camera off" / "Turn camera on"). The label changes inside this
-// one button element, and there is no aria-pressed: a changing name plus a pressed state is read twice. Use one or the other.
-function RoomButton({ onClick, label, icon }: { onClick: () => void; label: string; icon: IconName }) {
-  return (
-    <button type="button" onClick={onClick} className="ui-btn contrast-more:border-room-edge">
-      <Icon name={icon} size={16} />
-      {label}
-    </button>
-  );
-}
-
-function SelfView({ videoRef, stream, cameraOn, name, muted, listening, compact }: { videoRef: React.RefObject<HTMLVideoElement | null> | null; stream: MediaStream; cameraOn: boolean; name: string; muted: boolean; listening: boolean; compact?: boolean }) {
-  const own = useRef<HTMLVideoElement>(null);
-  const ref = videoRef ?? own;
-  useEffect(() => {
-    if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
-  }, [ref, stream]);
-  return (
-    <>
-      <video ref={ref} autoPlay playsInline muted className={`size-full -scale-x-100 object-cover ${cameraOn ? "" : "hidden"}`} />
-      {!cameraOn && (
-        <div className="absolute inset-0 grid place-items-center">
-          <span className={`grid place-items-center rounded-full bg-room-quiet font-semibold ${compact ? "text-caption size-8" : "text-title3 size-16"}`}>{name.slice(0, 1).toUpperCase()}</span>
-        </div>
-      )}
-      <div className="text-caption absolute bottom-1 left-1 flex items-center gap-1 rounded-control bg-room/80 px-2 py-1 font-medium">
-        <span className={`size-2 rounded-full ${muted ? "bg-room-warn" : listening ? "bg-room-ink" : "bg-room-edge"}`} aria-hidden />
-        You{muted ? " · muted" : ""}
-      </div>
-    </>
   );
 }

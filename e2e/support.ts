@@ -182,7 +182,9 @@ export const captionOf = (page: Page): Locator => page.getByLabel("Live captions
  * browser's speech, which has no voice to play.
  */
 export async function soundOff(page: Page) {
-  await page.getByRole("button", { name: "Turn sound off" }).click();
+  const sound = page.getByRole("button", { name: "Sound off" });
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
 }
 
 /** Lobby: tick consent, turn on the fake camera and microphone, join, sound off. Ends in the meeting room. */

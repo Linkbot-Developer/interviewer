@@ -36,7 +36,7 @@ test("device step with working devices, then the voice-mode room controls", asyn
   await page.waitForTimeout(1500);
   notes.voiceRoom = {
     footerButtons: await page.evaluate(() => [...document.querySelectorAll("footer button")].map((b) => `${b.textContent} | aria-pressed=${b.getAttribute("aria-pressed")}`)),
-    hasSoundOffControl: (await page.getByRole("button", { name: /Turn sound (off|on)/ }).count()) > 0,
+    hasSoundOffControl: (await page.getByRole("button", { name: "Sound off" }).count()) > 0,
     status: await page.locator("[role=status]").first().textContent(),
     notice: await page.locator("section[aria-label='Live captions'] + p, [role=status].bg-amber-300\\/10").allTextContents(),
     selfViewVideo: await page.evaluate(() => [...document.querySelectorAll("video")].map((v) => ({ muted: v.muted, hasTrack: !!v.querySelector("track"), hidden: getComputedStyle(v).display === "none" }))),

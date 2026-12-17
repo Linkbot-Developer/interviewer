@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageShell } from "@/components/ui/page-shell";
-import { Section, Sheet } from "@/components/ui/sheet";
+import { Disclosure, Section, Sheet } from "@/components/ui/sheet";
 import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { jobs } from "@/lib/db/schema";
@@ -58,6 +58,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     toReview: toReviewByJob.get(j.id) ?? 0,
   }));
 
+  // Archived jobs are closed to new candidates; they stay reachable, one level down.
+  const archivedIds = new Set(allJobs.filter((j) => j.archivedAt).map((j) => j.id));
+  const liveJobs = stats.filter((s) => !archivedIds.has(s.id));
+  const archivedJobs = stats.filter((s) => archivedIds.has(s.id));
+
   // One list for everything that needs a person. The heading's count is the ready-to-review interviews only;
   // second ratings, transcripts to import and interrupted interviews are rows after them, not part of the count.
   const comingUp = (await upcomingInterviews(db, { limit: 100 })).length;
@@ -95,7 +100,16 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               Add a job title and description. You get an interview guide to edit, then private links to send to candidates.
             </EmptyState>
           ) : (
-            <JobList jobs={stats} />
+            <>
+              {liveJobs.length > 0 ? <JobList jobs={liveJobs} /> : <p className="text-body text-ink-2">Every job is archived.</p>}
+              {archivedJobs.length > 0 && (
+                <div className="mt-4">
+                  <Disclosure summary={<span className="text-callout">Archived jobs</span>} meta={<span className="num">{archivedJobs.length}</span>}>
+                    <JobList jobs={archivedJobs} />
+                  </Disclosure>
+                </div>
+              )}
+            </>
           )}
         </Section>
         </Sheet>

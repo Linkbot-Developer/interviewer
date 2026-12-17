@@ -7,7 +7,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
 import { requireRecruiter } from "@/lib/auth";
-import { LANGUAGES, LENGTHS, LOGO_MAX_BYTES, LOGO_TYPES, SENIORITIES, normalizeHex } from "@/lib/branding";
+import { LOGO_MAX_BYTES, LOGO_TYPES, normalizeHex } from "@/lib/branding";
+import { jobInput } from "@/lib/job-input";
 import { getDb } from "@/lib/db";
 import { applications, candidates, jobs, reports, settings } from "@/lib/db/schema";
 import { appUrl, interviewsEnabled, inviteTtlDays, isProduction } from "@/lib/env";
@@ -34,14 +35,6 @@ import { importStageBlock, isMultiStage, regenerableSql, sessionUsableSql, stage
 const DAY = 24 * 60 * 60 * 1000;
 
 // ---------- jobs and guides ----------
-
-const jobInput = z.object({
-  title: z.string().trim().min(2, "Enter a job title").max(120),
-  description: z.string().trim().min(30, "Paste the job description (at least a few sentences)").max(20000),
-  seniority: z.enum(SENIORITIES),
-  lengthMinutes: z.coerce.number().refine((n) => (LENGTHS as readonly number[]).includes(n), "Pick 15, 30 or 45 minutes"),
-  language: z.enum(LANGUAGES.map((l) => l.code) as [string, ...string[]]),
-});
 
 export async function createJob(_prev: { error: string } | null, formData: FormData): Promise<{ error: string }> {
   const who = await requireRecruiter();
@@ -153,6 +146,7 @@ export async function createInviteAction(jobId: string, input: { name: string; e
   const db = await getDb();
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId));
   if (!job || job.status !== "published") return { ok: false, error: "Publish the interview guide before inviting candidates." };
+  if (job.archivedAt) return { ok: false, error: "This job is archived. Restore it to invite candidates." };
   if (!interviewsEnabled()) return { ok: false, error: "No AI model is configured, so interviews are switched off. Set ANTHROPIC_API_KEY or AI_GATEWAY_API_KEY." };
   const base = await baseUrl();
   if (!base) return { ok: false, error: "Set APP_URL to this site's public address before creating links." };

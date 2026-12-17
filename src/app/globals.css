@@ -1128,6 +1128,7 @@ body:has(dialog[open]) {
     color: var(--color-ink);
     box-shadow: var(--shadow-float);
     overflow: hidden;
+    overflow: clip;
   }
   .ui-dialog[open] {
     display: flex;
@@ -1145,10 +1146,24 @@ body:has(dialog[open]) {
     padding: var(--space-5) var(--space-5) var(--space-4);
   }
   .ui-dialog-body {
+    position: relative;
     flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--space-2) var(--space-5) var(--space-5);
+  }
+  .ui-dialog-sticky {
+    position: sticky;
+    bottom: calc(-1 * var(--space-5));
+    z-index: 1;
+    margin: 0 calc(-1 * var(--space-5));
+    padding: var(--space-3) var(--space-5) var(--space-5);
+    background: var(--color-surface);
+    box-shadow: 0 -1px 0 var(--color-rule);
+  }
+  .ui-dialog-sticky:last-child {
+    margin-bottom: calc(-1 * var(--space-5));
   }
   /* A scrollable block on the dark room that shows, with a soft edge, that there is more above or below. The "local" layers
      cover the "scroll" shades at either end, so a shade appears only on the side that still has hidden text. */

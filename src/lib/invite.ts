@@ -60,6 +60,37 @@ export async function createInvite(
   return { candidate: candidate!, token, duplicateOf: duplicates.map((d) => d.id) };
 }
 
+/**
+ * The rows that are one person: every session of their application, or the one session when it has none. Their invite is
+ * unused only while none of them has started: once a candidate has spoken, their name and email are what they agreed under.
+ */
+const unusedPersonSql = (row: Pick<Candidate, "id" | "applicationId">) =>
+  and(
+    row.applicationId ? eq(candidates.applicationId, row.applicationId) : eq(candidates.id, row.id),
+    isNull(candidates.deletedAt),
+    sql`NOT EXISTS (SELECT 1 FROM candidates o WHERE (o.id = ${row.id} OR o.application_id = ${row.applicationId ?? ""}) AND (o.started_at IS NOT NULL OR o.token_consumed_at IS NOT NULL OR o.status <> 'invited'))`,
+  );
+/** A random hash nobody holds the token for: the link that was sent stops working. */
+const voidedTokenSql = sql`lower(hex(randomblob(32)))`;
+
+/**
+ * Renames an unused invite, on every session of the person, in one conditional write: a candidate who starts in between
+ * keeps the details they started with. `voidLink` kills the link that was sent (a new email needs a new link). Returns the
+ * rows changed; none when the person has started.
+ */
+export function editUnusedInvite(db: Db, row: Pick<Candidate, "id" | "applicationId">, change: { name: string; email: string; voidLink: boolean }) {
+  return db
+    .update(candidates)
+    .set({ name: change.name, email: change.email, tokenHash: change.voidLink ? voidedTokenSql : sql`${candidates.tokenHash}` })
+    .where(unusedPersonSql(row))
+    .returning({ id: candidates.id, stageIndex: candidates.stageIndex, cancelledAt: candidates.cancelledAt });
+}
+
+/** Kills every link of a person who has not started, in one conditional write, so nobody can start while their invite is withdrawn. */
+export function voidUnusedInvite(db: Db, row: Pick<Candidate, "id" | "applicationId">) {
+  return db.update(candidates).set({ tokenHash: voidedTokenSql }).where(unusedPersonSql(row)).returning({ id: candidates.id });
+}
+
 export async function findByToken(db: Db, token: string): Promise<Candidate | undefined> {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return undefined;
   const [row] = await db.select().from(candidates).where(eq(candidates.tokenHash, hashToken(token))).limit(1);

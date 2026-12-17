@@ -14,7 +14,7 @@ import type { Guide } from "@/lib/guide/schema";
 import type { PipelineRow, StageDef } from "@/lib/stages/types";
 
 vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn(), createJob: vi.fn() }));
-vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn() }));
+vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn(), updateInvitee: vi.fn(), withdrawInvite: vi.fn() }));
 vi.mock("@/app/dashboard/stages/actions", () => ({ inviteApplicant: vi.fn(), sendNextLink: vi.fn(), rescheduleStage: vi.fn(), saveJobStages: vi.fn() }));
 
 const ROOT = path.resolve(import.meta.dirname, "../..");

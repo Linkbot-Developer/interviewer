@@ -262,7 +262,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       )}
 
       {nothingYet && (
-        <NotStartedCard state={status === "completed" ? "invited" : status} meeting={meeting} madeAt={candidate.linkIssuedAt ?? candidate.createdAt} expiresAt={candidate.tokenExpiresAt} candidateId={id} />
+        <NotStartedCard state={status === "completed" ? "invited" : status} meeting={meeting} madeAt={candidate.linkIssuedAt ?? candidate.createdAt} expiresAt={candidate.tokenExpiresAt} candidateId={id} edit={(status === "invited" || status === "expired") && !candidate.startedAt && !candidate.cancelledAt ? { name: candidate.name, email: candidate.email } : undefined} />
       )}
 
       {meeting && candidate.meetingProvider && (

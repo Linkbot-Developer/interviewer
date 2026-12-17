@@ -209,7 +209,7 @@ export function AiInviteRows({
         </div>
       )}
 
-      <div>
+      <div className="ui-dialog-sticky">
         <Button variant="primary" loading={pending} disabled={Boolean(blocker)} describedBy={blocker ? "invite-why" : undefined} className="w-full sm:w-auto">
           {pending ? "Creating…" : rows.length > 1 ? `Create ${rows.length} links` : "Create link"}
         </Button>

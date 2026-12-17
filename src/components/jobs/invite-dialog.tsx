@@ -71,7 +71,7 @@ export function InviteDialog({
         Invite
       </Button>
       <DialogSheet open={open} onClose={requestClose} title="Invite candidates" description={description}>
-        <InvitePanel jobId={jobId} calendarLabel={calendarLabel} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} idempotencyKey={idempotencyKey} onUncopiedChange={onUncopiedChange} closeWarning={warn} />
+        <InvitePanel jobId={jobId} calendarLabel={calendarLabel} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} idempotencyKey={idempotencyKey} onUncopiedChange={onUncopiedChange} closeWarning={warn} onDone={requestClose} />
       </DialogSheet>
     </div>
   );

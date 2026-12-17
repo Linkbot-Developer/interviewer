@@ -91,6 +91,7 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
 
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId));
   if (!job || job.status !== "published") return fail("Publish the interview guide before inviting candidates.");
+  if (job.archivedAt) return fail("This job is archived. Restore it to invite candidates.");
 
   // A repeated submit with the same key is a no-op that names the same application (the link was shown the first time).
   if (key !== null) {

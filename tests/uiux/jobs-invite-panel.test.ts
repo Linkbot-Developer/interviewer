@@ -4,14 +4,13 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AdjustmentFields, TIME_OPTIONS, timeFactorLabel } from "@/components/jobs/adjustment-fields";
-import { AdjustInvite } from "@/components/jobs/adjust-invite";
 import { AiInviteRows } from "@/components/jobs/ai-invite-rows";
 import { CandidateList } from "@/components/jobs/candidate-list";
 import { HumanInviteForm } from "@/components/jobs/human-invite-form";
 import type { Candidate } from "@/lib/db/schema";
 
 vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn(), regenerateInviteAction: vi.fn(), reopenInterviewAction: vi.fn() }));
-vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn() }));
+vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn(), updateInvitee: vi.fn(), withdrawInvite: vi.fn() }));
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -38,21 +37,6 @@ describe("adjustment fields, as submitted to adjustInvite", () => {
   });
 });
 
-describe("Adjust on a candidate row", () => {
-  it("is closed until asked for, and its toggle is named for the person", () => {
-    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada Lovelace", timeFactor: 100 }));
-    expect(out).toContain('aria-label="Adjust Ada Lovelace&#x27;s interview"');
-    expect(out).toContain('aria-expanded="false"');
-    expect(out).not.toContain('name="candidateId"');
-  });
-
-  it("summarises what is already set, in words, beside the toggle", () => {
-    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada", timeFactor: 125 }));
-    expect(out).toContain("Extra time 25%");
-    noTyping(out);
-  });
-});
-
 describe("candidate list: no way to allow typing", () => {
   // An invite made before typed answers were retired: it may hold the old permission and a stored request to type.
   const old = {
@@ -67,7 +51,7 @@ describe("candidate list: no way to allow typing", () => {
     const out = list();
     expect(out).not.toMatch(/allow typed answers/i);
     expect(out).not.toContain("Typed answers allowed");
-    expect(out).toContain('aria-label="Adjust Ada Lovelace&#x27;s interview"');
+    expect(out).toContain('aria-label="Edit Ada Lovelace&#x27;s invite"');
   });
 
   it("still shows a request to type that was stored before, so the recruiter can get in touch", () => {
@@ -123,6 +107,6 @@ describe("form contract of the invite forms", () => {
     expect(read("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, kind: "ai"/);
     const human = read("src/components/jobs/human-invite-form.tsx");
     for (const key of ["kind: \"meeting\"", "meetingProvider", "meetingRef", "startsAt", "timeZone", "sendInvitation"]) expect(human).toContain(key);
-    expect(read("src/components/jobs/adjust-invite.tsx")).toContain('name="candidateId"');
+    expect(read("src/components/jobs/edit-invite.tsx")).toContain('name="candidateId"');
   });
 });

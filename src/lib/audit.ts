@@ -11,6 +11,9 @@ export type AuditAction =
   | "report_failed"
   | "audit_exported"
   | "job_archived"
+  | "job_restored"
+  | "job_updated"
+  | "job_deleted"
   | "candidate_data_exported"
   /** These three are no longer written now that typed answers are retired. Old rows keep them, so they keep a label and erasure still rewrites them. */
   | "adjustment_requested"
@@ -53,6 +56,8 @@ export type AuditAction =
   | "review_mode_changed"
   | "second_rating_saved"
   | "invite_adjusted"
+  | "invite_updated"
+  | "invite_withdrawn"
   | "recording_setting_changed"
   | "recording_viewed"
   | "recording_downloaded";

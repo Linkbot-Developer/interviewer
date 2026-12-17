@@ -1,3 +1,4 @@
+import { EditInvite } from "@/components/jobs/edit-invite";
 import { RegenerateLink } from "@/components/review/regenerate-link";
 import { Sheet } from "@/components/ui/sheet";
 import { formatDay } from "@/lib/format";
@@ -13,6 +14,7 @@ export function NotStartedCard({
   madeAt,
   expiresAt,
   candidateId,
+  edit,
 }: {
   /** "invited": link made and still valid. "expired": link ran out. "started": opened, nothing said yet. */
   state: "invited" | "expired" | "started";
@@ -20,6 +22,8 @@ export function NotStartedCard({
   madeAt: Date | null;
   expiresAt: Date;
   candidateId: string;
+  /** Set while nobody has used the invite: the name and email can still change, and the invite can be withdrawn. */
+  edit?: { name: string; email: string };
 }) {
   const title = state === "started" ? "Interview just opened" : state === "expired" ? "Interview not started. The link expired." : "Interview not started yet";
   const body =
@@ -48,6 +52,7 @@ export function NotStartedCard({
           </p>
           <div className="mt-3 flex flex-wrap items-start gap-3">
             <RegenerateLink candidateId={candidateId} />
+            {edit && <EditInvite candidateId={candidateId} name={edit.name} email={edit.email} />}
           </div>
         </>
       )}

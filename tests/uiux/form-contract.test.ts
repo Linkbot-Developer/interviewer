@@ -52,6 +52,14 @@ function schemaKeys(source: string, name: string): string[] {
   return keys;
 }
 
+/** The keys of a schema the file imports from "@/…" (a "use server" file cannot export one, so it is shared from a lib module). */
+function importedSchemaKeys(source: string, name: string): string[] {
+  if (schemaKeys(source, name).length > 0) return [];
+  const from = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*"@/([^"]+)"`).exec(source)?.[1];
+  const file = from ? [`src/${from}.ts`, `src/${from}.tsx`].find((f) => existsSync(path.join(ROOT, f))) : undefined;
+  return file ? schemaKeys(stripComments(read(file)), name) : [];
+}
+
 /**
  * Keys an action file reads: formData.get("x") as exact names, formData.get(`x_${y}`) as prefixes, and the keys of
  * the zod schema in `schema.safeParse(Object.fromEntries(formData))` as exact names. Comments are ignored.
@@ -60,7 +68,7 @@ function readKeys(raw: string): { exact: string[]; prefixes: string[] } {
   const source = stripComments(raw);
   const exact = [...source.matchAll(/formData\.get(?:All)?\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]!);
   const prefixes = [...source.matchAll(/formData\.get(?:All)?\(\s*`([^`$]+)\$\{/g)].map((m) => m[1]!);
-  for (const m of source.matchAll(/(\w+)\.safeParse\(\s*Object\.fromEntries\(\s*formData\s*\)/g)) exact.push(...schemaKeys(source, m[1]!));
+  for (const m of source.matchAll(/(\w+)\.safeParse\(\s*Object\.fromEntries\(\s*formData\s*\)/g)) exact.push(...schemaKeys(source, m[1]!), ...importedSchemaKeys(source, m[1]!));
   return { exact: [...new Set(exact)].sort(), prefixes: [...new Set(prefixes)].sort() };
 }
 
@@ -93,6 +101,11 @@ describe("form contract: every formData key has an input with that name", () => 
 
   it("src/app/dashboard/actions.ts: all keys appear as name= in src/components/** or a page.tsx", () => {
     expect(missing("src/app/dashboard/actions.ts", markup([...components, ...pages]))).toEqual([]);
+  });
+
+  it("src/app/dashboard/invites/actions.ts: all keys appear as name= in src/components/** or a page.tsx", () => {
+    expect(readKeys(read("src/app/dashboard/invites/actions.ts")).exact).toEqual(expect.arrayContaining(["candidateId", "timeFactor", "name", "email"]));
+    expect(missing("src/app/dashboard/invites/actions.ts", markup([...components, ...pages]))).toEqual([]);
   });
 
   // email, name and password also exist on the login form, so for this file the match is limited to the

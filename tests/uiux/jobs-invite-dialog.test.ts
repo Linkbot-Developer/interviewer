@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { InviteDialog } from "@/components/jobs/invite-dialog";
 
 vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn() }));
-vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn() }));
+vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn(), updateInvitee: vi.fn(), withdrawInvite: vi.fn() }));
 
 const out = renderToStaticMarkup(h(InviteDialog, { jobId: "job1", description: "Creates an interview link for each person." }));
 

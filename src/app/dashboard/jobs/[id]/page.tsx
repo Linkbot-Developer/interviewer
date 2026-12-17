@@ -6,6 +6,9 @@ import { GuideEditor } from "@/components/guide-editor";
 import { CandidateList, needsYou, orderPeople } from "@/components/jobs/candidate-list";
 import { blindDecisionIds } from "@/components/jobs/blind-ids";
 import { InviteDialog } from "@/components/jobs/invite-dialog";
+import { JobDetailsForm } from "@/components/jobs/job-details-form";
+import { JobLifecycle } from "@/components/jobs/job-lifecycle";
+import { editableDetails, type JobDetails } from "@/lib/job-input";
 import { ReviewModeSetting } from "@/components/jobs/review-mode-setting";
 import { RecordingStatus } from "@/components/jobs/recording-status";
 import { recordingReadiness } from "@/lib/recording/availability";
@@ -34,9 +37,6 @@ import { ROUND_LABELS, UNSCORED_ROUNDS, questionPlan, type Round } from "@/lib/g
 
 export const metadata = { title: "Job" };
 
-/** Candidates shown before "Show more". */
-const PREVIEW = 10;
-
 /** How the interview treats one question, for the read-only guide: core or optional, must-ask, its time. */
 function questionTag(round: Round, index: number): string {
   const q = questionPlan(round)[index]!;
@@ -51,13 +51,12 @@ export default async function JobPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ published?: string; candidates?: string; show?: string }>;
+  searchParams: Promise<{ published?: string; show?: string }>;
 }) {
   const who = await requireRecruiter();
   const { id } = await params;
   const query = await searchParams;
   const justPublished = query.published === "1";
-  const showAll = query.candidates === "all";
   const db = await getDb();
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
   if (!job) notFound();
@@ -74,6 +73,8 @@ export default async function JobPage({
   // A blind second rater must not learn the decision from this list.
   const blindIds = await blindDecisionIds(db, people, { email: who.email, userId: who.userId ?? null });
   const published = job.status === "published";
+  const archived = Boolean(job.archivedAt);
+  const details = { title: job.title, description: job.description, seniority: job.seniority as JobDetails["seniority"], lengthMinutes: job.lengthMinutes, language: job.language };
   // One row per person. A multi-stage application is one pipeline row; every other session is its own plain row, listed as before.
   // A job with no multi-stage application has no pipeline rows, so its list is exactly today's.
   const loaded = await loadJobPeople(db, id, { email: who.email, userId: who.userId ?? null });
@@ -86,13 +87,12 @@ export default async function JobPage({
   const onlyYou = query.show === "you" && waitingN > 0;
   const ordered = orderPeople(everyone, blindIds);
   const listed = onlyYou ? ordered.slice(0, waitingN) : ordered;
-  const shown = showAll ? listed : listed.slice(0, PREVIEW);
   const headCount = staged ? pipeline.length + listed.length : people.length;
   const stageJob = hasStages(job) ? { mode: jobStageMode(job), stages: jobStages(job)! } : undefined;
   const recording = recordingReadiness();
   const inviteWhat = calendar
     ? `Creates an interview link for each person. With a date and time, ${CALENDAR_LABELS[calendar]} sends the candidate an invitation that carries the link.`
-    : "Creates an interview link for each person. Nothing is emailed: copy the link and send it yourself, or connect a calendar in Settings.";
+    : "Creates a private interview link for each person.";
 
   return (
     <PageShell width="wide">
@@ -108,6 +108,7 @@ export default async function JobPage({
         subtitle={
           published ? (
             <>
+              {archived && "Archived, closed to new candidates · "}
               {job.seniority} · {job.lengthMinutes} min · {languageLabel(job.language)}
               {people.length > 0 && (
                 <>
@@ -119,10 +120,10 @@ export default async function JobPage({
               )}
             </>
           ) : (
-            "Draft. Candidates cannot be invited until you publish."
+            archived ? "Archived draft." : "Draft. Candidates cannot be invited until you publish."
           )
         }
-        action={published ? <InviteDialog jobId={job.id} description={inviteWhat} calendarLabel={calendar ? CALENDAR_LABELS[calendar] : null} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} /> : undefined}
+        action={published && !archived ? <InviteDialog jobId={job.id} description={inviteWhat} calendarLabel={calendar ? CALENDAR_LABELS[calendar] : null} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} /> : undefined}
       />
 
       {/* Not hidden in Job settings: until it is fixed, nobody invited to this job is recorded. */}
@@ -143,7 +144,9 @@ export default async function JobPage({
           >
             {staged && <PipelineList rows={pipeline} />}
             {people.length === 0 ? (
-              <EmptyState title="No candidates yet.">Use “Invite” to create the first link.</EmptyState>
+              <EmptyState title="No candidates yet.">
+                {archived ? "This job is archived. Restore it under Job settings to invite candidates." : "Use “Invite” to create the first link."}
+              </EmptyState>
             ) : (
               listed.length > 0 && (
                 <div className={staged ? "mt-6" : undefined}>
@@ -157,14 +160,7 @@ export default async function JobPage({
                       </Link>
                     </nav>
                   )}
-                  <CandidateList people={shown} demoIds={demoIds} blindIds={blindIds} />
-                  {listed.length > shown.length && (
-                    <p className="mt-3">
-                      <Link href={`/dashboard/jobs/${job.id}?candidates=all#candidates-h`} className="ui-btn ui-btn-quiet ui-btn-sm">
-                        Show {listed.length - shown.length} more
-                      </Link>
-                    </p>
-                  )}
+                  <CandidateList people={listed} demoIds={demoIds} blindIds={blindIds} />
                 </div>
               )
             )}
@@ -231,8 +227,14 @@ export default async function JobPage({
           </Section>
 
           <Section>
-            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}${recording.ready ? ", recording" : ""}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
+            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`Details, ${hasStages(job) ? "format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}${recording.ready ? ", recording" : ""}, archive`}</span>}>
               <div className="flex flex-col gap-6 pt-2">
+                <div>
+                  <h2 id="details-h" className="text-callout mb-3">
+                    Job details
+                  </h2>
+                  <JobDetailsForm jobId={job.id} details={details} editable={editableDetails(job)} />
+                </div>
                 {/* Only a job with stages has a format to choose; a combined job's settings are exactly as before. */}
                 {hasStages(job) && (
                   <div>
@@ -269,6 +271,12 @@ export default async function JobPage({
                     <RecordingStatus {...recording} />
                   </div>
                 )}
+                <div>
+                  <h2 id="lifecycle-h" className="text-callout mb-3">
+                    {people.length === 0 ? "Archive or delete" : "Archive"}
+                  </h2>
+                  <JobLifecycle jobId={job.id} archived={archived} deletable={people.length === 0} />
+                </div>
               </div>
             </Disclosure>
           </Section>
@@ -283,6 +291,14 @@ export default async function JobPage({
           <Section title="Interview guide" titleId="guide-edit-h">
             <p className="text-caption mb-4 max-w-prose text-ink-2">Edit rounds, questions, competencies and weights. Publishing locks the guide and lets you invite candidates.</p>
             <GuideEditor jobId={job.id} initial={job.guide} lengthMinutes={job.lengthMinutes} stageMode={jobStageMode(job)} initialStages={jobStages(job)} />
+          </Section>
+          <Section>
+            <Disclosure summary={<span id="details-h" className="text-callout">Job details</span>} meta={<span className="hidden min-[480px]:inline">Title, description, length, archive, delete</span>}>
+              <div className="flex flex-col gap-8 pt-2">
+                <JobDetailsForm jobId={job.id} details={details} editable={editableDetails(job)} />
+                <JobLifecycle jobId={job.id} archived={archived} deletable={people.length === 0} />
+              </div>
+            </Disclosure>
           </Section>
         </Sheet>
       )}

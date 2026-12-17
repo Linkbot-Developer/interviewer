@@ -21,7 +21,7 @@ const snapshot = async () => JSON.stringify((await f.db.execute({
   const calls = {
     unpublishJob: [f.jobId], regenerateInviteAction: [candId], deleteCandidate: [candId], setDecision: [candId, "reject"],
     createInviteAction: [f.jobId, { name: "Intruder", email: "i@example.com" }], saveGuide: [f.jobId, {}, false],
-    regenerateReport: [candId], runPurge: [], setReviewerScore: [candId, "x", "$undefined"], saveNote: [candId, "$undefined"],
+    requestAssessment: [candId], runPurge: [], setReviewerScore: [candId, "x", "$undefined"], saveNote: [candId, "$undefined"],
     saveSettings: [null, "$undefined"], createJob: [null, "$undefined"],
   };
   const odd = [];

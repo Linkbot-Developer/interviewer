@@ -186,7 +186,7 @@ The scores roll up into one band for the whole interview. Each competency counts
 
 If the competencies that could be scored carry less than half of the total weight, the band is "insufficient" and no average is shown.
 
-Report generation uses high effort with a 180-second timeout. If it fails, the maintenance job retries it every 3 minutes, up to 4 attempts.
+The report is written only when a reviewer clicks "Show AI assessment" on the review page; nothing is generated when an interview finishes or by maintenance. One request claims the candidate (`report_status` pending, `report_requested_at` as the claim token) with one conditional update, so two clicks at once make one model call; the other waits for it. A claim older than 6 minutes belongs to a run that died and the next request takes it over; the stale run cannot write over it, because the write checks the token. A failure is stored with its reason, and the reviewer can try again. A stored report is reused by every later request until a reviewer clicks Regenerate.
 
 ## What a recruiter sees
 
@@ -445,14 +445,13 @@ The health route, `/api/health`, answers 200 when the app is healthy and 503 whe
 
 ## Maintenance
 
-One job does all the background work. It runs eight steps.
+One job does all the background work. It runs seven steps.
 
 | Step | Who it serves | What it does |
 |---|---|---|
 | Sweep | Candidates | Ends sessions that have gone stale |
 | Snapshots | Recruiters | Builds monthly agreement counts |
 | Purge | Recruiters | Erases rows past their purge date |
-| Reports | Recruiters | Retries scorecards that failed |
 | Calendar | Candidates | Retries calendar cancellations that failed |
 | Orphans | Candidates | Removes rows with no parent |
 | Recording | Candidates | Marks pieces that never arrived as lost, retries processing, deletes queued recording files |
@@ -545,7 +544,7 @@ These are the items to finish before a real person is invited. Each is a task, n
 4. **Set the secrets.** `SESSION_SECRET` of 32 or more characters, `CRON_SECRET` of 24 or more, and the keys for the AI model and speech service.
 5. **Decide which jobs use Assisted mode.** Rate first is the default. Read the agreement report before you switch a job to Assisted: it needs at least 30 pairs, and the figures should hold up for every competency.
 6. **Run one full interview end to end** on the production deployment: invite, interview, scorecard, rating, decision and erasure.
-7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all eight steps.
+7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all seven steps.
 8. **Set up backups** if the database is a local file. Turso keeps its own.
 9. **Confirm the calendar and transcript providers** the agency uses are switched on in settings, and that the notice names them.
 

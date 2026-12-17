@@ -121,7 +121,7 @@ describe("the candidate page before there is anything to review", () => {
     const page = read("src/app/dashboard/candidates/[id]/page.tsx");
     expect(page).toContain("const nothingYet = !completed && history.length === 0;");
     expect(page).toContain("<NotStartedCard");
-    expect(page).toMatch(/\{nothingYet \? null : blind \? \(\s*<Sheet labelledBy="transcript">/);
+    expect(page).toMatch(/\{!nothingYet && \(\s*<Sheet labelledBy="transcript">/);
     expect(page).toMatch(/\{!blind && !nothingYet && \(\s*<Disclosure summary=\{<Title id="note-title">/);
     expect(page).toMatch(/\{nothingYet \? null : !blind && here \? \(\s*<StageDecisionBar/);
     expect(page).toMatch(/\{!blind && !nothingYet && \(\s*<a href="#decision"/);

@@ -132,7 +132,7 @@ describe("maintenance trigger", () => {
     expect(await maybeRunMaintenance(db, "candidate")).toBe(true);
     expect((await row(w.staleId)).status).toBe("completed");
     expect(await db.select().from(rateLimits).where(eq(rateLimits.key, w.oldKey))).toHaveLength(0);
-    // Retention purge and report retries are for recruiter traffic, not candidate traffic.
+    // The retention purge is for recruiter traffic, not candidate traffic.
     expect((await row(w.expiredId)).deletedAt).toBeNull();
   });
 

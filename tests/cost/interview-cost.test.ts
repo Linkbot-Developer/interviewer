@@ -384,9 +384,55 @@ afterAll(() => {
 });
 
 describe("one fixture interview: what the live turns send", () => {
+  let claudeRun: Awaited<ReturnType<typeof interview>>;
+  let gatewayRun: Awaited<ReturnType<typeof interview>>;
+  beforeAll(async () => {
+    claudeRun = await interview("claude");
+    gatewayRun = await interview("gateway");
+  });
+
+  it("runs live turns on the small model at low effort with an output cap, on both backends", () => {
+    for (const { params } of claudeRun.calls) {
+      expect(params.model).toBe("claude-haiku-5-5");
+      expect(params.output_config).toEqual({ effort: "low" });
+      expect(params.max_tokens).toBeLessThanOrEqual(2000);
+    }
+    for (const { params } of gatewayRun.calls) {
+      expect(params.model).toBe("anthropic/claude-haiku-5.5");
+      expect(params.reasoning).toBe("low");
+      expect(params.maxOutputTokens).toBeLessThanOrEqual(2000);
+      expect(params.maxRetries).toBe(1);
+    }
+  });
+
+  it("keeps the Claude request's cached prefix intact from turn to turn", () => {
+    const requests = claudeRun.calls.map(({ params }) => ({
+      system: params.system as { text: string; cache_control?: unknown }[],
+      messages: params.messages as { role: string; content: unknown }[],
+    }));
+    const stable = requests[0]!.system[0]!.text;
+    // Long enough for the provider to cache, and byte-identical on every turn.
+    expect(tokens(stable.length)).toBeGreaterThanOrEqual(MIN_CACHEABLE);
+    for (const r of requests) {
+      expect(r.system).toHaveLength(1);
+      expect(r.system[0]).toMatchObject({ text: stable, cache_control: { type: "ephemeral" } });
+      // The per-turn instruction comes last, after the cache marker on the newest transcript message, and never inside the cached system prompt.
+      const last = r.messages.at(-1)!;
+      expect(last.role).toBe("system");
+      expect(marked(r.messages.at(-2)!.content)).toBe(true);
+      expect(stable).not.toContain(textOf(last.content).slice(0, 80));
+    }
+    // The transcript only grows: each request's messages start with the previous request's transcript.
+    for (let i = 1; i < requests.length; i++) {
+      const before = requests[i - 1]!.messages.slice(0, -1).map((m) => `${m.role}:${textOf(m.content)}`);
+      const after = requests[i]!.messages.map((m) => `${m.role}:${textOf(m.content)}`);
+      expect(after.slice(0, before.length)).toEqual(before);
+    }
+  });
+
   it("measures both text backends and prints the report when COST_REPORT=1", async () => {
-    const claude = summarize(await interview("claude"));
-    const gateway = summarize(await interview("gateway"));
+    const claude = summarize(claudeRun);
+    const gateway = summarize(gatewayRun);
     const slow = await interview("claude", { rttMs: 20 });
     const waits = slow.beforeModel.reduce((a, b) => a + b, 0) / slow.beforeModel.length;
     if (process.env.COST_REPORT) {

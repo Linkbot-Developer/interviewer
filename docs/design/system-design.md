@@ -469,7 +469,7 @@ The settings that matter most:
 | Setting | Default |
 |---|---|
 | Claude model | `claude-haiku-5-5` |
-| Gateway model | `anthropic/claude-opus-5.5` |
+| Gateway model | `anthropic/claude-haiku-5.5` for the interview, `anthropic/claude-opus-5.5` for analysis |
 | Speech models | ElevenLabs `eleven_flash_v2_5` for speech, `scribe_v2` for transcription |
 | Gateway speech | `openai/tts-1` and `openai/gpt-4o-mini-transcribe` |
 | Link lifetime | 7 days, up to 90 |

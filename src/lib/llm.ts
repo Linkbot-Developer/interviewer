@@ -182,6 +182,11 @@ export async function* streamReply(opts: {
     model,
     instructions: `${opts.stable}\n\n${opts.volatile}`,
     messages: opts.messages,
+    // The same limits as the Claude API route above: low effort, the same output cap, and one retry, so a failing
+    // provider costs the candidate one backoff before the engine's own second attempt, not two.
+    reasoning: "low",
+    maxOutputTokens: 2000,
+    maxRetries: 1,
     abortSignal: gatewayAbort.signal,
     onError: ({ error }) => {
       failed = true;

@@ -10,7 +10,8 @@ const has = (name: string) => Boolean(process.env[name]?.trim());
 export const models = {
   claudeInterview: () => process.env.CLAUDE_INTERVIEW_MODEL?.trim() || "claude-haiku-5-5",
   claudeAnalysis: () => process.env.CLAUDE_ANALYSIS_MODEL?.trim() || "claude-haiku-5-5",
-  gatewayInterview: () => process.env.GATEWAY_INTERVIEW_MODEL?.trim() || "anthropic/claude-opus-5.5",
+  /** The same model as the Claude API route: live turns are short spoken lines, where a larger model adds cost and wait, not quality. */
+  gatewayInterview: () => process.env.GATEWAY_INTERVIEW_MODEL?.trim() || "anthropic/claude-haiku-5.5",
   gatewayAnalysis: () => process.env.GATEWAY_ANALYSIS_MODEL?.trim() || "anthropic/claude-opus-5.5",
   tts: () => process.env.TTS_MODEL?.trim() || "openai/tts-1",
   ttsVoice: () => process.env.TTS_VOICE?.trim() || "alloy",

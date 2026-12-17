@@ -40,12 +40,20 @@ vi.mock("@anthropic-ai/sdk", () => {
           const directive = last.role === "system" ? String(last.content) : (system[1]?.text ?? "");
           const parts = chunks(sdk.reply(directive));
           sdk.offered += parts.length;
-          return {
+          // Like the SDK: the message in progress while streaming, moved to receivedMessages once the stream ends.
+          const message = { stop_reason: "end_turn", model: params.model, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+          const handle = {
+            currentMessage: message as typeof message | undefined,
+            receivedMessages: [] as (typeof message)[],
             [Symbol.asyncIterator]() {
               let i = 0;
               return {
                 next: async () => {
-                  if (i >= parts.length) return { done: true, value: undefined };
+                  if (i >= parts.length) {
+                    handle.currentMessage = undefined;
+                    handle.receivedMessages = [message];
+                    return { done: true, value: undefined };
+                  }
                   sdk.pulled += 1;
                   return { done: false, value: { type: "content_block_delta", delta: { type: "text_delta", text: parts[i++]! } } };
                 },
@@ -57,8 +65,9 @@ vi.mock("@anthropic-ai/sdk", () => {
               };
             },
             abort() {},
-            finalMessage: async () => ({ stop_reason: "end_turn", model: params.model, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }),
+            finalMessage: async () => message,
           };
+          return handle;
         },
         parse: async () => {
           throw new Error("report generation is measured by its own owner");
@@ -84,6 +93,7 @@ vi.mock("ai", async (importOriginal) => {
       const parts = chunks(sdk.reply(directive));
       sdk.offered += parts.length;
       return {
+        usage: Promise.resolve({ inputTokens: 0, outputTokens: 0, inputTokenDetails: {}, outputTokenDetails: {} }),
         textStream: {
           [Symbol.asyncIterator]() {
             let i = 0;
@@ -448,6 +458,26 @@ describe("one fixture interview: what the live turns send", () => {
       // The guard must read the first extra sentence (and the next word, to see that it ended) before it can reject it; the rest stays unread.
       const unreadable = chunks(ramble).length - chunks(" The guide has more for us after this. I").length;
       expect(read).toBeLessThanOrEqual(sent - run.calls.length * unreadable);
+    }
+  });
+
+  it("logs one line of counts per finished reply, with no interview text in it", async () => {
+    for (const backend of ["claude", "gateway"] as const) {
+      const lines: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+      const run = await interview(backend).finally(() => spy.mockRestore());
+      await new Promise((r) => setTimeout(r, 0));
+      spy.mockRestore();
+      const turns = lines.filter((l) => l.includes('"scope":"llm.turn"'));
+      expect(turns).toHaveLength(run.calls.length);
+      for (const l of turns) {
+        expect(JSON.parse(l)).toMatchObject({ model: run.calls[0]!.params.model, firstTextMs: expect.any(Number), totalMs: expect.any(Number) });
+        expect(l).not.toMatch(/ledger|Ana|Backend Engineer/);
+      }
+      // The Claude API route has counts even for a reply the engine left early; the gateway only for a reply read to its end.
+      const counted = turns.filter((l) => "input" in JSON.parse(l));
+      if (backend === "claude") expect(counted).toHaveLength(turns.length);
+      else expect(counted.length).toBeGreaterThan(turns.length / 2);
     }
   });
 

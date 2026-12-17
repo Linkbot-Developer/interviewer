@@ -42,7 +42,7 @@ describe("candidate list: no way to allow typing", () => {
   const old = {
     id: "c1", jobId: "j1", name: "Ada Lovelace", email: "ada@example.com", status: "invited", kind: "ai", tokenExpiresAt: new Date(Date.now() + 86_400_000),
     deletedAt: null, decision: null, endedReason: null, reportStatus: null, meetingProvider: null, consentAt: null, consentDeclinedAt: null, completedAt: null,
-    timeFactor: 100, allowText: true, adjustmentRequestedAt: new Date(),
+    timeFactor: 100, allowText: true, adjustmentRequestedAt: new Date(), timing: "anytime", scheduledAt: null, pickWindows: null,
   } as unknown as Candidate;
 
   const list = () => html(h(CandidateList, { people: [old], demoIds: new Set<string>(), blindIds: new Set<string>() }));

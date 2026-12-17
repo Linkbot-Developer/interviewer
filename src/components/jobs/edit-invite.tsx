@@ -10,6 +10,7 @@ import { DialogSheet } from "@/components/ui/dialog-sheet";
 import { Field, FieldError } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
 import { AdjustmentFields } from "./adjustment-fields";
+import { TimingEditor, draftFrom, type StoredTiming } from "./timing-fields";
 
 function Saved({ children }: { children: React.ReactNode }) {
   return (
@@ -25,7 +26,7 @@ function Saved({ children }: { children: React.ReactNode }) {
  * (AI interviews, when `timeFactor` is given); a new link; then withdraw, the destructive action, last. The server refuses each change
  * once the interview has started.
  */
-export function EditInvite({ candidateId, name, email, timeFactor: initialFactor }: { candidateId: string; name: string; email: string; timeFactor?: number }) {
+export function EditInvite({ candidateId, name, email, timeFactor: initialFactor, timing }: { candidateId: string; name: string; email: string; timeFactor?: number; /** Present while the interview's timing and link expiry can change. */ timing?: StoredTiming | null }) {
   const [open, setOpen] = useState(false);
   const [result, dispatch, pending] = useActionState<UpdateInviteeResult | null, FormData>(updateInvitee, null);
   const [timeFactor, setTimeFactor] = useState(initialFactor ?? 100);
@@ -96,7 +97,16 @@ export function EditInvite({ candidateId, name, email, timeFactor: initialFactor
             </form>
           )}
 
-          {/* timing: TimingFields slot (calendar session) */}
+          {timing && (
+            <section className="border-t border-rule pt-4" aria-labelledby={`${id}-when-h`}>
+              <h3 id={`${id}-when-h`} className="text-callout">
+                When they interview
+              </h3>
+              <div className="mt-3">
+                <TimingEditor candidateId={candidateId} initial={draftFrom(timing)} />
+              </div>
+            </section>
+          )}
 
           <section className="border-t border-rule pt-4" aria-labelledby={`${id}-link-h`}>
             <h3 id={`${id}-link-h`} className="text-callout">

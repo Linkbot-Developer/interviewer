@@ -8,6 +8,7 @@ import type { Candidate } from "@/lib/db/schema";
 
 vi.mock("@/app/dashboard/actions", () => ({ regenerateInviteAction: vi.fn(), reopenInterviewAction: vi.fn() }));
 vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn(), updateInvitee: vi.fn(), withdrawInvite: vi.fn() }));
+vi.mock("@/app/dashboard/timing-actions", () => ({ updateInviteTimingAction: vi.fn() }));
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -16,7 +17,7 @@ const person = (extra: Partial<Candidate>): Candidate =>
     id: "c1", jobId: "j1", name: "Ada Lovelace", email: "ada@example.com", tokenHash: "secret-token-hash", sessionHash: "secret-session-hash", status: "invited", kind: "ai",
     tokenExpiresAt: new Date(NOW + 3 * DAY), tokenConsumedAt: null, startedAt: null, lastSeenAt: null, completedAt: null, endedReason: null, decision: null, decisionAt: null,
     deletedAt: null, cancelledAt: null, createdAt: new Date(NOW - DAY), reportStatus: "none", meetingProvider: null, consentAt: null, consentDeclinedAt: null,
-    timeFactor: 100, adjustmentRequestedAt: null, ...extra,
+    timeFactor: 100, adjustmentRequestedAt: null, applicationId: null, timing: "anytime", scheduledAt: null, pickWindows: null, ...extra,
   }) as Candidate;
 const row = (c: Candidate, o: { blind?: boolean } = {}) => toCandidateRow(c, { demo: false, blind: o.blind ?? false, primary: false });
 const html = (people: Candidate[], blindIds = new Set<string>()) => renderToStaticMarkup(h(CandidateList, { people, demoIds: new Set<string>(), blindIds }));
@@ -33,6 +34,16 @@ describe("a candidate row as the browser receives it", () => {
     expect(row(person({ kind: "meeting" })).edit).toEqual({ canAdjust: false });
     expect(row(person({ status: "started", startedAt: new Date() })).edit).toBeNull();
     expect(row(person({ cancelledAt: new Date() })).edit).toBeNull();
+  });
+
+  it("sends the timing as plain values only while it can change: an unused AI invite outside a staged job", () => {
+    const at = NOW + DAY;
+    expect(row(person({ timing: "fixed", scheduledAt: new Date(at) })).timing).toEqual({ timing: "fixed", scheduledAt: at, pickWindows: null, tokenExpiresAt: NOW + 3 * DAY });
+    expect(row(person({ kind: "meeting" })).timing).toBeNull();
+    expect(row(person({ status: "started", startedAt: new Date() })).timing).toBeNull();
+    expect(row(person({ applicationId: "app1" })).timing).toBeNull();
+    expect(row(person({ cancelledAt: new Date() })).timing).toBeNull();
+    expect(row(person({ tokenExpiresAt: new Date(NOW - DAY) })).timing).toBeNull();
   });
 
   it("hides the decision from a blind second rater", () => {

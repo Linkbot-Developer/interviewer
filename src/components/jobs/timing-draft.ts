@@ -12,13 +12,16 @@ const localValue = (d: Date) => `${dateValue(d)}T${two(d.getHours())}:${two(d.ge
 
 export const defaultDraft = (ttlDays = 7, now = new Date()): TimingDraft => ({ kind: "anytime", at: "", windows: [{ from: "", to: "" }], expiresOn: dateValue(new Date(now.getTime() + ttlDays * 86_400_000)) });
 
+/** A stored invite's timing, as plain values (UTC ms) that can be sent to the browser. */
+export type StoredTiming = { timing: TimingKind; scheduledAt: number | null; pickWindows: { from: number; to: number }[] | null; tokenExpiresAt: number };
+
 /** A stored invite as a draft, for the edit dialog. */
-export function draftFrom(c: { timing: TimingKind; scheduledAt: Date | null; pickWindows: { from: number; to: number }[] | null; tokenExpiresAt: Date }): TimingDraft {
+export function draftFrom(c: StoredTiming): TimingDraft {
   return {
     kind: c.timing,
-    at: c.timing === "fixed" && c.scheduledAt ? localValue(c.scheduledAt) : "",
+    at: c.timing === "fixed" && c.scheduledAt ? localValue(new Date(c.scheduledAt)) : "",
     windows: c.pickWindows?.length ? c.pickWindows.map((w) => ({ from: localValue(new Date(w.from)), to: localValue(new Date(w.to)) })) : [{ from: "", to: "" }],
-    expiresOn: dateValue(c.tokenExpiresAt),
+    expiresOn: dateValue(new Date(c.tokenExpiresAt)),
   };
 }
 

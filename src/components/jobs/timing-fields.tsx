@@ -9,7 +9,7 @@ import { draftProblem, draftToInput, type TimingDraft, type TimingKind } from ".
 
 // When one AI interview happens, as the recruiter sets it, in the invite dialog and when editing an invite.
 
-export { defaultDraft, draftFrom, type TimingDraft } from "./timing-draft";
+export { defaultDraft, draftFrom, type StoredTiming, type TimingDraft } from "./timing-draft";
 
 const KINDS: { value: TimingKind; label: string; help: string }[] = [
   { value: "anytime", label: "Any time before the link expires", help: "The AI interviewer is always available. The candidate starts when they like and can add a reminder to their calendar." },

@@ -4,6 +4,7 @@ import { inviteStatus } from "@/lib/invite";
 import { MEETING_LABELS } from "@/lib/meetings/import";
 import type { Candidate } from "@/lib/db/schema";
 import { decisionKey } from "./compare-cells";
+import type { StoredTiming } from "./timing-draft";
 
 /** One candidate as the job page's table shows it. Built on the server: no token or session hash reaches the browser. */
 export type CandidateRowView = {
@@ -28,6 +29,8 @@ export type CandidateRowView = {
   reopen: boolean;
   /** Present while nobody has used the invite: name, email, extra time, a new link and withdraw can still change. */
   edit: { canAdjust: boolean } | null;
+  /** When the interview happens and the link's expiry, while they can still change: an unused AI invite outside a staged job. */
+  timing: StoredTiming | null;
 };
 
 /** What happened to a finished interview, in words, when it did not simply end. */
@@ -89,5 +92,9 @@ export function toCandidateRow(c: Candidate, { demo, blind, primary }: { demo: b
     view: deleted ? null : { label: status === "completed" && !decided ? "Review" : status === "started" ? "View progress" : "View details", primary },
     reopen: lost && c.kind !== "meeting" && !decided,
     edit: unused ? { canAdjust: c.kind !== "meeting" && status === "invited" } : null,
+    timing:
+      unused && c.kind === "ai" && status === "invited" && !c.applicationId
+        ? { timing: c.timing, scheduledAt: c.scheduledAt?.getTime() ?? null, pickWindows: c.pickWindows ?? null, tokenExpiresAt: c.tokenExpiresAt.getTime() }
+        : null,
   };
 }

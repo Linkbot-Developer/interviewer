@@ -1,5 +1,4 @@
-// Wave 7: the session signals on /api/interview/events (9 types, 600 cap).
-// The adjustment route and the setAllowText action this file once probed were removed with typed answers.
+// The session signals on /api/interview/events (9 types, 600 cap).
 //   node tests/security/10-wave7-adjustment-events.mjs     (server on :3312)
 import { check, finish, fixture, raw, resetLimits, startInterview } from "./lib/http.mjs";
 

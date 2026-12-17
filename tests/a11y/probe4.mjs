@@ -1,4 +1,4 @@
-// Wave 7 diagnostic: lists candidate links on the job page and shows the review headings of each, to find one with a session summary.
+// Diagnostic: lists candidate links on the job page and shows the review headings of each, to find one with a session summary.
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
 const out = process.env.A11Y_OUT ?? "a11y";

@@ -1,8 +1,7 @@
-// New in wave 3: the reviewer-note form became a useActionState form. Posting it WITHOUT JavaScript
-// (progressive enhancement: what a browser sends when JS is off or has not hydrated yet) must not hang the server.
+// Posting the reviewer-note form without JavaScript (what a browser sends when JS is off or has not hydrated yet)
+// must not hang the server.
 //   node tests/security/09-nojs-note-hang.mjs        (server on :3312)
-// RUN THIS LAST (kept from wave 3, when it hung). If the server hangs (the finding), it stays hung at ~100 % CPU and must be killed:
-// SIGTERM is not handled because the event loop never returns.
+// Run this last. A hung server stays at ~100 % CPU and ignores SIGTERM, so it must be killed.
 import { execSync } from "node:child_process";
 import { actionIds, check, finish, fixture, raw, startInterview } from "./lib/http.mjs";
 
@@ -27,7 +26,7 @@ const send = async (target, headers) => {
   catch (e) { return e.name === "TimeoutError" ? "NO RESPONSE in 8 s" : e.name; }
 };
 
-// 1. a stranger cannot reach the action (this must stay true; it is why the hang is not an anonymous DoS)
+// 1. a stranger cannot reach the action
 const anonRoot = await send("/", {});
 const anonPath = await send(`/dashboard/candidates/${id}`, {});
 const stillUp = await alive();
@@ -38,7 +37,7 @@ const fd = new FormData(); fd.append("0", JSON.stringify([id, "$K1"])); fd.appen
 const js = await fetch(`http://localhost:3312/dashboard/candidates/${id}`, { method: "POST", body: fd, headers: { "Next-Action": actionIds().saveNote, Accept: "text/x-component", Cookie: f.cookie }, signal: AbortSignal.timeout(8000) }).then((r) => r.status).catch((e) => e.name);
 check("N6b", "a hand-built Next-Action call for the note action is answered and the server stays up (it cannot reproduce the browser's FormData encoding: the action ran with an empty form, so this does NOT show that the hydrated path saves)", js === 200 && (await alive()), `status ${js}; note stored by this call: ${(await f.db.execute({ sql: "select note from candidates where id=?", args: [id] })).rows[0].note === "note via the JS call path"}`);
 
-// 3. the finding (wave 3 to 5: hang). Wave 7: plain form action that redirects. Send what a browser sends: Origin and Referer of the site.
+// 3. the no-JS form post, a plain form action that redirects. Sends what a browser sends: Origin and Referer of the site.
 const ORIGIN = "http://localhost:3312";
 const noteOf = async () => (await f.db.execute({ sql: "select note from candidates where id=?", args: [id] })).rows[0].note;
 const sendNote = async (label, headers) => {

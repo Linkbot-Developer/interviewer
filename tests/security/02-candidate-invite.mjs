@@ -1,4 +1,4 @@
-// Attack list items 2, 5 (+ turn/event integrity from 4): candidate isolation, invite token
+// Candidate isolation, turn and event integrity, invite token
 // handling, single-use race, cookie flags, concurrent-answer race, integrity-event cap.
 //   node tests/security/02-candidate-invite.mjs      (server on :3312)
 import { callAction, check, finish, fixture, raw, recruiterCookie, startInterview } from "./lib/http.mjs";
@@ -97,7 +97,7 @@ await post("/api/interview/turn", B.cookie, { kind: "continue" });
   const C = await startInterview(tC);
   await post("/api/interview/turn", C.cookie, { kind: "continue" });
   const cid = C.cookie.split("=")[1].split(".")[0];
-  for (let batch = 0; batch < 18; batch++) { // wave 7: cap is 600, so send 900
+  for (let batch = 0; batch < 18; batch++) { // sends 900 against a cap of 600
     await Promise.all(Array.from({ length: 50 }, () => post("/api/interview/events", C.cookie, { type: "paste", detail: "x".repeat(200) }).catch(() => null)));
   }
   const n = (await f.db.execute({ sql: "select count(*) n from integrity_events where candidate_id=?", args: [cid] })).rows[0].n;

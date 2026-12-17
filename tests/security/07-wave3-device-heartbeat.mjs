@@ -1,4 +1,4 @@
-// Wave 3: the rec_device cookie (forge / replay / exceed the guessing budget) and the heartbeat limit.
+// The rec_device cookie (forge / replay / exceed the guessing budget) and the heartbeat limit.
 //   node tests/security/07-wave3-device-heartbeat.mjs      (server on :3312, TRUSTED_PROXY_HOPS unset)
 // Oracle for "was this request treated as a known device?": with the shared login budget used up, a wrong
 // password from a known device is CHECKED ("incorrect"), from anything else it is BLOCKED ("Too many attempts").
@@ -6,7 +6,7 @@ import { execSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { EMAIL, PASSWORD, check, finish, fixture, login, raw, resetLimits, startInterview } from "./lib/http.mjs";
 
-const SECRET = "mission-test-secret-not-for-production-0001"; // the documented test secret; an attacker would not have it
+const SECRET = "mission-test-secret-not-for-production-0001"; // the documented test secret
 const sign = (body, secret = SECRET) => createHmac("sha256", secret).update(body).digest("base64url");
 const deviceOf = (r) => r.setCookies.find((c) => c.startsWith("rec_device="));
 const deviceVal = (r) => deviceOf(r)?.split(";")[0].slice("rec_device=".length);
@@ -124,10 +124,8 @@ const ms = Date.now() - t0;
 const lat = [];
 for (let i = 0; i < 5; i++) { const t = Date.now(); await raw("/api/health"); lat.push(Date.now() - t); }
 const rPeak = rss();
-await new Promise((r) => setTimeout(r, 12_000)); // longer than the 10 s window: nothing the limiter keeps is still needed
+await new Promise((r) => setTimeout(r, 12_000)); // waits out the 10 s window
 const r1 = rss();
-// RSS during a burst is dominated by ordinary request garbage (the same 10,000 GET /api/health grew it by a similar amount);
-// what matters is that memory comes back once the window has passed.
 check("H5", "10,000 heartbeats with distinct garbage cookies are refused (401), the server stays responsive and memory is not retained after the 10 s window", n401 === 10_000 && Math.max(...lat) < 500 && r1 - r0 < 120,
   `10,000 requests in ${ms} ms, ${n401} x 401; server RSS ${r0} -> ${rPeak} at peak -> ${r1} MB after 12 s idle; /api/health latency right after: ${lat.join(", ")} ms`);
 

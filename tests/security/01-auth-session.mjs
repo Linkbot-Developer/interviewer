@@ -1,11 +1,11 @@
-// Attack list items 1, 3, 9: recruiter auth on every action/route, cookie forgery,
+// Recruiter auth on every action and route, cookie forgery,
 // logout invalidation, login limiter bypass, cookie flags and security headers.
-//   node tests/security/01-auth-session.mjs      (server on :3312, see brief.md)
+//   node tests/security/01-auth-session.mjs      (server on :3312)
 // FAIL = a confirmed hole. PASS = checked and sound.
 import { createHmac } from "node:crypto";
 import { EMAIL, PASSWORD, actionIds, callAction, check, finish, fixture, login, raw, recruiterCookie, resetLimits } from "./lib/http.mjs";
 
-await resetLimits(); // my own test DB: start every run with empty limiter counters
+await resetLimits(); // starts every run with empty limiter counters
 const f = await fixture();
 const token = await f.invite("Victim Candidate", "victim@example.com");
 const candId = (await f.db.execute({ sql: "select id from candidates where job_id=? limit 1", args: [f.jobId] })).rows[0].id;
@@ -37,7 +37,7 @@ const snapshot = async () => JSON.stringify((await f.db.execute({
   const after = await snapshot();
   check("A1", "all 12 recruiter server actions refuse a call with no session (id called at /, /login, /dashboard)", odd.length === 0, odd.join(" "));
   check("A1b", "no state changed by the unauthenticated action calls", before === after, before === after ? "" : `${before} -> ${after}`);
-  // Control: the same kind of call WITH a session does run at "/" (actions are reachable at any path, so the proxy matcher is not what protects them).
+  // Control: the same kind of call with a session does run at "/".
   const ctl = await callAction("regenerateInviteAction", [candId], { cookie: f.cookie, path: "/" });
   const link = /\/i\/([A-Za-z0-9_-]{20,})/.exec(ctl.text);
   check("A1c", "control: the same action with a session executes (so A1/A1b are not vacuous); note it ran at path '/', outside the proxy matcher", Boolean(link), `status ${ctl.status}`);
@@ -103,7 +103,7 @@ const snapshot = async () => JSON.stringify((await f.db.execute({
 // ---- 3d. login limiter bypass ------------------------------------------------
 {
   await resetLimits();
-  // Wave 2 design: X-Forwarded-For is ignored unless TRUSTED_PROXY_HOPS is set; 30 attempts / 10 min overall.
+  // X-Forwarded-For is ignored unless TRUSTED_PROXY_HOPS is set; 30 attempts / 10 min overall.
   let blocked = 0;
   const seq = [];
   for (let i = 0; i < 40; i++) {

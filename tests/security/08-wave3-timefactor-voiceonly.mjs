@@ -1,4 +1,4 @@
-// Wave 3 / 5: the "Time allowance" input (timeFactor) and the voice-only rule (interviews are spoken; typed answers are refused).
+// The "Time allowance" input (timeFactor) and the voice-only rule (interviews are spoken; typed answers are refused).
 //   node tests/security/08-wave3-timefactor-voiceonly.mjs     (server on :3312)
 // T*: can a recruiter-side value be tampered with, or a candidate change their own allowance?
 // V*: is a typed answer or a typed-mode start refused for every candidate?  (V3 is the "how far does it go" probe.)
@@ -91,7 +91,7 @@ await post("/api/interview/turn", voice.cookie, { kind: "continue" });
 const typed = await post("/api/interview/turn", voice.cookie, { kind: "answer", text: "I would like to type this answer please", source: "text" });
 const nTyped = await candidateTurns(vId);
 check("V2", "a turn declared source 'text' is refused with 400 and nothing is stored", typed.status === 400 && nTyped === 0, `status ${typed.status} ${typed.text.slice(0, 80)}; candidate turns stored: ${nTyped}`);
-// An invite made before typing was retired may still carry allow_text = 1. Set it directly on MY OWN test database: the flag must not matter.
+// Sets allow_text = 1 directly on the test database: a typed answer is still refused.
 const tLegacy = await f.invite("Legacy Typed", "legacy@example.com");
 await f.db.execute("update candidates set allow_text=1 where email='legacy@example.com'");
 const legacyPage = await raw(`/i/${tLegacy}`);
@@ -104,7 +104,6 @@ check("V2b", "an old invite with allow_text = 1 gets the same answer: typed-mode
   `typed-mode start ${legacyText.status}; voice start ${L.status}; typed answer ${legacyTyped.status}; candidate turns stored: ${nLegacy}`);
 
 // ---- V3: how far does "the client declares the source" go? --------------------------------------------------
-// A typed answer is refused outright (V2), so the only way left to send keyboard text is to declare it spoken.
 // Without a receipt from /api/stt the server keeps such an answer as "device", never as "voice".  Each variant is a separate answer, in turn.
 const typedText = "This sentence was typed on a keyboard and declared as spoken, and it is long enough to be a real answer.";
 const probes = [

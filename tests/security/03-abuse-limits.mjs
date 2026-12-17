@@ -1,4 +1,4 @@
-// Attack list item 4: body-size limits, request-rate limits, login CPU abuse.
+// Body-size limits, request-rate limits, login CPU abuse.
 //   node tests/security/03-abuse-limits.mjs      (server on :3312; reads the server's RSS with `ps`)
 import { execSync } from "node:child_process";
 import { BASE, EMAIL, check, finish, fixture, login, raw, resetLimits, startInterview } from "./lib/http.mjs";
@@ -28,9 +28,8 @@ async function bigPost(path, mb, headers = {}) {
 }
 
 // ---- body size -------------------------------------------------------------------
-// Criterion: a body is refused (4xx) without being buffered. Measured as server RSS: pre-fix one 150 MB POST
-// added ~745 MB. Fixed means: refused, and memory does not grow with the body (second and third post add < 60 MB each,
-// three 150 MB posts add < 300 MB in total).
+// A body is refused (4xx) without being buffered: the second and third 150 MB posts add < 60 MB of server RSS each,
+// and three add < 300 MB in total.
 async function bodyTest(id, title, path, headers = {}) {
   const runs = [];
   for (let i = 0; i < 3; i++) runs.push(await bigPost(path, 150, headers));
@@ -56,7 +55,7 @@ await bodyTest("B2", "a 150 MB POST to /api/interview/turn (candidate session) i
   check("B3", "500 heartbeat calls in a few seconds are rate-limited (some 429)", Boolean(codes[429]), JSON.stringify(codes));
 
   const bad = {};
-  for (let i = 0; i < 14; i++) { // wave 3: only FAILED attempts count, cap 300 / 10 min without a trusted proxy, so send 350
+  for (let i = 0; i < 14; i++) { // only failed attempts count; sends 350 against a cap of 300 / 10 min without a trusted proxy
     const rs = await Promise.all(Array.from({ length: 25 }, () => raw("/api/interview/start", { method: "POST", headers: J, body: JSON.stringify({ token: "Z".repeat(43), consent: true, mode: "voice" }) })));
     for (const x of rs) bad[x.status] = (bad[x.status] ?? 0) + 1;
   }

@@ -1,4 +1,4 @@
-// Attack list item 6: stored XSS (candidate name, job title, answers, notes, agency name, integrity detail,
+// Stored XSS (candidate name, job title, answers, notes, agency name, integrity detail,
 // logo upload) and CSV formula injection on the export.
 //   node tests/security/04-injection.mjs      (server on :3312). Restores the agency settings it changes.
 import { callAction, check, db, ensureContact, finish, raw, saveNoteForm, sessionCookie, startInterview, submitForm } from "./lib/http.mjs";
@@ -32,7 +32,7 @@ for (const [i, h] of hostile.entries()) {
   const S = await startInterview(token);
   await post("/api/interview/turn", S.cookie, { kind: "continue" });
   await post("/api/interview/turn", S.cookie, { kind: "answer", text: h.answer, source: "voice" });
-  await post("/api/interview/events", S.cookie, { type: ["paste", "typed_text", "shortcut", "copy", "tab_hidden", "window_blur", "extra_display", "camera_off"][i % 8], detail: XSS[i % XSS.length] }); // wave 7: all signal types
+  await post("/api/interview/events", S.cookie, { type: ["paste", "typed_text", "shortcut", "copy", "tab_hidden", "window_blur", "extra_display", "camera_off"][i % 8], detail: XSS[i % XSS.length] }); // every signal type
   await post("/api/interview/end", S.cookie, {});
   const id = S.cookie.split("=")[1].split(".")[0];
   ids.push(id);
@@ -57,7 +57,7 @@ const decoded = Buffer.from(stored.split(",")[1] ?? "", "base64").toString("utf8
 check("X3", "logo bytes are validated against the claimed image type (script/SVG bytes labelled image/png are refused)", !decoded.includes("<script"),
   `stored ${stored.slice(0, 22)}… decoding to "${decoded.slice(0, 30)}…"; rendered only via <img src=data:image/png>, so not script-executing today (defence in depth only)`);
 
-// control: a real PNG must be accepted, otherwise X1-X3 could be passing only because the settings post itself failed
+// control: a real PNG is accepted
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 await settingsForm({ logo: new File([PNG], "ok.png", { type: "image/png" }) });
 const ok = (await c.execute("select logo from settings")).rows[0].logo ?? "";

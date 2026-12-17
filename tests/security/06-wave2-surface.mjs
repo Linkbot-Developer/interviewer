@@ -1,5 +1,5 @@
-// Wave 2: the surface that did not exist in wave 1, plus the overlapping-answer finding (wave-1 #9).
-//   node tests/security/06-wave2-surface.mjs      (fixed build on :3312)
+// Recruiter-only routes, the maintenance endpoint and health, withdraw, and overlapping or stale answers.
+//   node tests/security/06-wave2-surface.mjs      (server on :3312)
 import { check, finish, fixture, raw, startInterview } from "./lib/http.mjs";
 
 const f = await fixture();
@@ -59,7 +59,7 @@ await post("/api/interview/turn", B.cookie, { kind: "continue" });
   check("N5b", "the data export of a withdrawn candidate is 404 (nothing left to hand out)", exp.status === 404, "status " + exp.status);
 }
 
-// ---- overlapping and stale answers (wave-1 finding 9) ----------------------------------
+// ---- overlapping and stale answers ----------------------------------------------------
 {
   const tC = await f.invite("Wave Charlie", "wc@example.com");
   const C = await startInterview(tC);

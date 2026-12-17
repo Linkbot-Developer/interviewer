@@ -25,8 +25,7 @@ try {
   for (const [name, when] of Object.entries(triggers)) await f.db.execute(`create trigger if not exists ${name} ${when} begin select raise(abort, 'simulated failure'); end`);
 
   const cases = [];
-  // Next prints an uncaught error some time after the response, so each case is judged on the log from its start to the
-  // END of the run (after a final wait), not on a fixed window. Canaries are unique per case, so later lines cannot confuse it.
+  // Judges each case on the log from its start to the end of the run, after a final wait. Canaries are unique per case.
   const runCase = async (label, canaries, marker, fn) => {
     const from = size();
     const res = await fn().catch((e) => ({ status: "threw " + e.name }));

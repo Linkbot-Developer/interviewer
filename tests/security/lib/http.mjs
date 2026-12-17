@@ -1,6 +1,5 @@
 // Shared helpers for the plain-Node attack scripts in tests/security/.
-// Target: a production server started on port 3312 (see .mission/prod-ready/brief.md).
-// Only test credentials from the mission brief are used.
+// Target: a production server started on port 3312, with test credentials only.
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -93,7 +92,7 @@ export async function db() {
   return createClient({ url: "file:" + path.join(root, "data/appsec.db") });
 }
 
-/** One real login per run of the suite, cached (the build limits logins to 30 / 10 min). */
+/** One real login per run of the suite, cached. */
 export async function sessionCookie() {
   const { readFileSync, writeFileSync } = await import("node:fs");
   const file = path.join((await import("node:os")).tmpdir(), "appsec-session-cookie.json");
@@ -107,7 +106,7 @@ export async function sessionCookie() {
   return l.cookie;
 }
 
-/** Wave 2: production builds refuse invites until Settings has a data-request contact. Sets it once. */
+/** Sets the Settings data-request contact once; production builds refuse invites without it. */
 export async function ensureContact(cookie) {
   const c = await db();
   const cfg = (await c.execute("select agency_name, accent_color, retention_days, privacy_contact from settings where id=1")).rows[0];
@@ -153,17 +152,15 @@ export async function startInterview(token, mode = "voice") {
   return { status: res.status, cookie, text: res.text, setCookies: res.setCookies };
 }
 
-/** Test setup on MY OWN database only: empties the persisted rate-limit counters so one phase cannot make the next trivially pass. */
+/** Empties the persisted rate-limit counters in the test database. */
 export async function resetLimits() {
   const c = await db();
   await c.execute("delete from rate_limits");
 }
 
 /**
- * Saves a reviewer note by posting the candidate page's note form the way a browser without JavaScript does (what a
- * browser sends before hydration): scrape the hidden $ACTION_* fields, send Origin and Referer of the site, do not follow
- * the redirect. A hand-built Next-Action call cannot reproduce the browser's FormData encoding (it ran the action with
- * an empty form), so this is the form path whose result (note stored) is verified by 09.
+ * Saves a reviewer note by posting the candidate page's note form the way a browser without JavaScript does: scrapes
+ * the hidden $ACTION_* fields, sends Origin and Referer of the site, and does not follow the redirect.
  */
 export async function saveNoteForm(cookie, candidateId, note) {
   const page = await raw(`/dashboard/candidates/${candidateId}`, { headers: { Cookie: cookie } });

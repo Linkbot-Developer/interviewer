@@ -1,4 +1,4 @@
-// Wave 2 diagnostic: names the one input/textarea/select without a label on the draft guide editor.
+// Diagnostic: names the one input/textarea/select without a label on the draft guide editor.
 // Usage: A11Y_OUT=a11y-wave2 node tests/a11y/probe3.mjs   (server on :3313 with the seeded DB)
 import { chromium } from "@playwright/test";
 import fs from "node:fs";

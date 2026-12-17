@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { say } from "../../e2e/fake-speech";
-import { activeDescription, ariaSnap, axe, contrast, finishInterview, focusAudit, fresh, readSeed, save, sendAnswer, targets, ANSWER } from "./lib";
+import { ariaSnap, auditPage, axe, contrast, focusAudit } from "./audit";
+import { activeDescription, ANSWER, clearLive, finishInterview, fresh, readLive, readSeed, save, sendAnswer, waitForTurn } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
@@ -30,8 +31,6 @@ async function joinByKeyboard(page: Page, link: string, trail: Record<string, un
   await page.keyboard.press("Enter");
 }
 
-const listening = (page: Page) => page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
-
 test("link-invalid and link-expired screens", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   await page.goto("/i/" + "x".repeat(32));
@@ -53,15 +52,9 @@ test("lobby: notice step and device step, keyboard only", async ({ browser }) =>
   await page.goto(seed.invites.lobby!.link);
   await expect(page.getByRole("heading", { name: "Your interviewer is an AI" })).toBeVisible();
   trail.titleNotice = await page.title();
-  await axe(page, "lobby-notice");
-  await ariaSnap(page, "lobby-notice");
-  await contrast(page, "lobby-notice");
-  await targets(page, "lobby-notice");
-  await focusAudit(page, "lobby-notice", 20);
+  await auditPage(page, "lobby-notice", 20);
 
-  // Is the step indicator's current step exposed to assistive tech?
   trail.stepIndicator = await page.evaluate(() => [...document.querySelectorAll('ol[aria-label="Steps"] li')].map((li) => ({ text: li.textContent, ariaCurrent: li.getAttribute("aria-current"), classes: li.className })));
-  // Disabled Continue button: is the reason programmatically available?
   const cont = page.getByRole("button", { name: "Continue to device check" });
   trail.continueDisabledBeforeConsent = await cont.isDisabled();
   trail.continueDescribedBy = await cont.getAttribute("aria-describedby");
@@ -73,24 +66,19 @@ test("lobby: notice step and device step, keyboard only", async ({ browser }) =>
   await expect(page.getByRole("heading", { name: /Check your camera/ })).toBeVisible();
   trail.focusAfterContinue = await activeDescription(page);
   trail.titleDevices = await page.title();
-  await axe(page, "lobby-devices-initial");
-  await ariaSnap(page, "lobby-devices-initial");
-  await contrast(page, "lobby-devices-initial");
-  await targets(page, "lobby-devices-initial");
-  await focusAudit(page, "lobby-devices-initial", 20);
+  await auditPage(page, "lobby-devices-initial", 20);
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.getByRole("button", { name: "Turn on camera and microphone" }).focus();
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+  await clearLive(page);
   await page.keyboard.press("Enter");
   await expect(page.getByText(/We cannot use your microphone/)).toBeVisible();
   trail.focusAfterEnableDevicesBlocked = await activeDescription(page);
-  trail.liveEventsAfterEnableDevicesBlocked = await page.evaluate(() => (window as unknown as { __live: unknown[] }).__live);
+  trail.liveEventsAfterEnableDevicesBlocked = await readLive(page);
   await axe(page, "lobby-devices-blocked");
   await ariaSnap(page, "lobby-devices-blocked");
   await contrast(page, "lobby-devices-blocked");
 
-  // Back button returns to step 1: where does focus go?
   await page.getByRole("button", { name: "Back" }).focus();
   await page.keyboard.press("Enter");
   trail.focusAfterBack = await activeDescription(page);
@@ -102,7 +90,7 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
   await joinByKeyboard(page, seed.invites.main!.link, trail);
-  await listening(page);
+  await waitForTurn(page);
   trail.titleListening = await page.title();
   trail.headings = await page.evaluate(() => [...document.querySelectorAll("h1,h2,h3")].map((h) => h.tagName + " " + h.textContent));
   trail.focusWhenListening = await activeDescription(page);
@@ -117,20 +105,15 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
     return { scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, tabbable: p.tabIndex >= 0, overflowY: getComputedStyle(p).overflowY };
   });
 
-  await axe(page, "room-listening");
-  await ariaSnap(page, "room-listening");
-  await contrast(page, "room-listening");
-  await targets(page, "room-listening");
-  await focusAudit(page, "room-listening", 30);
+  await auditPage(page, "room-listening", 30);
 
-  // Sound on, so the interviewer speaks; hold the "thinking" state with a delayed response.
   await page.getByRole("button", { name: "Sound off" }).click();
   trail.soundToggleAfterClick = await page.evaluate(() => ({ label: document.querySelector("footer button:last-child")?.textContent, buttons: [...document.querySelectorAll("footer button")].map((b) => `${b.textContent}|pressed=${b.getAttribute("aria-pressed")}`) }));
   await page.route("**/api/interview/turn", async (r) => {
     await new Promise((res) => setTimeout(res, 3500));
     await r.continue();
   });
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+  await clearLive(page);
   await say(page, ANSWER);
   await page.getByText("Anna is thinking…").waitFor();
   await axe(page, "room-thinking");
@@ -140,17 +123,16 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
   await axe(page, "room-speaking");
   await ariaSnap(page, "room-speaking");
   await page.unroute("**/api/interview/turn");
-  await listening(page);
-  trail.liveAfterOneExchange = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string; type: string; t: number }[] }).__live);
+  await waitForTurn(page);
+  trail.liveAfterOneExchange = await readLive(page);
   await page.getByRole("button", { name: "Sound off" }).click();
 
-  // End confirmation, keyboard only.
   const endBtn = page.getByRole("button", { name: "End", exact: true });
   await endBtn.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "End interview now" }).waitFor();
   trail.focusAfterEnterOnEnd = await activeDescription(page);
-  trail.endConfirmAnnounced = await page.evaluate(() => (window as unknown as { __live: { text: string }[] }).__live.slice(-3).map((e) => e.text));
+  trail.endConfirmAnnounced = (await readLive(page)).slice(-3).map((e) => e.text);
   await axe(page, "room-end-confirm");
   await ariaSnap(page, "room-end-confirm");
   await page.keyboard.press("Tab");
@@ -159,20 +141,17 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
   await page.keyboard.press("Enter");
   trail.focusAfterKeepGoing = await activeDescription(page);
 
-  // Run to the end.
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
-  const answers = await finishInterview(page);
-  trail.answersGiven = answers;
+  await clearLive(page);
+  trail.answersGiven = await finishInterview(page);
   trail.focusOnClosing = await activeDescription(page);
   trail.titleClosing = await page.title();
-  trail.closingLive = await page.evaluate(() => (window as unknown as { __live: { text: string }[] }).__live.slice(-4).map((e) => e.text));
+  trail.closingLive = (await readLive(page)).slice(-4).map((e) => e.text);
   await axe(page, "closing-completed");
   await ariaSnap(page, "closing-completed");
   await contrast(page, "closing-completed");
   await focusAudit(page, "closing-completed", 5);
   save("note-room-keyboard-and-aria.json", trail);
 
-  // Reload in same browser: closing screen again.
   await page.reload();
   await expect(page.getByText("What happens next")).toBeVisible();
   await context.close();
@@ -182,9 +161,9 @@ test("early end path and closing screen variant", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
   await joinByKeyboard(page, seed.invites.early!.link, trail);
-  await listening(page);
+  await waitForTurn(page);
   await sendAnswer(page, ANSWER);
-  await listening(page);
+  await waitForTurn(page);
   await page.getByRole("button", { name: "End", exact: true }).click();
   await page.getByRole("button", { name: "End interview now" }).click();
   await expect(page.getByText("What happens next")).toBeVisible();
@@ -196,17 +175,16 @@ test("reconnecting overlay", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
   await joinByKeyboard(page, seed.invites.offline!.link, trail);
-  await listening(page);
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+  await waitForTurn(page);
+  await clearLive(page);
   await page.getByRole("button", { name: "Mute" }).focus();
   await context.setOffline(true);
   await page.getByText("Reconnecting…").waitFor({ timeout: 15_000 });
   trail.focusWhenOverlayAppears = await activeDescription(page);
-  trail.liveWhenOffline = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string }[] }).__live.map((e) => `${e.region}: ${e.text}`));
+  trail.liveWhenOffline = (await readLive(page)).map((e) => `${e.region}: ${e.text}`);
   await axe(page, "room-reconnecting");
   await ariaSnap(page, "room-reconnecting");
   await contrast(page, "room-reconnecting");
-  // Can a keyboard user still reach controls while the overlay is up?
   trail.overlayCovers = await page.evaluate(() => {
     const ov = document.querySelector('[role="alert"]')!.getBoundingClientRect();
     const footer = document.querySelector("footer")!.getBoundingClientRect();
@@ -216,7 +194,7 @@ test("reconnecting overlay", async ({ browser }) => {
   await context.setOffline(false);
   await page.getByText("Reconnecting…").waitFor({ state: "detached", timeout: 30_000 });
   await page.waitForTimeout(500);
-  trail.liveAfterReconnect = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string }[] }).__live.slice(-6).map((e) => `${e.region}: ${e.text}`));
+  trail.liveAfterReconnect = (await readLive(page)).slice(-6).map((e) => `${e.region}: ${e.text}`);
   save("note-reconnect.json", trail);
   await context.close();
 });

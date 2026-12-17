@@ -6,11 +6,10 @@ import { ComingUpList } from "@/components/dashboard/coming-up";
 import { JobsTable } from "@/components/dashboard/jobs-table";
 import { DailyChart, Figures, Funnel } from "@/components/dashboard/pipeline";
 import { axisTop, countDelta, durationDelta, durationText, rateDelta, sinceText, todayText, whenText } from "@/components/dashboard/words";
-import { periodWindow, type JobHealth, type Pipeline, type Throughput } from "@/lib/dashboard/stats";
+import { periodWindow } from "@/lib/dashboard/figures";
+import type { JobHealth, Pipeline, Throughput } from "@/lib/dashboard/stats";
+import { DAY, HOUR, now } from "./clock";
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-const now = new Date(2026, 11, 17, 10, 0, 0);
 const t = now.getTime();
 const text = (el: Parameters<typeof renderToStaticMarkup>[0]) =>
   renderToStaticMarkup(el)

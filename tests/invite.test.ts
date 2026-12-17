@@ -1,12 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
-import { jobs } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
 import { initialState } from "@/lib/interview/state";
 import { candidateFromSession, consumeInvite, createInvite, findByToken, generateToken, hashToken, inviteStatus, sessionCookieValue } from "@/lib/invite";
+import { seedJob, tempDbFile } from "./helpers/app-db";
 
 let db: Db;
 const DAY = 24 * 60 * 60 * 1000;
@@ -14,10 +10,8 @@ const t0 = new Date("2026-01-10T09:00:00Z");
 const start = (now: Date) => ({ state: initialState(), now });
 
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-test-"));
-  db = await openDb(`file:${path.join(dir, "test.db")}`);
-  const job = { title: "Senior Frontend Engineer", description: "React.", seniority: "Senior", lengthMinutes: 15 };
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: t0, updatedAt: t0 });
+  db = await openDb(`file:${tempDbFile("test")}`);
+  await seedJob(db, { at: t0 });
 });
 
 const invite = () => createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0 });
@@ -40,7 +34,6 @@ describe("invite tokens", () => {
     expect(inviteStatus(candidate, new Date(t0.getTime() + 7 * DAY))).toBe("expired");
     const late = await consumeInvite(db, token, start(new Date(t0.getTime() + 7 * DAY + 1)));
     expect(late).toEqual({ ok: false, reason: "expired" });
-    // Still usable just inside the window.
     const onTime = await consumeInvite(db, token, start(new Date(t0.getTime() + 7 * DAY - 1000)));
     expect(onTime.ok).toBe(true);
   });
@@ -51,10 +44,9 @@ describe("invite tokens", () => {
     expect(first.ok).toBe(true);
     const second = await consumeInvite(db, token, start(new Date(t0.getTime() + 1000)));
     expect(second).toEqual({ ok: false, reason: "used" });
-    if (first.ok) {
-      expect(first.candidate.status).toBe("started");
-      expect(inviteStatus(first.candidate, new Date(t0.getTime() + 30 * DAY))).toBe("started");
-    }
+    if (!first.ok) return;
+    expect(first.candidate.status).toBe("started");
+    expect(inviteStatus(first.candidate, new Date(t0.getTime() + 30 * DAY))).toBe("started");
   });
 
   it("let only one of two simultaneous starts through", async () => {

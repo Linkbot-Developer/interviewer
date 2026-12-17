@@ -1,14 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { openDb, type Db } from "@/lib/db";
-import { auditLog, jobs, settings } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
+import type { Db } from "@/lib/db";
+import { auditLog, settings } from "@/lib/db/schema";
+import { openMeetingDb } from "./meeting-db";
 
-// Cookies are a map; the recruiter is signed in on session "sess-1"; the database is a throwaway file.
 const jar = new Map<string, string>();
 let testDb: Db;
 let signedIn: { email: string; sessionId: string } | null = { email: "recruiter@example.com", sessionId: "sess-1" };
@@ -32,9 +28,7 @@ const APP = "https://interviewer.example.com";
 const ENV = { LARK_APP_ID: "cli_test", LARK_APP_SECRET: "secret-do-not-leak", LARK_API_BASE: "", LARK_CALENDAR_ID: "", APP_URL: APP, SESSION_SECRET: "unit-test-secret-that-is-long-enough-000001", CALENDAR_ORGANIZER_EMAIL: "shared@agency.example" };
 
 beforeAll(async () => {
-  testDb = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-larkflow-")), "test.db")}`);
-  const job = { title: "Finance Lead", description: "Billing.", seniority: "Senior", lengthMinutes: 30 };
-  await testDb.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: new Date(), updatedAt: new Date() });
+  testDb = await openMeetingDb("larkflow", "Billing.");
   await testDb.update(settings).set({ calendarProvider: "lark" }).where(eq(settings.id, 1));
 });
 beforeEach(() => {
@@ -43,23 +37,23 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 const req = (p: string) => new NextRequest(`${APP}${p}`);
-const stateOf = (res: Response) => new URL(res.headers.get("location")!).searchParams.get("state")!;
+const locationOf = (res: Response) => new URL(res.headers.get("location")!);
+const stateOf = (res: Response) => locationOf(res).searchParams.get("state")!;
 const connect = async (next = "/dashboard/jobs/job1") => (await import("@/app/api/lark/connect/route")).GET(req(`/api/lark/connect?next=${encodeURIComponent(next)}`));
 const callback = async (q: string) => (await import("@/app/api/lark/callback/route")).GET(req(`/api/lark/callback?${q}`));
+const callbackOutcome = async (q: string) => locationOf(await callback(q)).searchParams.get("lark");
 
-function stubLark(userInfo: Record<string, unknown> = { open_id: "ou_alice", name: "Alice Tan" }) {
+function stubLark() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const p = new URL(url).pathname;
       if (p.endsWith("/authen/v2/oauth/token")) return Response.json({ code: 0, access_token: "u-user-token" });
-      if (p.endsWith("/authen/v1/user_info")) return Response.json({ code: 0, data: userInfo });
+      if (p.endsWith("/authen/v1/user_info")) return Response.json({ code: 0, data: { open_id: "ou_alice", name: "Alice Tan" } });
       throw new Error(`unrouted ${p}`);
     }),
   );
@@ -68,7 +62,7 @@ function stubLark(userInfo: Record<string, unknown> = { open_id: "ou_alice", nam
 describe("Connect Lark", () => {
   it("sends a signed-in recruiter to Lark with a fresh state and the site's own return address", async () => {
     const res = await connect();
-    const to = new URL(res.headers.get("location")!);
+    const to = locationOf(res);
     expect(to.origin).toBe("https://accounts.larksuite.com");
     expect(to.searchParams.get("client_id")).toBe("cli_test");
     expect(to.searchParams.get("redirect_uri")).toBe(`${APP}/api/lark/callback`);
@@ -80,24 +74,21 @@ describe("Connect Lark", () => {
   it("sends nobody to Lark when not signed in to the app", async () => {
     signedIn = null;
     const res = await connect();
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+    expect(locationOf(res).pathname).toBe("/login");
     expect(jar.size).toBe(0);
   });
 
   it("goes back with a notice when Lark is not set up", async () => {
     vi.stubEnv("LARK_APP_ID", "");
-    const res = await connect();
-    const to = new URL(res.headers.get("location")!);
+    const to = locationOf(await connect());
     expect(to.pathname).toBe("/dashboard/jobs/job1");
     expect(to.searchParams.get("lark")).toBe("unavailable");
   });
 
   it("will not be used to send people to another site afterwards", async () => {
-    const res = await connect("https://evil.example/phish");
-    const state = stateOf(res);
+    const state = stateOf(await connect("https://evil.example/phish"));
     stubLark();
-    const back = await callback(`code=abc&state=${state}`);
-    expect(new URL(back.headers.get("location")!).origin).toBe(APP);
+    expect(locationOf(await callback(`code=abc&state=${state}`)).origin).toBe(APP);
   });
 });
 
@@ -105,7 +96,7 @@ describe("the return from Lark", () => {
   it("remembers who the person is on this device, returns them to where they were, and audits it by name", async () => {
     const state = stateOf(await connect("/dashboard/jobs/job1"));
     stubLark();
-    const back = new URL((await callback(`code=one-time&state=${state}`)).headers.get("location")!);
+    const back = locationOf(await callback(`code=one-time&state=${state}`));
     expect(back.pathname).toBe("/dashboard/jobs/job1");
     expect(back.searchParams.get("lark")).toBe("connected");
     const { getLarkPerson } = await import("@/lib/meetings/lark-identity");
@@ -119,8 +110,7 @@ describe("the return from Lark", () => {
   it("refuses a state it did not issue, and connects nobody", async () => {
     await connect();
     stubLark();
-    const back = new URL((await callback("code=one-time&state=deadbeef")).headers.get("location")!);
-    expect(back.searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome("code=one-time&state=deadbeef")).toBe("failed");
     const { getLarkPerson } = await import("@/lib/meetings/lark-identity");
     expect(await getLarkPerson("sess-1")).toBeNull();
   });
@@ -129,25 +119,25 @@ describe("the return from Lark", () => {
     const state = stateOf(await connect());
     signedIn = { email: "recruiter@example.com", sessionId: "sess-2" };
     stubLark();
-    expect(new URL((await callback(`code=c&state=${state}`)).headers.get("location")!).searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome(`code=c&state=${state}`)).toBe("failed");
   });
 
   it("uses a state once", async () => {
     const state = stateOf(await connect());
     stubLark();
     await callback(`code=c&state=${state}`);
-    expect(new URL((await callback(`code=c&state=${state}`)).headers.get("location")!).searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome(`code=c&state=${state}`)).toBe("failed");
   });
 
   it("treats a refusal at Lark, a missing code and a failed exchange as a failure, never a crash", async () => {
     stubLark();
     let state = stateOf(await connect());
-    expect(new URL((await callback(`error=access_denied&state=${state}`)).headers.get("location")!).searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome(`error=access_denied&state=${state}`)).toBe("failed");
     state = stateOf(await connect());
-    expect(new URL((await callback(`state=${state}`)).headers.get("location")!).searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome(`state=${state}`)).toBe("failed");
     state = stateOf(await connect());
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: 20064, error: "invalid_grant" }, { status: 400 })));
-    expect(new URL((await callback(`code=bad&state=${state}`)).headers.get("location")!).searchParams.get("lark")).toBe("failed");
+    expect(await callbackOutcome(`code=bad&state=${state}`)).toBe("failed");
   });
 
   it("does not hand one person's connection to another session on the same device", async () => {
@@ -156,7 +146,6 @@ describe("the return from Lark", () => {
     await callback(`code=c&state=${state}`);
     const { getLarkPerson } = await import("@/lib/meetings/lark-identity");
     expect(await getLarkPerson("sess-1")).not.toBeNull();
-    // The next person signs in to the app on the same browser: a new session id.
     expect(await getLarkPerson("sess-2")).toBeNull();
   });
 });
@@ -213,7 +202,7 @@ describe("checkAvailabilityAction", () => {
   });
 
   it("says busy with the clashing window and free times that are not busy, and nothing but times", async () => {
-    const start = new Date(Date.UTC(2027, 0, 12, 3, 0)); // a Tuesday, 11:00 in Singapore
+    const start = new Date(Date.UTC(2027, 0, 12, 3, 0));
     vi.setSystemTime(new Date(Date.UTC(2027, 0, 11, 0, 0)));
     try {
       await spyBusy(async () => [{ start: new Date(start.getTime() - 15 * 60_000), end: new Date(start.getTime() + 45 * 60_000) }]);
@@ -230,7 +219,6 @@ describe("checkAvailabilityAction", () => {
 
   it("gives extra time its due: a 2x person needs a longer free slot", async () => {
     const start = soon();
-    // Busy starting 40 minutes in: clear for a 30(+5) minute slot, clashing with a 60(+5) minute one.
     await spyBusy(async () => [{ start: new Date(start.getTime() + 40 * 60_000), end: new Date(start.getTime() + 100 * 60_000) }]);
     expect((await ask(start, { timeFactor: 100 })).state).toBe("free");
     expect((await ask(start, { timeFactor: 200 })).state).toBe("busy");

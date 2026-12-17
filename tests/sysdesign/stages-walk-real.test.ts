@@ -1,20 +1,16 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
 import { applications, candidates, jobs, settings, type Candidate } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
 import { consumeInvite, generateToken, hashToken } from "@/lib/invite";
 import { initialState } from "@/lib/interview/state";
 import { decide, type DecideEvent } from "@/lib/stages/decide";
 import { issueStageLink } from "@/lib/stages/links";
 import { cancelStageRow, rescheduleStageRow } from "@/lib/stages/schedule";
 import type { StageDef, StageMode } from "@/lib/stages/types";
-
-// b1 step 3 (second half): the random walk against the REAL actions on a temp libSQL file. Invariants are asserted by SQL
-// after every step. Two recruiters (or a recruiter and a candidate) sometimes act at the same moment.
+import { tempDbFile } from "../helpers/app-db";
+import { publishedJob } from "../helpers/interview";
+import { mulberry32 } from "../helpers/rng";
 
 const H = 3_600_000;
 const WALKS = 300;
@@ -24,24 +20,12 @@ const PLAN: StageDef[] = [
   { id: "s2", title: "Two", roundIds: ["b"], kind: "ai", lengthMin: 20 },
   { id: "s3", title: "Three", roundIds: ["c"], kind: "ai", lengthMin: 20 },
 ];
-
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+const EVENTS: DecideEvent[] = ["recruiter_advance", "recruiter_hold", "recruiter_reject", "recruiter_shortlist", "recruiter_clear_decision"];
 
 let db: Db;
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-stages-walk-"));
-  db = await openDb(`file:${path.join(dir, "test.db")}`);
-  const input = { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 30 };
-  await db.insert(jobs).values({ id: "job1", ...input, language: "en-US", status: "published", guide: templateGuide(input), createdAt: new Date(), updatedAt: new Date() });
+  db = await openDb(`file:${tempDbFile("stages-walk")}`);
+  await db.insert(jobs).values(publishedJob("job1", { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 30 }, new Date()));
   await db.insert(settings).values({ id: 1, retentionDays: 30, updatedAt: new Date() } as never).onConflictDoNothing();
 });
 
@@ -62,14 +46,18 @@ async function create(walk: number, mode: StageMode) {
 
 const all = (appId: string) => db.select().from(candidates).where(eq(candidates.applicationId, appId));
 
-/** SQL-level invariants (design-v1 section 3, the ones observable from rows). Returns violations. */
+/** The invariant violations visible in an application's rows. */
 async function check(appId: string): Promise<string[]> {
   const v: string[] = [];
   const [app] = await db.select().from(applications).where(eq(applications.id, appId));
   const rows = await all(appId);
   const live = rows.filter((r) => !r.cancelledAt);
   const byIndex = new Map<number, Candidate[]>();
-  for (const r of live) byIndex.set(r.stageIndex, [...(byIndex.get(r.stageIndex) ?? []), r]);
+  for (const r of live) {
+    const atIndex = byIndex.get(r.stageIndex);
+    if (atIndex) atIndex.push(r);
+    else byIndex.set(r.stageIndex, [r]);
+  }
   for (const [i, l] of byIndex) if (l.length > 1) v.push(`1: ${l.length} live rows at stage ${i}`);
   if (live.filter((r) => r.status === "started").length > 1) v.push("2: two sessions started at once");
   for (const r of live) {
@@ -80,18 +68,14 @@ async function check(appId: string): Promise<string[]> {
     if (r.stageIndex > 0 && !r.unlockedAt && app!.mode === "gated") v.push(`4: gated stage ${r.stageIndex} has no unlock record`);
   }
   if (app!.status === "rejected") {
-    // The session that carries the reject stays as it was (state "rejected"; the link predicate refuses it). Every other one is cancelled or finished.
     if (live.some((r) => (r.status === "invited" || r.status === "started") && r.decision !== "reject")) v.push("5: rejected application still has an unfinished live session");
     if (!live.some((r) => r.decision === "reject")) v.push("5b: rejected application without a rejected session");
   }
   if (app!.status === "shortlisted" && !live.some((r) => r.decision === "shortlist")) v.push("6: shortlisted application without a shortlisted session");
   if (app!.status === "active" && live.some((r) => r.decision === "reject" || r.decision === "shortlist") && rows.length > 1) v.push("6b: active application holds a final decision");
   for (const r of rows) if (r.cancelledAt && (r.sessionHash || r.status === "started")) v.push(`7: cancelled stage ${r.stageIndex} keeps a session`);
-  // one decision per row, with its author and time
   for (const r of rows) if (!!r.decision !== !!r.decisionAt || !!r.decision !== !!r.decisionBy) v.push(`8: row ${r.stageIndex} decision/at/by disagree`);
-  // a stage that was unlocked (gated) has a recruiter on record
   for (const r of rows) if (!!r.unlockedAt !== !!r.unlockedBy) v.push(`9: row ${r.stageIndex} unlock time/author disagree`);
-  // retention: one date across the live rows of a multi-stage application, equal to the application's
   const dates = new Set(live.map((r) => r.purgeAfter?.getTime() ?? null));
   if (dates.size > 1 && live.some((r) => r.purgeAfter)) v.push(`10: live rows carry different purge dates`);
   return v;
@@ -113,11 +97,10 @@ describe(`${WALKS} seeded walks against the real actions on a temp libSQL file`,
     let interleaved = 0;
     const failures: string[] = [];
     for (let walk = 0; walk < WALKS; walk++) {
-      const rand = rng(1000 + walk);
+      const rand = mulberry32(1000 + walk);
       const pick = <T,>(xs: T[]): T => xs[Math.floor(rand() * xs.length)]!;
       const mode: StageMode = rand() < 0.5 ? "gated" : "scheduled";
       const appId = await create(walk, mode);
-      const events: DecideEvent[] = ["recruiter_advance", "recruiter_hold", "recruiter_reject", "recruiter_shortlist", "recruiter_clear_decision"];
 
       const act = async (): Promise<void> => {
         const rows = (await all(appId)).filter((r) => !r.cancelledAt);
@@ -127,7 +110,7 @@ describe(`${WALKS} seeded walks against the real actions on a temp libSQL file`,
         if (roll < 0.22) return candidateStart(row);
         if (roll < 0.40) return candidateFinish(row, rand() < 0.2);
         if (roll < 0.84) {
-          const r = await decide(db, row.id, pick(events), "r@example.com", { confirmed: rand() < 0.6, acknowledged: rand() < 0.5 });
+          const r = await decide(db, row.id, pick(EVENTS), "r@example.com", { confirmed: rand() < 0.6, acknowledged: rand() < 0.5 });
           r.ok ? applied++ : refused++;
           return;
         }
@@ -154,8 +137,6 @@ describe(`${WALKS} seeded walks against the real actions on a temp libSQL file`,
       }
     }
     expect(failures.slice(0, 5)).toEqual([]);
-    // The walk really did something: many accepted and many refused actions, and real overlaps.
-    // (Most walks end early with a reject, so the totals are in the hundreds, not the thousands.)
     expect(applied).toBeGreaterThan(400);
     expect(refused).toBeGreaterThan(400);
     expect(interleaved).toBeGreaterThan(300);

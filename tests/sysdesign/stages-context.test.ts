@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
@@ -9,6 +6,7 @@ import { templateGuide } from "@/lib/guide/mock";
 import { loadStageContext } from "@/lib/stages/api";
 import { stagePresets } from "@/lib/stages/presets";
 import type { StageDef, StageMode } from "@/lib/stages/types";
+import { tempDbFile } from "../helpers/app-db";
 
 const H = 3_600_000;
 const NOW = new Date("2026-12-14T09:00:00Z");
@@ -21,7 +19,7 @@ const meetingPlan: StageDef[] = three.map((s, i) => (i === 2 ? { ...s, kind: "me
 
 let db: Db;
 beforeAll(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-stages-context-")), "t.db")}`);
+  db = await openDb(`file:${tempDbFile("stages-context")}`);
   await db.insert(jobs).values({ id: "job1", ...jobRow, language: "en-US", status: "published", guide, createdAt: NOW, updatedAt: NOW });
 });
 
@@ -121,11 +119,10 @@ describe("loadStageContext", () => {
     const c = await ctx(rejected.ids[1]!);
     const text = JSON.stringify(c);
     expect(text).not.toMatch(/reject|decision|Pat Example|pat@example|hash-/i);
-    // hasMeetingStage is a plan-level fact (no personal data, nothing about this application's outcome).
     expect(Object.keys(c!).sort()).toEqual(["agencyTz", "hasMeetingStage", "meetingPlatformCount", "lengthMin", "nextStepKind", "stageM", "stageN", "title", "view"].sort());
   });
 
-  it("done: a finished stage shows the closing page even when the application was rejected afterwards (approved R5)", async () => {
+  it("done: a finished stage shows the closing page even when the application was rejected afterwards", async () => {
     const rejected = await build({ mode: "gated", stages: three, appStatus: "rejected", rows: [{ status: "completed", decision: "reject" }] });
     expect((await ctx(rejected.ids[0]!))?.view).toBe("done");
     const plain = await build({ mode: "gated", stages: three, rows: [{ status: "completed" }] });
@@ -137,7 +134,6 @@ describe("loadStageContext", () => {
   it("withdrawn: an erased multi-stage application resolves to withdrawn from any of its links", async () => {
     const erased = await build({ mode: "gated", stages: three, appDeleted: true, rows: [{ status: "completed", deletedAt: NOW }, { deletedAt: NOW }] });
     for (const id of erased.ids) expect(await ctx(id)).toMatchObject({ view: "withdrawn", stageM: 3 });
-    // The row alone being erased (the application not yet marked) is withdrawn too.
     const rowOnly = await build({ mode: "scheduled", stages: three, rows: [{ deletedAt: NOW }] });
     expect((await ctx(rowOnly.ids[0]!))?.view).toBe("withdrawn");
   });

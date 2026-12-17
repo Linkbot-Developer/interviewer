@@ -26,6 +26,8 @@ describe("batchBlocker", () => {
 });
 
 describe("createBatch", () => {
+  const threeRows = () => [row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com"), row("c", "Chen", "c@example.com")];
+
   it("creates one link per row, in order, one at a time", async () => {
     const order: string[] = [];
     let running = 0;
@@ -38,7 +40,7 @@ describe("createBatch", () => {
       running -= 1;
       return ok(r.name);
     });
-    const out = await createBatch([row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com"), row("c", "Chen", "c@example.com")], create);
+    const out = await createBatch(threeRows(), create);
     expect(order).toEqual(["Aisha", "Ben", "Chen"]);
     expect(overlap).toBe(false);
     expect(out.created.map((c) => c.row.id)).toEqual(["a", "b", "c"]);
@@ -47,7 +49,7 @@ describe("createBatch", () => {
 
   it("keeps the others when one fails, and says why under that row", async () => {
     const create = async (r: InviteRow): Promise<InviteResult> => (r.name === "Ben" ? { ok: false, error: "Publish the guide before inviting candidates." } : ok(r.name));
-    const out = await createBatch([row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com"), row("c", "Chen", "c@example.com")], create);
+    const out = await createBatch(threeRows(), create);
     expect(out.created.map((c) => c.row.name)).toEqual(["Aisha", "Chen"]);
     expect(out.failed).toEqual([{ row: expect.objectContaining({ id: "b" }), error: "Publish the guide before inviting candidates." }]);
   });
@@ -64,7 +66,7 @@ describe("createBatch", () => {
 
   it("reports progress before each row so the status line can say 'Creating link 2 of 3'", async () => {
     const seen: [number, number][] = [];
-    await createBatch([row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com"), row("c", "Chen", "c@example.com")], async (r) => ok(r.name), (n, total) => seen.push([n, total]));
+    await createBatch(threeRows(), async (r) => ok(r.name), (n, total) => seen.push([n, total]));
     expect(seen).toEqual([[1, 3], [2, 3], [3, 3]]);
   });
 

@@ -1,18 +1,7 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-const jar = vi.hoisted(() => ({ map: new Map<string, string>() }));
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (jar.map.has(name) ? { name, value: jar.map.get(name)! } : undefined),
-    set: (name: string, value: string) => void jar.map.set(name, value),
-    delete: (name: string) => void jar.map.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
+vi.mock("next/headers", async () => (await import("../helpers/next-request")).nextHeaders());
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: () => undefined }));
 
 import { openDb, type Db } from "@/lib/db";
@@ -24,6 +13,8 @@ import { importBlocked, MEETING_NOTICE_VERSION } from "@/lib/meetings/import";
 import { effectiveMeetingNoticeVersion, effectiveNoticeVersion } from "@/lib/processors";
 import { noticeVersionFor } from "@/lib/stages/notice";
 import { stagePresets } from "@/lib/stages/presets";
+import { candidateRow, tempDbFile } from "../helpers/app-db";
+import { publishedJob } from "../helpers/interview";
 
 let db: Db;
 vi.mock("@/lib/db", async (orig) => ({ ...(await orig<typeof import("@/lib/db")>()), getDb: async () => db }));
@@ -32,18 +23,18 @@ const { POST: consentPost } = await import("@/app/api/meeting/consent/route");
 
 const now = new Date();
 const jobRow = { title: "Finance Lead", description: "Billing.", seniority: "Senior", lengthMinutes: 45 };
-const guide = templateGuide(jobRow);
-const plan = stagePresets(guide).find((p) => p.id === "two")!.stages;
+const plan = stagePresets(templateGuide(jobRow)).find((p) => p.id === "two")!.stages;
+const stageVersion = (base: string) => `${base}#stages.${STAGES_NOTICE_REV}`;
 
 process.env.ALLOW_DEMO_MODE = "true";
 
 beforeAll(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-stages-notice-")), "t.db")}`);
-  await db.insert(jobs).values({ id: "job1", ...jobRow, language: "en-US", status: "published", guide, createdAt: now, updatedAt: now });
+  db = await openDb(`file:${tempDbFile("stages-notice")}`);
+  await db.insert(jobs).values(publishedJob("job1", jobRow, now));
 });
 
 let n = 0;
-/** One session row of an application with `stageCount` stages (1 = single-stage), stage 0 unless said otherwise. */
+/** Invites one candidate as stage 0 of an application with `stageCount` stages, or with no application. */
 async function session(opts: { stageCount: number; kind?: "ai" | "meeting"; withApplication?: boolean }) {
   n += 1;
   const appId = `app-${n}`;
@@ -60,15 +51,14 @@ async function session(opts: { stageCount: number; kind?: "ai" | "meeting"; with
     ...(opts.kind === "meeting" ? { meeting: { provider: "lark" as const, ref: "https://x.larksuite.com/j/1", at: now } } : {}),
   });
   if (withApp) await db.update(candidates).set({ applicationId: appId, stageIndex: 0, stageId: plan[0]!.id }).where(eq(candidates.id, candidate.id));
-  const [fresh] = await db.select().from(candidates).where(eq(candidates.id, candidate.id));
-  return { candidate: fresh!, token };
+  return { candidate: await candidateRow(db, candidate.id), token };
 }
-const row = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!;
+const row = (id: string) => candidateRow(db, id);
 
-const startReq = (token: string, noticeVersion: string) =>
-  startPost(new Request("http://localhost/api/interview/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, consent: true, mode: "voice", noticeVersion }) }));
-const consentReq = (token: string, noticeVersion: string) =>
-  consentPost(new Request("http://localhost/api/meeting/consent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, choice: "agree", noticeVersion }) }));
+const postJson = (post: (req: Request) => Promise<Response>, url: string, body: unknown) =>
+  post(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+const startReq = (token: string, noticeVersion: string) => postJson(startPost, "http://localhost/api/interview/start", { token, consent: true, mode: "voice", noticeVersion });
+const consentReq = (token: string, noticeVersion: string) => postJson(consentPost, "http://localhost/api/meeting/consent", { token, choice: "agree", noticeVersion });
 
 describe("STAGES_NOTICE_REV", () => {
   it("is an integer constant that starts at 1", () => {
@@ -95,8 +85,8 @@ describe("noticeVersionFor", () => {
   it("adds #stages.<REV> to the effective version for a session whose application has more than one stage", async () => {
     const ai = await session({ stageCount: 2 });
     const meeting = await session({ stageCount: 2, kind: "meeting" });
-    expect(await noticeVersionFor(db, ai.candidate)).toBe(`${effectiveNoticeVersion()}#stages.${STAGES_NOTICE_REV}`);
-    expect(await noticeVersionFor(db, meeting.candidate)).toBe(`${effectiveMeetingNoticeVersion()}#stages.${STAGES_NOTICE_REV}`);
+    expect(await noticeVersionFor(db, ai.candidate)).toBe(stageVersion(effectiveNoticeVersion()));
+    expect(await noticeVersionFor(db, meeting.candidate)).toBe(stageVersion(effectiveMeetingNoticeVersion()));
   });
 
   it("does not treat a stage plan with a single entry as multi-stage", async () => {
@@ -111,10 +101,10 @@ describe("noticeVersionFor", () => {
 describe("POST /api/interview/start with stages", () => {
   it("stores the consent under the stage version", async () => {
     const { candidate, token } = await session({ stageCount: 2 });
-    const stageVersion = `${effectiveNoticeVersion()}#stages.${STAGES_NOTICE_REV}`;
-    const r = await startReq(token, stageVersion);
+    const version = stageVersion(effectiveNoticeVersion());
+    const r = await startReq(token, version);
     expect(r.status).toBe(200);
-    expect((await row(candidate.id)).noticeVersion).toBe(stageVersion);
+    expect((await row(candidate.id)).noticeVersion).toBe(version);
   });
 
   it("refuses the single-stage version on a multi-stage link (409) and leaves the link unused", async () => {
@@ -130,7 +120,7 @@ describe("POST /api/interview/start with stages", () => {
     const single = await session({ stageCount: 1 });
     const legacy = await session({ stageCount: 1, withApplication: false });
     for (const s of [single, legacy]) {
-      const r = await startReq(s.token, `${effectiveNoticeVersion()}#stages.${STAGES_NOTICE_REV}`);
+      const r = await startReq(s.token, stageVersion(effectiveNoticeVersion()));
       expect(r.status).toBe(409);
       expect((await row(s.candidate.id)).tokenConsumedAt).toBeNull();
     }
@@ -156,9 +146,9 @@ describe("POST /api/interview/start with stages", () => {
 describe("POST /api/meeting/consent with stages", () => {
   it("stores the consent under the meeting stage version", async () => {
     const { candidate, token } = await session({ stageCount: 2, kind: "meeting" });
-    const stageVersion = `${effectiveMeetingNoticeVersion()}#stages.${STAGES_NOTICE_REV}`;
-    expect((await consentReq(token, stageVersion)).status).toBe(200);
-    expect((await row(candidate.id)).noticeVersion).toBe(stageVersion);
+    const version = stageVersion(effectiveMeetingNoticeVersion());
+    expect((await consentReq(token, version)).status).toBe(200);
+    expect((await row(candidate.id)).noticeVersion).toBe(version);
   });
 
   it("refuses the single-stage version on a multi-stage link, and the multi-stage version on a single-stage link", async () => {
@@ -166,7 +156,7 @@ describe("POST /api/meeting/consent with stages", () => {
     expect((await consentReq(multi.token, effectiveMeetingNoticeVersion())).status).toBe(409);
     expect((await row(multi.candidate.id)).consentAt).toBeNull();
     const single = await session({ stageCount: 1, kind: "meeting" });
-    expect((await consentReq(single.token, `${effectiveMeetingNoticeVersion()}#stages.${STAGES_NOTICE_REV}`)).status).toBe(409);
+    expect((await consentReq(single.token, stageVersion(effectiveMeetingNoticeVersion()))).status).toBe(409);
     expect((await row(single.candidate.id)).consentAt).toBeNull();
     expect((await consentReq(single.token, effectiveMeetingNoticeVersion())).status).toBe(200);
   });
@@ -184,9 +174,8 @@ describe("importBlocked compares against the server-computed version", () => {
 
   it("still refuses a stage version stored on a single-stage session, and keeps today's behaviour with no third argument", async () => {
     const { candidate } = await session({ stageCount: 1, kind: "meeting" });
-    const stage = `${effectiveMeetingNoticeVersion()}#stages.${STAGES_NOTICE_REV}`;
     const expected = await noticeVersionFor(db, candidate);
-    expect(importBlocked({ ...candidate, consentAt: now, noticeVersion: stage }, enabled, expected)).toMatch(/notice changed/);
+    expect(importBlocked({ ...candidate, consentAt: now, noticeVersion: stageVersion(effectiveMeetingNoticeVersion()) }, enabled, expected)).toMatch(/notice changed/);
     expect(importBlocked({ ...candidate, consentAt: now, noticeVersion: effectiveMeetingNoticeVersion() }, enabled)).toBeNull();
   });
 });

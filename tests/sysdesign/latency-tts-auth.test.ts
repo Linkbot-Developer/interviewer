@@ -1,7 +1,4 @@
-// latency-a: /api/tts no longer depends on the saved interviewer turn. The server signs each sentence it streams
-// (candidate id + interviewer turn seq + sentence index + text); the route speaks only a validly signed sentence,
-// and the per-interview character budget still applies. Provider calls are mocked and counted.
-//   pnpm exec vitest run tests/sysdesign/latency-tts-auth
+// /api/tts speaks only a sentence the server signed for this candidate, turn and index, within the per-interview character budget.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const cookieJar: { value?: string } = {};
@@ -26,16 +23,15 @@ vi.mock("ai", async (importOriginal) => {
 import { openDb, type Db } from "@/lib/db";
 import { jobs } from "@/lib/db/schema";
 import { TTS_CHAR_BUDGET } from "@/lib/env";
-import { templateGuide } from "@/lib/guide/mock";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
 import { issueReceipt } from "@/lib/voice/receipt";
 import { signSentence, verifySentence } from "@/lib/voice/sentence";
+import { publishedJob } from "../helpers/interview";
 
 let db: Db;
 let candidateId = "";
 const t0 = new Date();
-const jobIn = { title: "Backend Engineer", description: "Build services.", seniority: "Senior", lengthMinutes: 15 };
 const SENTENCE = "Hello Sam, welcome to your interview.";
 const post = async (body: unknown) => {
   const { POST } = await import("@/app/api/tts/route");
@@ -48,16 +44,15 @@ const signed = (over: Partial<{ candidateId: string; seq: number; n: number; tex
 
 beforeAll(async () => {
   process.env.SESSION_SECRET = "latency-tts-test-secret-0123456789abcdef";
-  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key"; // serverTts becomes true; the provider call is mocked
+  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key";
   db = await openDb(":memory:");
   (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db);
-  await db.insert(jobs).values({ id: "job1", ...jobIn, language: "en-US", status: "published", guide: templateGuide(jobIn), createdAt: t0, updatedAt: t0 });
+  await db.insert(jobs).values(publishedJob("job1", { title: "Backend Engineer", description: "Build services.", seniority: "Senior", lengthMinutes: 15 }, t0));
   const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0 });
   const started = await consumeInvite(db, token, { state: initialState(), now: t0 });
   if (!started.ok) throw new Error("could not start");
   candidateId = candidate.id;
   cookieJar.value = sessionCookieValue(candidate.id, started.sessionKey);
-  // Deliberately NO interviewer turn is saved: a sentence is spoken while its reply is still streaming.
 });
 
 describe("sentence signatures", () => {
@@ -123,7 +118,7 @@ describe("/api/tts speaks only a signed sentence", () => {
   it("still enforces the per-interview character budget on signed sentences", async () => {
     spoken.calls = 0;
     spoken.chars = 0;
-    const long = "A fairly long signed sentence about the role and the team. ".repeat(19).trim(); // < 1200
+    const long = "A fairly long signed sentence about the role and the team. ".repeat(19).trim();
     let limited = 0;
     for (let i = 0; i < 150; i++) {
       const res = await post(signed({ seq: 10 + i, n: 0, text: long }));

@@ -1,6 +1,6 @@
 // The candidate's browser side of recording, with MediaRecorder, the audio graph and the server stubbed: what reaches the
 // server, and what the closing page is told, when the browser or the network lets the recording down.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 class FakeRecorder {
   static fail: "construct" | "start" | null = null;
@@ -65,7 +65,6 @@ beforeEach(() => {
   vi.stubGlobal("MediaRecorder", FakeRecorder);
   vi.stubGlobal("MediaStream", class {});
 });
-afterEach(() => vi.unstubAllGlobals());
 
 describe("a browser that cannot start a recorder", () => {
   it.each(["construct", "start"] as const)("records nothing, tells the server so the review page can say why, and the closing page says it was not saved (%s fails)", async (fail) => {

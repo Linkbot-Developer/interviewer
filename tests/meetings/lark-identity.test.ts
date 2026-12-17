@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getRecruiter: vi.fn() }));
@@ -12,7 +12,6 @@ beforeEach(async () => {
   vi.resetModules();
   identity = await import("@/lib/meetings/lark-identity");
 });
-afterEach(() => vi.unstubAllEnvs());
 
 const later = () => Date.now() + 60_000;
 

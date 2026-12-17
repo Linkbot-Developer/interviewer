@@ -1,13 +1,11 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { getImportWaiting, getInterrupted, getReviewQueue, nextToReview } from "@/components/jobs/review-queue";
+import { getInterrupted, getReviewQueue, nextToReview } from "@/components/jobs/review-queue";
 import { getDb, type Db } from "@/lib/db";
 import { candidates, jobs } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
 import { createInvite } from "@/lib/invite";
+import { tempDbFile } from "../helpers/app-db";
+import { publishedJob } from "../helpers/interview";
 
 const t = (day: number) => new Date(Date.UTC(2026, 11, day, 9, 0, 0));
 const jobInput = { title: "Finance Lead", description: "Billing and reconciliation for a growing team.", seniority: "Senior", lengthMinutes: 30 };
@@ -23,13 +21,10 @@ async function person(jobId: string, patch: Patch) {
 }
 
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-uiux-queue-"));
-  process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+  process.env.DATABASE_URL = `file:${tempDbFile("uiux-queue")}`;
   (globalThis as { __interviewerDb?: unknown }).__interviewerDb = undefined;
   db = await getDb();
-  const guide = templateGuide(jobInput);
-  await db.insert(jobs).values({ id: "jobA", ...jobInput, title: "Senior Frontend Engineer", language: "en-US", status: "published", guide, createdAt: t(1), updatedAt: t(1) });
-  await db.insert(jobs).values({ id: "jobB", ...jobInput, language: "en-US", status: "published", guide, createdAt: t(1), updatedAt: t(1) });
+  await db.insert(jobs).values([publishedJob("jobA", jobInput, t(1), { title: "Senior Frontend Engineer" }), publishedJob("jobB", jobInput, t(1))]);
 });
 
 describe("getReviewQueue", () => {
@@ -66,18 +61,9 @@ describe("getReviewQueue", () => {
     expect(times).toEqual([...times].sort((x, y) => x - y));
     expect(Object.keys(items[0]!)).not.toContain("band");
   });
-});
 
-describe("getImportWaiting", () => {
-  it("lists human-led candidates who agreed and have no transcript yet", async () => {
-    const waiting = await person("jobB", { kind: "meeting", meetingProvider: "microsoft", consentAt: t(5) });
-    const declined = await person("jobB", { kind: "meeting", meetingProvider: "microsoft", consentAt: t(5), consentDeclinedAt: t(5) });
-    const noConsent = await person("jobB", { kind: "meeting", meetingProvider: "zoom" });
+  it("lists an imported meeting with kind meeting", async () => {
     const imported = await person("jobB", { kind: "meeting", meetingProvider: "zoom", consentAt: t(5), transcriptImportedAt: t(6), status: "completed", completedAt: t(6), reportStatus: "ready" });
-    const waits = await getImportWaiting();
-    expect(waits.find((i) => i.candidateId === waiting)).toMatchObject({ kind: "meeting", provider: "microsoft" });
-    const ids = waits.map((i) => i.candidateId);
-    for (const id of [declined, noConsent, imported]) expect(ids).not.toContain(id);
     expect((await getReviewQueue()).find((i) => i.candidateId === imported)).toMatchObject({ kind: "meeting" });
   });
 });

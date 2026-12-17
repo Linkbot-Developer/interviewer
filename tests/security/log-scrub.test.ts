@@ -1,9 +1,6 @@
-// Wave 8: what the console scrubber (scrubLogArg / installLogScrubber in src/lib/log.ts) does with the shapes of
-// errors a framework or library can hand to console.error. Output is rendered with util.inspect, which is what
-// Node's console prints. Each case carries SECRET text in the statement's parameters; none may survive.
-//   node_modules/.bin/vitest run tests/security/log-scrub.test.ts
+// scrubLogArg and installLogScrubber remove statement parameters from every error shape console.error can print.
 import { inspect } from "node:util";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { installLogScrubber, scrubLogArg } from "@/lib/log";
 
 const SECRET = "SECRET-candidate-note-she-is-pregnant";
@@ -14,8 +11,6 @@ const dbError = () =>
     cause: Object.assign(new Error("SQLITE_CONSTRAINT: simulated"), { code: "SQLITE_CONSTRAINT" }),
   });
 const shown = (v: unknown) => inspect(scrubLogArg(v), { depth: 6 });
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("scrubLogArg leaves no statement parameters in what console prints", () => {
   it("a database error (message, params and query properties)", () => expect(shown(dbError())).not.toContain(SECRET));

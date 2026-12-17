@@ -1,16 +1,13 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDb, type Db } from "@/lib/db";
-import { candidates, jobs } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
+import { candidates } from "@/lib/db/schema";
 import { googleCalendarUrl, icsFile, type InterviewEvent } from "@/lib/ics";
 import { createInvite, generateToken } from "@/lib/invite";
+import { seedJob, tempDbFile } from "./helpers/app-db";
+import { icsStamp, unfold } from "./helpers/ics";
 
-const dir = mkdtempSync(path.join(tmpdir(), "interviewer-ics-"));
-process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+process.env.DATABASE_URL = `file:${tempDbFile("ics")}`;
 process.env.APP_URL = "https://jobs.example.com";
 
 const { GET } = await import("@/app/i/[token]/calendar/route");
@@ -18,7 +15,6 @@ const { GET } = await import("@/app/i/[token]/calendar/route");
 const event: InterviewEvent = {
   uid: "cand1@jobs.example.com",
   sequence: 1767000000,
-  // 09:30 in Jakarta (UTC+7) is 02:30 UTC.
   start: new Date("2027-03-02T09:30:00+07:00"),
   end: new Date("2027-03-02T10:05:00+07:00"),
   title: "AI interview: Designer, Senior (Acme; Co)",
@@ -26,12 +22,11 @@ const event: InterviewEvent = {
   url: "https://jobs.example.com/i/abc_DEF-123",
 };
 
-/** Content lines with folding undone (RFC 5545 3.1). */
-const unfold = (ics: string) => ics.replace(/\r\n /g, "").split("\r\n");
+const contentLines = (ics: string) => unfold(ics).split("\r\n");
 
 describe("the .ics file", () => {
   const ics = icsFile(event, new Date("2027-02-01T00:00:00Z"));
-  const lines = unfold(ics);
+  const lines = contentLines(ics);
 
   it("is one VEVENT in a VCALENDAR with CRLF lines of at most 75 octets", () => {
     expect(lines[0]).toBe("BEGIN:VCALENDAR");
@@ -51,7 +46,7 @@ describe("the .ics file", () => {
   it("keeps the UID stable and carries the sequence", () => {
     expect(lines).toContain("UID:cand1@jobs.example.com");
     expect(lines).toContain("SEQUENCE:1767000000");
-    expect(unfold(icsFile({ ...event, start: new Date("2027-03-03T02:30:00Z") }))).toContain("UID:cand1@jobs.example.com");
+    expect(contentLines(icsFile({ ...event, start: new Date("2027-03-03T02:30:00Z") }))).toContain("UID:cand1@jobs.example.com");
   });
 
   it("carries the private link in the description and URL, with text escaped", () => {
@@ -61,7 +56,7 @@ describe("the .ics file", () => {
   });
 
   it("folds long lines without splitting a character", () => {
-    const long = unfold(icsFile({ ...event, description: "é".repeat(100) }));
+    const long = contentLines(icsFile({ ...event, description: "é".repeat(100) }));
     expect(long).toContain(`DESCRIPTION:${"é".repeat(100)}`);
   });
 });
@@ -84,9 +79,7 @@ describe("the .ics download route", () => {
 
   beforeAll(async () => {
     db = await getDb();
-    const job = { title: "Senior Frontend Engineer", description: "React.", seniority: "Senior", lengthMinutes: 15 };
-    const now = new Date();
-    await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: now, updatedAt: now });
+    await seedJob(db);
   });
 
   const invite = (name: string, email: string, scheduledAt: Date | null = at) => createInvite(db, { jobId: "job1", name, email, ttlDays: 7, scheduledAt });
@@ -100,8 +93,8 @@ describe("the .ics download route", () => {
     expect(res.headers.get("cache-control")).toContain("no-store");
     const body = await res.text();
     expect(body).toContain(`UID:${mine.candidate.id}@jobs.example.com`);
-    expect(unfold(body).join("\n")).toContain(`https://jobs.example.com/i/${mine.token}`);
-    expect(body).toContain(`DTSTART:${at.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`);
+    expect(unfold(body)).toContain(`https://jobs.example.com/i/${mine.token}`);
+    expect(body).toContain(`DTSTART:${icsStamp(at.getTime())}`);
     expect(body).not.toContain(theirs.token);
     expect(body).not.toContain(theirs.candidate.id);
     expect(body).not.toMatch(/sam@example\.com|Sam Lee|ana@example\.com/);

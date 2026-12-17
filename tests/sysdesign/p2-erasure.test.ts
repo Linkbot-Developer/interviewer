@@ -1,37 +1,29 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq, getTableColumns } from "drizzle-orm";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { audit, candidatePseudonym } from "@/lib/audit";
 import { openDb, type Db } from "@/lib/db";
 import { auditLog, calendarEvents, candidates, jobs } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
 import { createInvite, consumeInvite } from "@/lib/invite";
 import { initialState } from "@/lib/interview/state";
 import { processors } from "@/lib/processors";
 import { CANDIDATE_COLUMNS } from "@/lib/retention-columns";
 import { deleteCandidateData } from "@/lib/retention";
+import { candidateRow, tempDbFile } from "../helpers/app-db";
+import { publishedJob } from "../helpers/interview";
 
 const SECRET = "p2-erasure-test-secret-0123456789abcdef";
 const t0 = new Date("2026-12-14T09:00:00Z");
 let db: Db;
 
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-p2-erasure-"));
-  db = await openDb(`file:${path.join(dir, "test.db")}`);
-  const job = { title: "Finance Lead", description: "Billing and reconciliation.", seniority: "Senior", lengthMinutes: 30 };
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: t0, updatedAt: t0 });
+  db = await openDb(`file:${tempDbFile("p2-erasure")}`);
+  await db.insert(jobs).values(publishedJob("job1", { title: "Finance Lead", description: "Billing and reconciliation.", seniority: "Senior", lengthMinutes: 30 }, t0));
 });
 
 beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", SECRET);
 });
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
-const reload = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!;
 const auditFor = (id: string) => db.select().from(auditLog).where(eq(auditLog.candidateId, id));
 
 /** A candidate with every personal and adjustment-revealing field filled in. */
@@ -41,7 +33,6 @@ async function fullCandidate(name: string) {
   await db
     .update(candidates)
     .set({
-      // Retired typed answers: an interview from before then can still hold both.
       allowText: true,
       mode: "text",
       status: "completed",
@@ -81,9 +72,7 @@ describe("complete deletion", () => {
     const columns = Object.keys(getTableColumns(candidates));
     const unclassified = (names: string[]) => names.filter((n) => !(n in CANDIDATE_COLUMNS));
     expect(unclassified(columns)).toEqual([]);
-    // Shows the guard bites: the same check on a table that gained a column.
     expect(unclassified([...columns, "healthNote"])).toEqual(["healthNote"]);
-    // And nothing is classified that no longer exists.
     expect(Object.keys(CANDIDATE_COLUMNS).filter((n) => !columns.includes(n))).toEqual([]);
   });
 
@@ -97,7 +86,7 @@ describe("complete deletion", () => {
     const before = await fullCandidate("Zed Quillfeather");
     expect(before.timeFactor).toBe(150);
     expect(await deleteCandidateData(db, before.id, "recruiter", "deleted by recruiter", false)).toBe(true);
-    const after = await reload(before.id);
+    const after = await candidateRow(db, before.id);
     const columns = getTableColumns(candidates);
     for (const [name, c] of Object.entries(CANDIDATE_COLUMNS)) {
       const value = (after as Record<string, unknown>)[name];
@@ -106,10 +95,8 @@ describe("complete deletion", () => {
         expect(value, name).toEqual(col.hasDefault ? col.default : null);
       }
     }
-    // The adjustment-revealing fields in particular.
     expect([after.timeFactor, after.allowText, after.adjustmentRequestedAt, after.mode]).toEqual([100, false, null, null]);
     expect([after.consentAt, after.consentDeclinedAt, after.noticeVersion]).toEqual([null, null, null]);
-    // The decision record is kept (classified so, with a reason); erasure does not write decision fields.
     expect([after.decision, after.decisionAt, after.decisionBy]).toEqual(["hold", t0, "recruiter@example.com"]);
     expect([after.name, after.email]).toEqual(["Deleted candidate", "deleted@invalid"]);
     expect(after.deletedAt).not.toBeNull();
@@ -142,12 +129,9 @@ describe("audit trail at erasure", () => {
     expect(await auditFor(a.id)).toEqual([]);
     const rows = await auditFor(pseudonym);
     expect(rows.map((r) => r.action).sort()).toEqual(["candidate_data_deleted", "candidate_request", "candidate_request", "candidate_request", "candidate_viewed"].sort());
-    // Everything but the deletion row has lost its free text; the deletion row keeps only the fixed reason.
     for (const r of rows) expect(r.detail, r.action).toBe(r.action === "candidate_data_deleted" ? "deleted by recruiter" : null);
-    // Nothing in the table reveals the plain id for A.
     const dump = JSON.stringify(await db.select().from(auditLog));
     expect(dump).not.toContain(a.id);
-    // The other candidate's rows are untouched, byte for byte.
     expect(await auditFor(b.id)).toEqual(bBefore);
   });
 
@@ -225,7 +209,7 @@ describe("candidate notice processors", () => {
   it("lists each calendar provider that is fully configured, with what it receives", () => {
     vi.stubEnv("CALENDAR_ORGANIZER_EMAIL", "hr@example.com");
     vi.stubEnv("GOOGLE_SERVICE_ACCOUNT_EMAIL", "svc@example.iam.gserviceaccount.com");
-    expect(names().some((n) => /Google Calendar/.test(n))).toBe(false); // key still missing
+    expect(names().some((n) => /Google Calendar/.test(n))).toBe(false);
     vi.stubEnv("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY", "not-a-real-key");
     const google = processors().find((p) => /Google Calendar/.test(p.name));
     expect(google?.receives).toBe("your name, email address and interview link, to send you the interview invitation");

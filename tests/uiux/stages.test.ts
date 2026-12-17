@@ -1,19 +1,14 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { createElement as h } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as html } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { StageTrack, stageTrack, type TrackStage } from "@/components/ui/stage-track";
 import { StatusChip, type StatusKey } from "@/components/ui/status-chip";
 import { contrast } from "@/components/ui/accent";
 import type { StageDecision, StageState } from "@/lib/stages/types";
+import { readSource } from "./read-source";
 
-// Multi-stage interviews, foundation pieces (spec .mission/uiux/artifacts/stages-ui/spec.md sections 3 and 4).
-
-const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
-const root = path.resolve(import.meta.dirname, "../..");
-const css = readFileSync(path.join(root, "src/app/globals.css"), "utf8");
-const design = readFileSync(path.join(root, "DESIGN.md"), "utf8");
+const css = readSource("src/app/globals.css");
+const design = readSource("DESIGN.md");
 
 describe("StageTrack", () => {
   const stages: TrackStage[] = [
@@ -50,10 +45,10 @@ describe("StageTrack", () => {
     const shape = (state: TrackStage["state"]) => html(h(StageTrack, { stages: [{ title: "x", state }], label: "x" })).match(/<svg.*<\/svg>/)![0];
     const shapes = (["done", "current", "upcoming", "closed"] as const).map(shape);
     expect(new Set(shapes).size).toBe(4);
-    expect(shape("done")).toContain("<path"); // tick
-    expect(shape("closed")).toContain("M7.2 7.2"); // cross
-    expect(shape("current")).toContain('fill="currentColor"'); // dot
-    expect(shape("upcoming")).not.toContain("<path"); // empty ring
+    expect(shape("done")).toContain("<path");
+    expect(shape("closed")).toContain("M7.2 7.2");
+    expect(shape("current")).toContain('fill="currentColor"');
+    expect(shape("upcoming")).not.toContain("<path");
   });
 
   it("is drawn with strokes, so forced-colors mode keeps it", () => {
@@ -149,7 +144,7 @@ describe("StatusChip: the stage statuses", () => {
 describe("the stored decision 'proceed'", () => {
   const chip = (d: "shortlist" | "hold" | "reject" | "proceed" | null) => html(h(StatusChip, { status: d ?? "no_decision" }));
   it("reads 'Advanced' with an arrow icon and the ok tone", () => {
-    const out = html(h(StatusChip, { status: "proceed" }));
+    const out = chip("proceed");
     expect(out).toContain("Advanced");
     expect(out).toContain("<svg");
     expect(out).toContain("ui-tone-ok");

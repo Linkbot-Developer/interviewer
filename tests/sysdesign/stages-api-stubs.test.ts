@@ -1,15 +1,12 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
 import { getApplicationView, getPipeline, loadStageContext } from "@/lib/stages/api";
 import * as actions from "@/app/dashboard/stages/actions";
+import { tempDbFile } from "../helpers/app-db";
 
-// b1 step 1: the final signatures t78 codes against must exist and must never throw.
 let db: Db;
 beforeAll(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-stages-api-")), "t.db")}`);
+  db = await openDb(`file:${tempDbFile("stages-api")}`);
 });
 
 describe("stage loaders (signatures for the UI)", () => {

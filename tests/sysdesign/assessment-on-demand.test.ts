@@ -1,13 +1,7 @@
 // The AI assessment is written only when a reviewer asks for it, once, and is reused after that.
-//   npx vitest run tests/sysdesign/assessment-on-demand.test.ts
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { randomBytes, scryptSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// No live model: the call is counted, can be held open, and can fail with a reason.
 const model = vi.hoisted(() => ({ calls: 0, gate: null as Promise<void> | null, fail: null as "failed" | "rate_limited" | null, ids: [] as string[] }));
 vi.mock("@/lib/llm", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/llm")>();
@@ -22,22 +16,9 @@ vi.mock("@/lib/llm", async (importOriginal) => {
     }),
   };
 });
-// requireRecruiter starts the recruiter-side maintenance after the response; there is no request here.
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), after: () => undefined }));
-const jar = vi.hoisted(() => ({ map: new Map<string, string>() }));
-vi.mock("next/headers", () => ({
-  cookies: async () => ({
-    get: (name: string) => (jar.map.has(name) ? { name, value: jar.map.get(name)! } : undefined),
-    set: (name: string, value: string) => void jar.map.set(name, value),
-    delete: (name: string) => void jar.map.delete(name),
-  }),
-  headers: async () => new Headers(),
-}));
-vi.mock("next/navigation", () => ({
-  redirect: (to: string) => {
-    throw new Error(`REDIRECT:${to}`);
-  },
-}));
+vi.mock("next/headers", async () => (await import("../helpers/next-request")).nextHeaders());
+vi.mock("next/navigation", async () => (await import("../helpers/next-request")).nextNavigation());
 
 import { requestAssessment } from "@/app/dashboard/candidates/[id]/actions";
 import { authenticate, startSession } from "@/lib/auth";
@@ -51,6 +32,10 @@ import { consumeInvite, createInvite } from "@/lib/invite";
 import { runMaintenance } from "@/lib/maintenance";
 import { REPORT_CLAIM_MS, REPORT_ERRORS, ensureReport } from "@/lib/report/generate";
 import { saveRating } from "@/lib/review/ledger";
+import { candidateRow, tempDbFile } from "../helpers/app-db";
+import { publishedJob } from "../helpers/interview";
+import { jar } from "../helpers/next-request";
+import { saltHash } from "../helpers/password";
 
 const ENV_EMAIL = "lead@example.com";
 const ENV_PASSWORD = "on-demand-password-1";
@@ -59,28 +44,23 @@ const guide = templateGuide(input);
 let db: Db;
 
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-on-demand-"));
-  process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+  process.env.DATABASE_URL = `file:${tempDbFile("on-demand")}`;
   process.env.RECRUITER_EMAIL = ENV_EMAIL;
-  const salt = randomBytes(16);
-  process.env.RECRUITER_PASSWORD_HASH = `${salt.toString("hex")}:${scryptSync(ENV_PASSWORD, salt, 64).toString("hex")}`;
+  process.env.RECRUITER_PASSWORD_HASH = saltHash(ENV_PASSWORD);
   process.env.SESSION_SECRET = "y".repeat(40);
-  process.env.ANTHROPIC_API_KEY = "sk-test-not-a-real-key"; // a model is configured; the call itself is mocked
+  process.env.ANTHROPIC_API_KEY = "sk-test-not-a-real-key";
   (globalThis as { __interviewerDb?: unknown }).__interviewerDb = undefined;
   db = await getDb();
   model.ids = allCompetencies(guide).map((c) => c.id);
   const now = new Date();
-  await db.insert(jobs).values([
-    { id: "assisted", ...input, language: "en-US", status: "published", reviewMode: "assisted", guide, createdAt: now, updatedAt: now },
-    { id: "rate-first", ...input, language: "en-US", status: "published", reviewMode: "rate_first", guide, createdAt: now, updatedAt: now },
-  ]);
+  await db.insert(jobs).values([publishedJob("assisted", input, now, { reviewMode: "assisted" }), publishedJob("rate-first", input, now, { reviewMode: "rate_first" })]);
 });
 
 beforeEach(() => {
   model.calls = 0;
   model.gate = null;
   model.fail = null;
-  jar.map.clear();
+  jar.clear();
 });
 
 let seq = 0;
@@ -94,7 +74,6 @@ async function finished(jobId = "assisted", extra: Partial<typeof candidates.$in
   await db.update(candidates).set({ status: "completed", completedAt: new Date(), ...extra }).where(eq(candidates.id, candidate.id));
   return candidate.id;
 }
-const row = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!;
 const stored = (id: string) => db.select().from(reports).where(eq(reports.candidateId, id));
 async function signIn() {
   const who = (await authenticate(ENV_EMAIL, ENV_PASSWORD))!;
@@ -113,7 +92,7 @@ describe("nothing is generated until a reviewer asks", () => {
     const started = await consumeInvite(db, token, { state: initialState() });
     if (!started.ok) throw new Error("invite did not start");
     await finalize(db, started.candidate, "completed");
-    expect(await row(started.candidate.id)).toMatchObject({ status: "completed", reportStatus: "none", reportAttempts: 0 });
+    expect(await candidateRow(db, started.candidate.id)).toMatchObject({ status: "completed", reportStatus: "none", reportAttempts: 0 });
     expect(await stored(started.candidate.id)).toHaveLength(0);
     expect(model.calls).toBe(0);
   });
@@ -121,7 +100,7 @@ describe("nothing is generated until a reviewer asks", () => {
   it("maintenance never retries or writes an assessment", async () => {
     const id = await finished("assisted", { reportStatus: "failed", reportError: "failed", reportRequestedAt: new Date(Date.now() - 60 * 60_000) });
     await runMaintenance(db);
-    expect(await row(id)).toMatchObject({ reportStatus: "failed" });
+    expect(await candidateRow(db, id)).toMatchObject({ reportStatus: "failed" });
     expect(model.calls).toBe(0);
   });
 });
@@ -139,7 +118,7 @@ describe("the first request writes it once; later requests reuse it", () => {
     expect(model.calls).toBe(1);
     const [again] = await stored(id);
     expect(again!.createdAt.getTime()).toBe(first!.createdAt.getTime());
-    expect(await row(id)).toMatchObject({ reportStatus: "ready", reportAttempts: 1 });
+    expect(await candidateRow(db, id)).toMatchObject({ reportStatus: "ready", reportAttempts: 1 });
   });
 
   it("two requests at once make one model call: one run writes it, the other waits for it", async () => {
@@ -151,7 +130,6 @@ describe("the first request writes it once; later requests reuse it", () => {
     expect((await Promise.all(runs)).sort()).toEqual(["pending", "ready"]);
     expect(model.calls).toBe(1);
     expect(await stored(id)).toHaveLength(1);
-    // The one that waited asks again and gets the stored one.
     expect(await ensureReport(db, id, { actor: "b@example.com" })).toBe("ready");
     expect(model.calls).toBe(1);
   });
@@ -182,7 +160,7 @@ describe("pending, failure and retry", () => {
     const id = await finished();
     model.fail = "rate_limited";
     expect(await requestAssessment(id)).toEqual({ state: "failed", error: REPORT_ERRORS.rate_limited });
-    expect(await row(id)).toMatchObject({ reportStatus: "failed", reportError: "rate_limited" });
+    expect(await candidateRow(db, id)).toMatchObject({ reportStatus: "failed", reportError: "rate_limited" });
     expect(await stored(id)).toHaveLength(0);
     model.fail = null;
     expect(await requestAssessment(id)).toEqual({ state: "ready" });
@@ -214,7 +192,7 @@ describe("pending, failure and retry", () => {
     expect(await old).toBe("gone");
     const [kept] = await stored(id);
     expect(kept!.createdAt.getTime()).toBe(taken!.createdAt.getTime());
-    expect(await row(id)).toMatchObject({ reportStatus: "ready" });
+    expect(await candidateRow(db, id)).toMatchObject({ reportStatus: "ready" });
   });
 
   it("nothing is written for an interview erased while the model was working", async () => {
@@ -234,7 +212,7 @@ describe("the visibility rules decide who may ask", () => {
     const me = await signIn();
     const id = await finished("rate-first");
     expect(await requestAssessment(id)).toEqual({ state: "refused", error: expect.stringMatching(/Score every competency first/) });
-    for (const competencyId of model.ids) await saveRating(db, { candidate: await row(id), competencyId, score: 3, rater: me, role: "first" });
+    for (const competencyId of model.ids) await saveRating(db, { candidate: await candidateRow(db, id), competencyId, score: 3, rater: me, role: "first" });
     expect(await requestAssessment(id)).toEqual({ state: "ready" });
     expect(model.calls).toBe(1);
   });
@@ -242,7 +220,7 @@ describe("the visibility rules decide who may ask", () => {
   it("a blind second rater is refused, even in an assisted job", async () => {
     await signIn();
     const id = await finished("assisted", { secondRating: "requested", secondRatingDraw: 0.01 });
-    for (const competencyId of model.ids) await saveRating(db, { candidate: await row(id), competencyId, score: 4, rater: { email: "first@example.com" }, role: "first" });
+    for (const competencyId of model.ids) await saveRating(db, { candidate: await candidateRow(db, id), competencyId, score: 4, rater: { email: "first@example.com" }, role: "first" });
     expect(await requestAssessment(id)).toEqual({ state: "refused", error: expect.stringMatching(/blind second rating/) });
     expect(model.calls).toBe(0);
   });

@@ -1,6 +1,6 @@
-// Voice must work in every browser: when MediaRecorder is missing or refuses the stream, audio is captured as WAV.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ServerStt } from "@/lib/voice/stt";
+// ServerStt when MediaRecorder is missing or refuses the stream: audio is captured as WAV.
+import { describe, expect, it, vi } from "vitest";
+import { ServerStt } from "@/lib/voice/server-stt";
 import { encodeWav } from "@/lib/voice/capture";
 
 type Proc = { onaudioprocess: ((e: unknown) => void) | null; connect(): void; disconnect(): void };
@@ -16,8 +16,6 @@ const fakeCtx = () =>
     createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }),
   }) as unknown as AudioContext;
 const fakeStream = { getAudioTracks: () => [{}] } as unknown as MediaStream;
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("ServerStt capture", () => {
   it("falls back to PCM capture instead of failing when MediaRecorder cannot be created", () => {

@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import { transition, type StageCtx } from "@/lib/stages/machine";
 import { STAGE_EVENTS, STAGE_STATES, type StageEvent, type StageState } from "@/lib/stages/types";
 
-// b1 step 3: the transition TABLE. Every (state x event) pair has an expected result, written here by hand and
-// independent of the implementation. "-" = refused; "<state>" = moves there; "erase:<state>" = stays, erases the application.
-
 const canonical: StageCtx = {
   mode: "gated",
   isFinal: false,
@@ -25,7 +22,6 @@ const S = STAGE_STATES;
 const only = (pairs: Partial<Record<StageState, Cell>>): Record<StageState, Cell> => Object.fromEntries(S.map((s) => [s, pairs[s] ?? "-"])) as Record<StageState, Cell>;
 const erase = Object.fromEntries(S.map((s) => [s, `erase:${s}`])) as Record<StageState, Cell>;
 
-// Canonical context: a middle stage of a gated, multi-stage, AI application, nothing unusual.
 const EXPECTED: Record<StageEvent, Record<StageState, Cell>> = {
   window_opens: only({ planned: "open" }),
   window_closes: only({ planned: "missed", open: "missed" }),
@@ -33,19 +29,20 @@ const EXPECTED: Record<StageEvent, Record<StageState, Cell>> = {
   candidate_finishes: only({ started: "completed" }),
   recruiter_advance: only({ completed: "advanced", held: "advanced" }),
   recruiter_hold: only({ completed: "held", advanced: "held", shortlisted: "held" }),
-  recruiter_reject: only({ planned: "rejected", open: "rejected", started: "rejected", completed: "rejected", held: "rejected", advanced: "rejected", missed: "rejected" }), // shortlisted: an explicit refusal (fix round 1)
-  recruiter_shortlist: only({}), // not the final stage
+  recruiter_reject: only({ planned: "rejected", open: "rejected", started: "rejected", completed: "rejected", held: "rejected", advanced: "rejected", missed: "rejected" }),
+  recruiter_shortlist: only({}),
   recruiter_reschedule: only({ planned: "planned", open: "open", missed: "open" }),
   recruiter_cancel: only({ planned: "cancelled", open: "cancelled", started: "cancelled", missed: "cancelled" }),
   candidate_withdraws: erase,
   recruiter_reopen: only({ started: "open" }),
   recruiter_regenerate_link: only({ open: "open" }),
-  meeting_withdraw_consent: only({}), // AI stage: nothing to withdraw
-  import_transcript: only({}), // AI stage
-  recruiter_clear_decision: only({}), // multi-stage: no clearing
+  meeting_withdraw_consent: only({}),
+  import_transcript: only({}),
+  recruiter_clear_decision: only({}),
   recruiter_close_application: only({ completed: "same:completed", held: "same:held", advanced: "same:advanced", missed: "same:missed", cancelled: "same:cancelled" }),
 };
 
+/** Encodes a transition as "-" when refused, "erase:<state>" when it erases the application, "same:<state>" when it closes it, and the next state otherwise. */
 function cell(state: StageState, event: StageEvent, ctx: StageCtx): Cell {
   const r = transition(state, event, ctx);
   if ("refused" in r) return "-";
@@ -92,7 +89,7 @@ describe("context variants", () => {
     const c = { ...canonical, mode: "combined" as const, singleStage: true, isFinal: true, confirmed: false };
     expect(cell("completed", "recruiter_advance", c)).toBe("-");
     expect(cell("completed", "recruiter_shortlist", c)).toBe("shortlisted");
-    expect(cell("completed", "recruiter_reject", c)).toBe("rejected"); // no confirmation needed
+    expect(cell("completed", "recruiter_reject", c)).toBe("rejected");
     for (const s of ["held", "shortlisted", "rejected"] as const) expect(cell(s, "recruiter_clear_decision", { ...c, applicationRejected: s === "rejected" }), s).toBe("completed");
     expect(cell("completed", "recruiter_clear_decision", c)).toBe("-");
   });
@@ -145,11 +142,9 @@ describe("context variants", () => {
     expect(cell("open", "meeting_withdraw_consent", m)).toBe("cancelled");
     expect(cell("completed", "meeting_withdraw_consent", m)).toBe("cancelled");
     expect(cell("planned", "meeting_withdraw_consent", m)).toBe("-");
-    // stage-scoped: it erases this stage's data and cancels later stages, never the application
     const w = transition("completed", "meeting_withdraw_consent", m);
     expect("effects" in w && w.effects).toEqual(expect.arrayContaining(["erase_stage_data", "cancel_later_stages", "void_links", "cancel_calendar"]));
     expect("effects" in w && w.effects).not.toContain("erase_application");
-    // every other withdrawal erases the whole application, from every state, for a meeting stage too
     for (const s of STAGE_STATES) expect(cell(s, "candidate_withdraws", m), s).toBe(`erase:${s}`);
     expect(cell("open", "import_transcript", m)).toBe("completed");
     expect(cell("planned", "import_transcript", m)).toBe("-");

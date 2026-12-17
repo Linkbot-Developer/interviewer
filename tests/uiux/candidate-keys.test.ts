@@ -10,8 +10,6 @@ const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | 
   ...mods,
 });
 
-// Audit A-06 and decision D10: browser zoom and screen-reader key combinations are not "keyboard shortcuts" in the
-// session signals the notice describes (copying, pasting and tab switching still are).
 describe("shortcutLabel", () => {
   it("names an ordinary shortcut the way the recruiter sees it", () => {
     expect(shortcutLabel(key("c", { ctrlKey: true }))).toBe("Ctrl+C");

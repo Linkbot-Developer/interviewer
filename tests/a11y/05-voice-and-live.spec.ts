@@ -1,35 +1,29 @@
 import { expect, test } from "@playwright/test";
-import { ariaSnap, axe, contrast, createInvite, focusAudit, fresh, joinVoice, login, readSeed, save, sendAnswer, targets, ANSWER } from "./lib";
+import { auditPage } from "./audit";
+import { ANSWER, clearLive, fresh, inviteLink, joinVoice, readLive, readSeed, save, sendAnswer } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 const notes: Record<string, unknown> = {};
 
 test("device step with working devices, then the voice-mode room controls", async ({ browser }) => {
-  const rc = await browser.newContext();
-  const rp = await rc.newPage();
-  await login(rp);
-  const link = await createInvite(rp, seed.jobId, "Candidate Voice", `voice${Date.now()}@example.com`);
-  await rc.close();
+  const link = await inviteLink(browser, seed.jobId, "Candidate Voice", `voice${Date.now()}@example.com`);
 
   const { context: ctx, page } = await fresh(browser);
   await page.goto(link);
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Continue to device check" }).click();
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+  await clearLive(page);
   await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
   await expect(page.getByText("Working").first()).toBeVisible();
   await page.waitForTimeout(1500);
   notes.lobbyDevicesOk = {
-    liveEvents: await page.evaluate(() => (window as unknown as { __live: unknown[] }).__live.length),
+    liveEvents: (await readLive(page)).length,
     meter: await page.evaluate(() => { const m = document.querySelector("[role=meter]"); return m && { label: m.getAttribute("aria-label"), now: m.getAttribute("aria-valuenow") }; }),
     previewVideoHasCaptionsTrack: await page.evaluate(() => !!document.querySelector("video track")),
     micStatusText: await page.locator("text=/We can hear you|Say something/").first().textContent(),
   };
-  await axe(page, "lobby-devices-ok");
-  await ariaSnap(page, "lobby-devices-ok");
-  await contrast(page, "lobby-devices-ok");
-  await targets(page, "lobby-devices-ok");
+  await auditPage(page, "lobby-devices-ok");
 
   await page.getByRole("button", { name: "Join interview" }).click();
   await page.getByText(/^(Your turn|Anna is)/).first().waitFor({ timeout: 30_000 });
@@ -41,12 +35,7 @@ test("device step with working devices, then the voice-mode room controls", asyn
     notice: await page.locator("section[aria-label='Live captions'] + p, [role=status].bg-amber-300\\/10").allTextContents(),
     selfViewVideo: await page.evaluate(() => [...document.querySelectorAll("video")].map((v) => ({ muted: v.muted, hasTrack: !!v.querySelector("track"), hidden: getComputedStyle(v).display === "none" }))),
   };
-  await axe(page, "room-voice");
-  await ariaSnap(page, "room-voice");
-  await contrast(page, "room-voice");
-  await targets(page, "room-voice");
-  await focusAudit(page, "room-voice", 12);
-  // toggle semantic: label changes AND aria-pressed flips
+  await auditPage(page, "room-voice", 12);
   const mute = page.getByRole("button", { name: "Mute" });
   if (await mute.count()) {
     const before = [await mute.textContent(), await mute.getAttribute("aria-pressed")];
@@ -58,21 +47,17 @@ test("device step with working devices, then the voice-mode room controls", asyn
 });
 
 test("live-region volume per reply with sound off", async ({ browser }) => {
-  const rc = await browser.newContext();
-  const rp = await rc.newPage();
-  await login(rp);
-  const link = await createInvite(rp, seed.jobId, "Candidate Flood", `flood${Date.now()}@example.com`);
-  await rc.close();
+  const link = await inviteLink(browser, seed.jobId, "Candidate Flood", `flood${Date.now()}@example.com`);
   const { context: ctx, page } = await fresh(browser);
   await joinVoice(page, link);
   await page.getByText(/^Your turn/).first().waitFor();
   const perReply: object[] = [];
   for (let i = 0; i < 3; i++) {
-    await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+    await clearLive(page);
     await sendAnswer(page, ANSWER);
     await page.getByText(/^Your turn/).first().waitFor();
     await page.waitForTimeout(300);
-    const log = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string; t: number }[] }).__live);
+    const log = await readLive(page);
     const caption = log.filter((e) => e.region === "aria-live=polite");
     perReply.push({
       reply: i + 1,

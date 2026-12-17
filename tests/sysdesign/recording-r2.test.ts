@@ -1,5 +1,5 @@
 // Interview recording on Cloudflare R2 (S3 API), against a fake endpoint: what the driver asks of R2 and how it reads the
-// answers. The live bucket was checked by hand (a signed upload of the wrong size or type is refused with 403).
+// answers.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.RECORDING_STORE = "r2";

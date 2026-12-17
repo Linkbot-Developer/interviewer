@@ -1,7 +1,4 @@
-// p2-provenance: the server, not the browser, decides whether an answer was server-transcribed.
-// Route handlers run in-process against a real in-memory database and a real candidate session;
-// only the speech provider (`ai`.transcribe) and the recruiter login are replaced.
-//   npx vitest run tests/sysdesign/p2-provenance.test.ts
+// The stt and turn routes decide on the server whether an answer was server-transcribed.
 import { and, asc, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -53,7 +50,7 @@ const post = async (path: string, init: RequestInit) => {
 const stt = (query = "", bytes = 2048) => post(`/api/stt${query}`, { body: new Uint8Array(bytes), headers: { "content-type": "audio/webm" } });
 const turn = async (body: Record<string, unknown>) => {
   const res = await post("/api/interview/turn", { body: JSON.stringify({ kind: "answer", ...body }), headers: { "content-type": "application/json" } });
-  if (res.ok) await res.text(); // read to the end so the turn is saved
+  if (res.ok) await res.text();
   return res;
 };
 const candidateTurns = (id: string) => db.select().from(turns).where(and(eq(turns.candidateId, id), eq(turns.role, "candidate"))).orderBy(asc(turns.seq));
@@ -61,8 +58,8 @@ const allTurns = (id: string) => db.select().from(turns).where(eq(turns.candidat
 const heard = async (query = "?replyTo=1") => (await (await stt(query)).json()) as { text: string; receipt: string | null };
 
 beforeAll(async () => {
-  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key"; // capabilities().serverStt true; the provider call is mocked
-  delete process.env.ANTHROPIC_API_KEY; // the scripted interviewer answers, no model call
+  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key";
+  delete process.env.ANTHROPIC_API_KEY;
   process.env.SESSION_SECRET = SECRET;
   db = await openDb(":memory:");
   (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db);
@@ -136,7 +133,7 @@ describe("/api/interview/turn provenance", () => {
   it("stores voice, with the duration from the receipt, when the receipt verifies", async () => {
     const c = await candidateAsked();
     const { text, receipt } = await heard();
-    const res = await turn({ text, source: "voice", receipt, replyTo: 1, durationMs: 99 }); // the client's 99 ms is ignored
+    const res = await turn({ text, source: "voice", receipt, replyTo: 1, durationMs: 99 });
     expect(res.status).toBe(200);
     const [row] = await candidateTurns(c.id);
     expect(row).toMatchObject({ source: "voice", durationMs: 12_340, text: "I led the payments migration." });
@@ -162,7 +159,6 @@ describe("/api/interview/turn provenance", () => {
     const res = await turn({ text: "Typed answer", source: "text", replyTo: 1 });
     expect(res.status).toBe(400);
     expect(await candidateTurns(c.id)).toHaveLength(0);
-    // The same candidate can still answer by voice.
     const { text, receipt } = await heard();
     expect((await turn({ text, source: "voice", receipt, replyTo: 1 })).status).toBe(200);
     expect((await candidateTurns(c.id))[0]?.source).toBe("voice");
@@ -230,40 +226,12 @@ describe("/api/interview/turn provenance", () => {
   });
 });
 
-describe("receipt module", () => {
-  it("signs with a key derived from SESSION_SECRET, not with the secret itself", async () => {
-    const receipt = issueReceipt({ candidateId: "c1", seq: 1, text: "hi", durationMs: null })!;
-    const { createHmac } = await import("node:crypto");
-    const [body, mac] = receipt.split(".");
-    expect(mac).not.toBe(createHmac("sha256", SECRET).update(body!).digest("base64url"));
-  });
-
-  it("does not verify under a different SESSION_SECRET", () => {
-    const receipt = issueReceipt({ candidateId: "c1", seq: 1, text: "hi", durationMs: null })!;
-    process.env.SESSION_SECRET = "a-completely-different-secret-0123456789";
-    expect(verifyReceipt(receipt, { candidateId: "c1", seq: 1, text: "hi" })).toEqual({ ok: false, reason: "signature" });
-  });
-
-  it("names the failed check for the server log", () => {
-    const now = Date.now();
-    const receipt = issueReceipt({ candidateId: "c1", seq: 1, text: "hi", durationMs: 500, now })!;
-    const base = { candidateId: "c1", seq: 1, text: "hi", now };
-    expect(verifyReceipt(receipt, base)).toEqual({ ok: true, durationMs: 500 });
-    expect(verifyReceipt(receipt, { ...base, candidateId: "c2" })).toEqual({ ok: false, reason: "candidate" });
-    expect(verifyReceipt(receipt, { ...base, seq: 2 })).toEqual({ ok: false, reason: "seq" });
-    expect(verifyReceipt(receipt, { ...base, text: "hi!" })).toEqual({ ok: false, reason: "text" });
-    expect(verifyReceipt(receipt, { ...base, now: now + RECEIPT_TTL_MS + 1 })).toEqual({ ok: false, reason: "expired" });
-    expect(verifyReceipt("x", base)).toEqual({ ok: false, reason: "malformed" });
-  });
-});
-
 describe("candidate data export", () => {
   it("says in plain words how each answer was captured", async () => {
     const c = await candidateAsked();
     const { text, receipt } = await heard();
     await turn({ text, source: "voice", receipt, replyTo: 1 });
     await turn({ text: "Second answer by browser speech", source: "voice", replyTo: (await allTurns(c.id)).at(-1)!.seq });
-    // A typed answer can no longer be sent; one stored before typed answers were retired is still labelled.
     await db.insert(turns).values({ candidateId: c.id, seq: (await allTurns(c.id)).at(-1)!.seq + 1, role: "candidate", roundId: guideRound(), text: "Third answer typed", tMs: 0, source: "text" });
 
     const { GET } = await import("@/app/api/candidates/[id]/export/route");

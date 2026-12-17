@@ -1,19 +1,14 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { createElement as h } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as html } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CreatedLink } from "@/components/jobs/created-link";
 import { InviteResult } from "@/components/jobs/invite-result";
 import { orderRows, rowAction, waitingLine } from "@/components/jobs/stages/pipeline-row";
 import { NotStartedCard } from "@/components/review/not-started-card";
 import type { PipelineRow, PipelineStage } from "@/lib/stages/types";
+import { readSource } from "./read-source";
 
 vi.mock("@/app/dashboard/actions", () => ({ regenerateInviteAction: vi.fn() }));
-
-const ROOT = path.resolve(import.meta.dirname, "../..");
-const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
-const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 const NOW = Date.UTC(2026, 11, 20, 9);
 const stage = (n: number, state: PipelineStage["state"], extra: Partial<PipelineStage> = {}): PipelineStage => ({ n, title: `S${n}`, kind: "ai", state, linkState: "sent", candidateId: `c${n}`, ...extra });
@@ -60,7 +55,6 @@ describe("the order of the candidate list", () => {
 
 describe("a link just made", () => {
   const item = { name: "Dewi Lestari", link: "https://app.example.com/i/abc", expiresAt: 0 };
-
   const other = { name: "Budi Santoso", link: "https://app.example.com/i/def", expiresAt: 0 };
   const result = (props: Partial<Parameters<typeof InviteResult>[0]> = {}) =>
     html(h(InviteResult, { created: [item, other], batch: { done: 2, total: 2 }, uncopied: 2, closeWarning: false, onCopied: () => {}, onMore: () => {}, onDone: () => {}, ...props }));
@@ -111,7 +105,7 @@ describe("a link just made", () => {
   });
 
   it("asks once before the dialog closes with a link not copied, and Done goes through the same check", () => {
-    const dialog = read("src/components/jobs/invite-dialog.tsx");
+    const dialog = readSource("src/components/jobs/invite-dialog.tsx");
     expect(dialog).toContain("onClose={requestClose}");
     expect(dialog).toContain("onDone={requestClose}");
     expect(dialog).toMatch(/if \(uncopied > acknowledged\.current && !warn\) \{\s*setWarn\(true\);\s*return;/);
@@ -142,7 +136,7 @@ describe("the candidate page before there is anything to review", () => {
   });
 
   it("hides the transcript, notes, decision controls and the skip link while nothing has happened", () => {
-    const page = read("src/app/dashboard/candidates/[id]/page.tsx");
+    const page = readSource("src/app/dashboard/candidates/[id]/page.tsx");
     expect(page).toContain("const nothingYet = !completed && history.length === 0;");
     expect(page).toContain("<NotStartedCard");
     expect(page).toMatch(/\{!nothingYet && \(\s*<Sheet labelledBy="transcript">/);
@@ -156,7 +150,7 @@ describe("the candidate page before there is anything to review", () => {
 describe("wording that promised an email", () => {
   it("no longer says a link was sent or that the recruiter should 'send link'", () => {
     for (const f of ["src/components/jobs/stages/pipeline-row.ts", "src/components/jobs/stages/stage-dialogs.tsx", "src/components/review/next-link-sheet.tsx"]) {
-      const src = read(f);
+      const src = readSource(f);
       expect(src, f).not.toMatch(/link sent|Send link|Send the next interview link|Nothing is sent until you send it/);
     }
   });

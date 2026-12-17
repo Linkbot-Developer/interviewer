@@ -10,7 +10,6 @@ function recordingGaps() {
   const vars = ["RECORDING_APPROVED_AT", "RECORDING_STORE", "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "ELEVENLABS_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "SESSION_SECRET", "FFMPEG_SHIPPED", "FFMPEG_PATH"];
   const before = vars.map((k) => [k, process.env[k]] as const);
   for (const k of vars) delete process.env[k];
-  // R2 asked for but not configured (outside production the store would otherwise default to disk).
   process.env.RECORDING_STORE = "r2";
   process.env.FFMPEG_PATH = "/nonexistent/ffmpeg";
   try {
@@ -22,9 +21,9 @@ function recordingGaps() {
   }
 }
 
-// The conditions are the ones dashboard/layout.tsx used for its banners; only the words changed.
 const healthy: SetupInput = { interviewsOff: false, demo: false, appUrlMissing: false, privacyContactMissing: false, serverSpeechMissing: false, avatarDegraded: false, recordingMissing: [] };
-const ids = (input: Partial<SetupInput>) => buildSetupNotes({ ...healthy, ...input }).map((n) => n.id);
+const notes = (input: Partial<SetupInput>) => buildSetupNotes({ ...healthy, ...input });
+const ids = (input: Partial<SetupInput>) => notes(input).map((n) => n.id);
 
 describe("buildSetupNotes", () => {
   it("is empty when nothing needs setting up", () => {
@@ -54,13 +53,13 @@ describe("buildSetupNotes", () => {
   });
 
   it("links to Settings where the approved wording does", () => {
-    const notes = buildSetupNotes({ ...healthy, demo: true, privacyContactMissing: true });
-    expect(notes.find((n) => n.id === "demo")?.link).toEqual({ label: "Details in Settings", href: "/dashboard/settings" });
-    expect(notes.find((n) => n.id === "privacy-contact")?.link).toEqual({ label: "Add it in Settings", href: "/dashboard/settings" });
+    const shown = notes({ demo: true, privacyContactMissing: true });
+    expect(shown.find((n) => n.id === "demo")?.link).toEqual({ label: "Details in Settings", href: "/dashboard/settings" });
+    expect(shown.find((n) => n.id === "privacy-contact")?.link).toEqual({ label: "Add it in Settings", href: "/dashboard/settings" });
   });
 
   it("ranks interviews-off and unrecorded interviews as problems, setup gaps as attention, fallbacks as info", () => {
-    const tier = (input: Partial<SetupInput>) => buildSetupNotes({ ...healthy, ...input })[0]?.tier;
+    const tier = (input: Partial<SetupInput>) => notes(input)[0]?.tier;
     expect(tier({ interviewsOff: true })).toBe("problem");
     expect(tier({ recordingMissing: ["ffmpeg is not available on the server"] })).toBe("problem");
     expect(tier({ demo: true })).toBe("attention");
@@ -77,7 +76,6 @@ describe("SetupNotes", () => {
     expect(render({})).toBe("");
   });
 
-  // Wave 5: one quiet line "Setup needed (n)" that links to Settings (was a disclosure listing the notes).
   it("is one line with a count, linking to Settings, with no box and no list", () => {
     const out = render({ demo: true, privacyContactMissing: true });
     expect(out).toContain("Setup needed (2)");

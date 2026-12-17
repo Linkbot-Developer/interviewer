@@ -1,25 +1,14 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import fs from "node:fs";
-import { activeDescription, ART, axe, createInvite, fresh, joinVoice, login, readSeed, save } from "./lib";
+import { expect, test, type Page } from "@playwright/test";
+import { axe } from "./audit";
+import { activeDescription, fresh, inviteLink, joinVoice, mergeSave, readLive, readSeed, recruiterContext, waitForTurn } from "./lib";
 
-// Wave 3 probes for the behaviours that changed after wave 2. Only meaningful against the wave-3 build.
 test.skip(!["a11y-wave3", "a11y-wave4", "a11y-wave5", "a11y-wave7"].includes(process.env.A11Y_OUT ?? ""), "wave-3/4 probes: run with A11Y_OUT=a11y-wave3|4|5");
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 const trail: Record<string, unknown> = {};
-test.afterAll(() => {
-  // Merge with any earlier partial run so -g reruns do not erase other results. Same file name in every wave folder.
-  const file = `${ART}/note-wave3.json`;
-  const old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-  save("note-wave3.json", { ...old, ...trail });
-});
+test.afterAll(() => mergeSave("note-wave3.json", trail));
 
-async function login0(browser: Browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const page = await context.newPage();
-  await login(page);
-  return { context, page };
-}
+const firstReviewHref = (page: Page) => page.locator('a[href*="/dashboard/candidates/"]').first().getAttribute("href");
 
 test("login: failed sign-in leaves focus and association in place (F24)", async ({ browser }) => {
   const { context, page } = await fresh(browser);
@@ -41,12 +30,10 @@ test("login: failed sign-in leaves focus and association in place (F24)", async 
 });
 
 test("invite form: time allowance select, then an interview at 150% (F11)", async ({ browser }) => {
-  const { context, page } = await login0(browser);
+  const { context, page } = await recruiterContext(browser);
   await page.goto(`/dashboard/jobs/${seed.jobId}`);
-  // Extra time sits in the person's "Adjustments" disclosure (closed by default): open it first.
   await page.locator("summary").filter({ hasText: /^Adjustments for / }).first().click();
   const sel = page.getByLabel("Extra time");
-  // The hint is now `<row>-time-help`, wired by aria-describedby. Assert that wiring, not a fixed id.
   const ids = ((await sel.getAttribute("aria-describedby")) ?? "").split(/\s+/);
   const hintId = ids.find((x) => x.endsWith("-time-help"));
   expect(hintId, 'the time control is described by a "-time-help" element').toBeTruthy();
@@ -67,15 +54,13 @@ test("invite form: time allowance select, then an interview at 150% (F11)", asyn
   const link = await page.getByLabel(/^Interview link for /).first().inputValue();
   await context.close();
 
-  // Candidate side, with a controllable clock so the near-end notice can be reached.
   const c = await fresh(browser);
   await c.page.clock.install({ time: Date.now() });
   await joinVoice(c.page, link);
-  await c.page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
+  await waitForTurn(c.page);
   const headerText = ((await c.page.locator("header").first().textContent()) ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   const notice = c.page.getByText(/About 2 minutes/);
   const before = await notice.count();
-  // Standard length (30 min) would warn at 28:00. At 150% the planned time is 45:00.
   await c.page.clock.fastForward("30:00");
   await c.page.waitForTimeout(1500);
   const at30 = await notice.count();
@@ -95,9 +80,7 @@ test("invite form: time allowance select, then an interview at 150% (F11)", asyn
 
 test("long-silence threshold stretches with the allowance (F11, real time)", async ({ browser }) => {
   test.setTimeout(180_000);
-  const { context, page } = await login0(browser);
-  const link = await createInvite(page, seed.jobId, "Silence Candidate 150", "silence150@example.com", "150");
-  await context.close();
+  const link = await inviteLink(browser, seed.jobId, "Silence Candidate 150", "silence150@example.com", "150");
   const c = await fresh(browser);
   const posts: { atSec: number; body: string | null }[] = [];
   let t0 = 0;
@@ -105,9 +88,9 @@ test("long-silence threshold stretches with the allowance (F11, real time)", asy
     if (r.url().includes("/api/interview/events") && r.method() === "POST") posts.push({ atSec: Math.round((Date.now() - t0) / 1000), body: r.postData() });
   });
   await joinVoice(c.page, link);
-  await c.page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
+  await waitForTurn(c.page);
   t0 = Date.now();
-  await c.page.waitForTimeout(55_000); // standard threshold is 45 s; at 150% it should be 67.5 s
+  await c.page.waitForTimeout(55_000);
   const at55 = posts.filter((p) => p.body?.includes("long_silence")).length;
   await c.page.waitForTimeout(20_000);
   const at75 = posts.filter((p) => p.body?.includes("long_silence"));
@@ -116,23 +99,23 @@ test("long-silence threshold stretches with the allowance (F11, real time)", asy
 });
 
 test("reconnect: where focus returns, notice and inert state (F18)", async ({ browser }) => {
-  const { context: rc, page: rp } = await login0(browser);
-  const link = await createInvite(rp, seed.jobId, "Reconnect Candidate W3", "reconnect3@example.com");
-  await rc.close();
+  const link = await inviteLink(browser, seed.jobId, "Reconnect Candidate W3", "reconnect3@example.com");
   const { context, page } = await fresh(browser);
   await joinVoice(page, link);
-  await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
+  await waitForTurn(page);
   await page.getByRole("button", { name: "Mute" }).focus();
   await context.setOffline(true);
   await page.getByText("Reconnecting…").waitFor({ timeout: 15_000 });
-  const during = await page.evaluate(() => {
-    const o = document.querySelector('[role="alert"]') as HTMLElement | null;
-    const r = o?.getBoundingClientRect();
-    return {
-      inert: [...document.querySelectorAll("header,main,footer")].map((e) => `${e.tagName}:${(e as HTMLElement).inert}`),
-      overlay: o ? { position: getComputedStyle(o).position, top: Math.round(r!.top), bottom: Math.round(r!.bottom), tabindex: o.getAttribute("tabindex") } : null,
-    };
-  });
+  const inertLandmarks = () => page.evaluate(() => [...document.querySelectorAll("header,main,footer")].map((e) => `${e.tagName}:${(e as HTMLElement).inert}`));
+  const during = {
+    inert: await inertLandmarks(),
+    overlay: await page.evaluate(() => {
+      const o = document.querySelector('[role="alert"]') as HTMLElement | null;
+      if (!o) return null;
+      const r = o.getBoundingClientRect();
+      return { position: getComputedStyle(o).position, top: Math.round(r.top), bottom: Math.round(r.bottom), tabindex: o.getAttribute("tabindex") };
+    }),
+  };
   const tabbed: string[] = [];
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("Tab");
@@ -141,7 +124,7 @@ test("reconnect: where focus returns, notice and inert state (F18)", async ({ br
   await context.setOffline(false);
   await page.getByText("Reconnecting…").waitFor({ state: "detached", timeout: 30_000 });
   await page.waitForTimeout(1200);
-  const liveLog = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string; type: string }[] }).__live.slice(-8).map((e) => `${e.region} ${e.type}: ${e.text.slice(0, 90)}`));
+  const liveLog = (await readLive(page)).slice(-8).map((e) => `${e.region} ${e.type}: ${e.text.slice(0, 90)}`);
   const reconnectedEls = await page.evaluate(() => [...document.querySelectorAll("*")].filter((e) => e.children.length === 0 && /Reconnected/.test(e.textContent ?? "")).map((e) => ({ tag: e.tagName, cls: e.className, role: e.getAttribute("role") ?? e.closest("[role]")?.getAttribute("role") ?? null, visible: (e as HTMLElement).offsetParent !== null || getComputedStyle(e).position === "fixed", text: e.textContent })));
   trail.reconnectW3 = {
     during,
@@ -149,18 +132,16 @@ test("reconnect: where focus returns, notice and inert state (F18)", async ({ br
     focusAfterReconnect: await activeDescription(page),
     liveLog,
     reconnectedEls,
-    inertAfter: await page.evaluate(() => [...document.querySelectorAll("header,main,footer")].map((e) => `${e.tagName}:${(e as HTMLElement).inert}`)),
+    inertAfter: await inertLandmarks(),
   };
   await context.close();
 });
 
 test("short viewports: part line and progress hide at 420 px or less; room controls stay reachable (F25)", async ({ browser }) => {
-  const { context: rc, page: rp } = await login0(browser);
-  const link = await createInvite(rp, seed.jobId, "Short Viewport W3", "short3@example.com");
-  await rc.close();
+  const link = await inviteLink(browser, seed.jobId, "Short Viewport W3", "short3@example.com");
   const { context, page } = await fresh(browser);
   await joinVoice(page, link);
-  await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
+  await waitForTurn(page);
   const rows: Record<string, unknown> = {};
   for (const [w, h] of [[320, 256], [320, 420], [360, 420], [640, 400], [640, 600]] as const) {
     await page.setViewportSize({ width: w, height: h });
@@ -184,7 +165,7 @@ test("short viewports: part line and progress hide at 420 px or less; room contr
 });
 
 test("compare disclosure and review labels (F21)", async ({ browser }) => {
-  const { context, page } = await login0(browser);
+  const { context, page } = await recruiterContext(browser);
   await page.goto(`/dashboard/jobs/${seed.jobId}/compare`);
   const summary = page.locator("summary", { hasText: "What the columns and labels mean" });
   await summary.focus();
@@ -199,8 +180,7 @@ test("compare disclosure and review labels (F21)", async ({ browser }) => {
   };
   await axe(page, "compare-disclosure-open");
   await page.goto(`/dashboard/jobs/${seed.jobId}`);
-  const href = await page.locator('a[href*="/dashboard/candidates/"]').first().getAttribute("href");
-  await page.goto(href!);
+  await page.goto((await firstReviewHref(page))!);
   trail.review = {
     titleAttributes: await page.locator("[title]").count(),
     bandChipText: await page.locator(".chip").first().textContent(),
@@ -212,16 +192,15 @@ test("compare disclosure and review labels (F21)", async ({ browser }) => {
 });
 
 test("typing with a real keyboard is not interrupted by the guide editor's error box", async ({ browser }) => {
-  const { context: rc, page: rp } = await login0(browser);
-  // Guide editor with the error box showing: type into a field and see where focus goes.
-  await rp.goto(`/dashboard/jobs/${seed.draftJobId}`);
-  await rp.getByRole("button", { name: /Publish guide/ }).click();
-  await rp.getByRole("alert").filter({ hasText: "Fix these before publishing" }).waitFor();
-  const title = rp.locator("#r0-title");
+  const { context, page } = await recruiterContext(browser);
+  await page.goto(`/dashboard/jobs/${seed.draftJobId}`);
+  await page.getByRole("button", { name: /Publish guide/ }).click();
+  await page.getByRole("alert").filter({ hasText: "Fix these before publishing" }).waitFor();
+  const title = page.locator("#r0-title");
   await title.click();
-  await rp.keyboard.type("ABCDEF", { delay: 60 });
-  trail.typingGuideEditorWithErrorBox = { typed: "ABCDEF", fieldValueEndsWith: (await title.inputValue()).slice(-8), focusAfter: await activeDescription(rp) };
-  await rc.close();
+  await page.keyboard.type("ABCDEF", { delay: 60 });
+  trail.typingGuideEditorWithErrorBox = { typed: "ABCDEF", fieldValueEndsWith: (await title.inputValue()).slice(-8), focusAfter: await activeDescription(page) };
+  await context.close();
 });
 
 test("typing key by key in every text field: login, invite form, new job, settings, review note, guide editor", async ({ browser }) => {
@@ -241,7 +220,7 @@ test("typing key by key in every text field: login, invite form, new job, settin
   await typeInto(lp, "login", lp.getByLabel("Password"), "Password", "abcdefghij");
   await lc.close();
 
-  const { context, page } = await login0(browser);
+  const { context, page } = await recruiterContext(browser);
   await page.goto(`/dashboard/jobs/${seed.jobId}`);
   await typeInto(page, "invite form", page.getByLabel("Candidate name"), "Candidate name", "Typed Name Here");
   await typeInto(page, "invite form", page.getByLabel("Email", { exact: true }), "Email", "typed@example.com");
@@ -250,8 +229,7 @@ test("typing key by key in every text field: login, invite form, new job, settin
   const count = await fields.count();
   for (let i = 0; i < Math.min(count, 4); i++) {
     const f = fields.nth(i);
-    const type = await f.getAttribute("type");
-    if (type === "number") continue;
+    if ((await f.getAttribute("type")) === "number") continue;
     await typeInto(page, "new job", f, (await f.getAttribute("name")) ?? `field ${i}`, "Typed text for this field");
   }
   await page.goto("/dashboard/settings");
@@ -265,10 +243,9 @@ test("typing key by key in every text field: login, invite form, new job, settin
   await page.getByRole("alert").filter({ hasText: "Fix these before publishing" }).waitFor();
   await typeInto(page, "guide editor (errors showing)", page.locator("#r0-title"), "Round 1 title", "Typed with errors up");
   await typeInto(page, "guide editor (errors showing)", page.getByLabel("Question 2, round 1", { exact: true }), "Question 2", "Typed second question?");
-  const href = await (async () => { await page.goto(`/dashboard/jobs/${seed.jobId}`); return page.locator('a[href*="/dashboard/candidates/"]').first().getAttribute("href"); })();
-  await page.goto(href!);
-  const note = page.locator("textarea").first();
-  await typeInto(page, "review", note, "Note", "Typed recruiter note text");
+  await page.goto(`/dashboard/jobs/${seed.jobId}`);
+  await page.goto((await firstReviewHref(page))!);
+  await typeInto(page, "review", page.locator("textarea").first(), "Note", "Typed recruiter note text");
   trail.typingEveryField = results;
   await context.close();
 });

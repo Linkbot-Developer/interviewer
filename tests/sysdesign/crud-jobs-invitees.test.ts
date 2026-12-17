@@ -1,12 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-// The server actions run as a signed-in recruiter, outside a request.
 vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<typeof import("@/lib/auth")>()), requireRecruiter: async () => ({ email: "rec@example.com", role: "recruiter", name: null, sessionId: "s1" }) }));
-vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+vi.mock("next/cache", async () => (await import("../helpers/next-request")).nextCache());
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, set: () => undefined, delete: () => undefined }), headers: async () => new Headers() }));
 
 import { getDb, type Db } from "@/lib/db";
@@ -19,15 +15,19 @@ import { stagePresets } from "@/lib/stages/presets";
 import { createInviteAction } from "@/app/dashboard/actions";
 import { deleteJob, setJobArchived, updateJobDetails } from "@/app/dashboard/jobs/actions";
 import { updateInvitee, withdrawInvite } from "@/app/dashboard/invites/actions";
+import { candidateRow, tempDbFile } from "../helpers/app-db";
+import { fd } from "../helpers/form";
 
 const D = 24 * 3_600_000;
 let db: Db;
 let seq = 0;
 const GUIDE = templateGuide({ title: "Finance Lead", description: "Billing and reconciliation for a growing team.", seniority: "Senior", lengthMinutes: 45 });
 const DESCRIPTION = "We are hiring a finance lead to own billing, reconciliation and month-end close.";
+const THREE_STAGES = stagePresets(GUIDE).find((p) => p.id === "three")!.stages;
+const AS_RECRUITER = { actor: "rec@example.com", base: "https://example.test" };
 
 beforeAll(async () => {
-  process.env.DATABASE_URL = `file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-crud-")), "t.db")}`;
+  process.env.DATABASE_URL = `file:${tempDbFile("crud")}`;
   process.env.APP_URL = "https://example.test";
   process.env.SESSION_SECRET = "x".repeat(40);
   (globalThis as { __interviewerDb?: unknown }).__interviewerDb = undefined;
@@ -41,13 +41,7 @@ async function job(extra: Partial<Job> = {}): Promise<string> {
   return id;
 }
 const jobRow = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
-const row = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!;
 const auditFor = (jobId: string, action: string) => db.select().from(auditLog).where(and(eq(auditLog.jobId, jobId), eq(auditLog.action, action)));
-const form = (fields: Record<string, string | number | undefined>) => {
-  const f = new FormData();
-  for (const [k, v] of Object.entries(fields)) if (v !== undefined) f.set(k, String(v));
-  return f;
-};
 const email = () => `person${++seq}@example.com`;
 const invite = (jobId: string) => createInvite(db, { jobId, name: "Sam Lee", email: email(), ttlDays: 7, retentionDays: 30 });
 const tokenOf = (link: string) => link.split("/i/")[1]!;
@@ -55,7 +49,7 @@ const tokenOf = (link: string) => link.split("/i/")[1]!;
 describe("job details", () => {
   it("a draft changes every detail, and the audit row names the fields, not the values", async () => {
     const id = await job({ status: "draft" });
-    const r = await updateJobDetails(null, form({ jobId: id, title: "Head of Finance", description: `${DESCRIPTION} Remote.`, seniority: "Lead", lengthMinutes: 30, language: "de-DE" }));
+    const r = await updateJobDetails(null, fd({ jobId: id, title: "Head of Finance", description: `${DESCRIPTION} Remote.`, seniority: "Lead", lengthMinutes: "30", language: "de-DE" }));
     expect(r).toEqual({ ok: true, message: "Details saved." });
     expect(await jobRow(id)).toMatchObject({ title: "Head of Finance", description: `${DESCRIPTION} Remote.`, seniority: "Lead", lengthMinutes: 30, language: "de-DE" });
     const [entry] = await auditFor(id, "job_updated");
@@ -64,11 +58,12 @@ describe("job details", () => {
 
   it("a published job changes its title only: the details the interview reads are locked", async () => {
     const id = await job();
-    expect(await updateJobDetails(null, form({ jobId: id, title: "Finance Lead (EMEA)" }))).toMatchObject({ ok: true });
+    expect(await updateJobDetails(null, fd({ jobId: id, title: "Finance Lead (EMEA)" }))).toMatchObject({ ok: true });
     expect((await jobRow(id))?.title).toBe("Finance Lead (EMEA)");
 
-    for (const change of [{ description: `${DESCRIPTION} Changed.` }, { lengthMinutes: 15 }, { language: "de-DE" }, { seniority: "Junior" }]) {
-      const r = await updateJobDetails(null, form({ jobId: id, title: "Finance Lead (EMEA)", ...change }));
+    const changes: Record<string, string>[] = [{ description: `${DESCRIPTION} Changed.` }, { lengthMinutes: "15" }, { language: "de-DE" }, { seniority: "Junior" }];
+    for (const change of changes) {
+      const r = await updateJobDetails(null, fd({ jobId: id, title: "Finance Lead (EMEA)", ...change }));
       expect(r).toMatchObject({ ok: false, error: expect.stringContaining("Duplicate the job") });
     }
     expect(await jobRow(id)).toMatchObject({ description: DESCRIPTION, lengthMinutes: 45, language: "en-US", seniority: "Senior" });
@@ -77,9 +72,9 @@ describe("job details", () => {
 
   it("invalid input is refused and nothing is written", async () => {
     const id = await job({ status: "draft" });
-    expect(await updateJobDetails(null, form({ jobId: id, title: "x" }))).toMatchObject({ ok: false, error: "Enter a job title" });
-    expect(await updateJobDetails(null, form({ jobId: id, lengthMinutes: 20 }))).toMatchObject({ ok: false });
-    expect(await updateJobDetails(null, form({ jobId: "nope", title: "Anything" }))).toEqual({ ok: false, error: "Job not found." });
+    expect(await updateJobDetails(null, fd({ jobId: id, title: "x" }))).toMatchObject({ ok: false, error: "Enter a job title" });
+    expect(await updateJobDetails(null, fd({ jobId: id, lengthMinutes: "20" }))).toMatchObject({ ok: false });
+    expect(await updateJobDetails(null, fd({ jobId: "nope", title: "Anything" }))).toEqual({ ok: false, error: "Job not found." });
     expect((await jobRow(id))?.title).toBe("Finance Lead");
     expect(await auditFor(id, "job_updated")).toHaveLength(0);
   });
@@ -93,8 +88,7 @@ describe("archive and restore", () => {
     expect((await jobRow(id))?.archivedAt).toBeInstanceOf(Date);
 
     expect(await createInviteAction(id, { name: "New Person", email: email() })).toEqual({ ok: false, error: "This job is archived. Restore it to invite candidates." });
-    expect(await inviteApplicantCore(db, id, { name: "New Person", email: email() }, { actor: "rec@example.com", base: "https://example.test" })).toEqual({ ok: false, error: "This job is archived. Restore it to invite candidates." });
-    // A link sent before the archive still starts the interview.
+    expect(await inviteApplicantCore(db, id, { name: "New Person", email: email() }, AS_RECRUITER)).toEqual({ ok: false, error: "This job is archived. Restore it to invite candidates." });
     expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(true);
 
     expect(await setJobArchived(id, false)).toMatchObject({ ok: true, message: "Job restored." });
@@ -134,9 +128,9 @@ describe("invitee edit", () => {
   it("a name change keeps the link that was sent", async () => {
     const id = await job();
     const { candidate, token } = await invite(id);
-    const r = await updateInvitee(null, form({ candidateId: candidate.id, name: "Samantha Lee", email: candidate.email }));
+    const r = await updateInvitee(null, fd({ candidateId: candidate.id, name: "Samantha Lee", email: candidate.email }));
     expect(r).toEqual({ ok: true, message: "Details saved." });
-    expect((await row(candidate.id)).name).toBe("Samantha Lee");
+    expect((await candidateRow(db, candidate.id)).name).toBe("Samantha Lee");
     expect((await findByToken(db, token))?.id).toBe(candidate.id);
     expect(await auditFor(id, "invite_updated")).toMatchObject([{ candidateId: candidate.id, detail: "name" }]);
   });
@@ -144,9 +138,9 @@ describe("invitee edit", () => {
   it("an email change voids the old link and returns a new one for the new address", async () => {
     const id = await job();
     const { candidate, token } = await invite(id);
-    const r = await updateInvitee(null, form({ candidateId: candidate.id, name: candidate.name, email: "new.address@example.com" }));
+    const r = await updateInvitee(null, fd({ candidateId: candidate.id, name: candidate.name, email: "new.address@example.com" }));
     if (!r.ok || !r.link) throw new Error(`no link: ${JSON.stringify(r)}`);
-    expect((await row(candidate.id)).email).toBe("new.address@example.com");
+    expect((await candidateRow(db, candidate.id)).email).toBe("new.address@example.com");
     expect(await findByToken(db, token)).toBeUndefined();
     expect((await findByToken(db, tokenOf(r.link.link)))?.id).toBe(candidate.id);
     expect(await auditFor(id, "invite_updated")).toMatchObject([{ detail: "email" }]);
@@ -156,41 +150,39 @@ describe("invitee edit", () => {
     const id = await job();
     const { candidate, token } = await invite(id);
     expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(true);
-    const r = await updateInvitee(null, form({ candidateId: candidate.id, name: "Someone Else", email: "else@example.com" }));
+    const r = await updateInvitee(null, fd({ candidateId: candidate.id, name: "Someone Else", email: "else@example.com" }));
     expect(r).toEqual({ ok: false, error: "This interview has already started, so the name and email can no longer be changed." });
-    expect(await row(candidate.id)).toMatchObject({ name: "Sam Lee", email: candidate.email });
+    expect(await candidateRow(db, candidate.id)).toMatchObject({ name: "Sam Lee", email: candidate.email });
     expect(await auditFor(id, "invite_updated")).toHaveLength(0);
   });
 
   it("invalid input is refused", async () => {
     const id = await job();
     const { candidate } = await invite(id);
-    expect(await updateInvitee(null, form({ candidateId: candidate.id, name: "Sam Lee", email: "not-an-email" }))).toEqual({ ok: false, error: "Enter a valid email" });
-    expect(await updateInvitee(null, form({ candidateId: candidate.id, name: "S", email: candidate.email }))).toEqual({ ok: false, error: "Enter the candidate's name" });
-    expect(await updateInvitee(null, form({ candidateId: "missing", name: "Sam Lee", email: candidate.email }))).toEqual({ ok: false, error: "Invite not found." });
+    expect(await updateInvitee(null, fd({ candidateId: candidate.id, name: "Sam Lee", email: "not-an-email" }))).toEqual({ ok: false, error: "Enter a valid email" });
+    expect(await updateInvitee(null, fd({ candidateId: candidate.id, name: "S", email: candidate.email }))).toEqual({ ok: false, error: "Enter the candidate's name" });
+    expect(await updateInvitee(null, fd({ candidateId: "missing", name: "Sam Lee", email: candidate.email }))).toEqual({ ok: false, error: "Invite not found." });
   });
 
   it("a multi-stage applicant is one person: every stage gets the new details, and none once a stage has started", async () => {
-    const stages = stagePresets(GUIDE).find((p) => p.id === "three")!.stages;
-    const id = await job({ stageMode: "scheduled", stages });
+    const id = await job({ stageMode: "scheduled", stages: THREE_STAGES });
     const start = Date.now() + D;
-    const windows = stages.map((s, i) => ({ stageId: s.id, openAt: start + i * 3 * D, closeAt: start + i * 3 * D + 2 * D }));
-    const created = await inviteApplicantCore(db, id, { name: "Ada Stage", email: email(), windows, timeZone: "UTC" }, { actor: "rec@example.com", base: "https://example.test" });
+    const windows = THREE_STAGES.map((s, i) => ({ stageId: s.id, openAt: start + i * 3 * D, closeAt: start + i * 3 * D + 2 * D }));
+    const created = await inviteApplicantCore(db, id, { name: "Ada Stage", email: email(), windows, timeZone: "UTC" }, AS_RECRUITER);
     const { applicationId, firstLink } = created;
     if (!created.ok || !applicationId || !firstLink) throw new Error(`invite failed: ${JSON.stringify(created)}`);
     const sessions = (await db.select().from(candidates).where(eq(candidates.applicationId, applicationId))).sort((a, b) => a.stageIndex - b.stageIndex);
     expect(sessions).toHaveLength(3);
 
-    const r = await updateInvitee(null, form({ candidateId: sessions[0]!.id, name: "Ada Lovelace", email: "ada@example.com" }));
+    const r = await updateInvitee(null, fd({ candidateId: sessions[0]!.id, name: "Ada Lovelace", email: "ada@example.com" }));
     if (!r.ok || !r.link) throw new Error(`no link: ${JSON.stringify(r)}`);
-    for (const s of sessions) expect(await row(s.id)).toMatchObject({ name: "Ada Lovelace", email: "ada@example.com" });
+    for (const s of sessions) expect(await candidateRow(db, s.id)).toMatchObject({ name: "Ada Lovelace", email: "ada@example.com" });
     expect(await findByToken(db, tokenOf(firstLink))).toBeUndefined();
 
-    // Stage 1 opens tomorrow; the candidate starting it is written as the start route would leave it.
     expect(r.link.link).toMatch(/^https:\/\/example\.test\/i\//);
     await db.update(candidates).set({ status: "started", startedAt: new Date(), tokenConsumedAt: new Date() }).where(eq(candidates.id, sessions[0]!.id));
-    expect(await updateInvitee(null, form({ candidateId: sessions[1]!.id, name: "Ada Again", email: "ada@example.com" }))).toMatchObject({ ok: false });
-    for (const s of sessions) expect((await row(s.id)).name).toBe("Ada Lovelace");
+    expect(await updateInvitee(null, fd({ candidateId: sessions[1]!.id, name: "Ada Again", email: "ada@example.com" }))).toMatchObject({ ok: false });
+    for (const s of sessions) expect((await candidateRow(db, s.id)).name).toBe("Ada Lovelace");
   });
 });
 
@@ -199,7 +191,7 @@ describe("invitee withdraw", () => {
     const id = await job();
     const { candidate, token } = await invite(id);
     expect(await withdrawInvite(candidate.id)).toMatchObject({ ok: true });
-    expect(await row(candidate.id)).toMatchObject({ name: "Deleted candidate", email: "deleted@invalid", deletedAt: expect.any(Date) });
+    expect(await candidateRow(db, candidate.id)).toMatchObject({ name: "Deleted candidate", email: "deleted@invalid", deletedAt: expect.any(Date) });
     expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(false);
     const [withdrawn] = await auditFor(id, "invite_withdrawn");
     const [erased] = await auditFor(id, "candidate_data_deleted");
@@ -213,18 +205,17 @@ describe("invitee withdraw", () => {
     const { candidate, token } = await invite(id);
     expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(true);
     expect(await withdrawInvite(candidate.id)).toEqual({ ok: false, error: "This interview has already started. Delete the candidate's data from their page instead." });
-    expect(await row(candidate.id)).toMatchObject({ name: "Sam Lee", deletedAt: null });
+    expect(await candidateRow(db, candidate.id)).toMatchObject({ name: "Sam Lee", deletedAt: null });
   });
 
   it("withdrawing a multi-stage applicant erases the whole application", async () => {
-    const stages = stagePresets(GUIDE).find((p) => p.id === "three")!.stages;
-    const id = await job({ stageMode: "gated", stages });
-    const created = await inviteApplicantCore(db, id, { name: "Gia Gated", email: email() }, { actor: "rec@example.com", base: "https://example.test" });
+    const id = await job({ stageMode: "gated", stages: THREE_STAGES });
+    const created = await inviteApplicantCore(db, id, { name: "Gia Gated", email: email() }, AS_RECRUITER);
     const { applicationId } = created;
     if (!created.ok || !applicationId) throw new Error(`invite failed: ${JSON.stringify(created)}`);
     const [first] = await db.select().from(candidates).where(eq(candidates.applicationId, applicationId));
     expect(await withdrawInvite(first!.id)).toMatchObject({ ok: true });
     expect((await db.select().from(applications).where(eq(applications.id, applicationId)))[0]?.deletedAt).toBeInstanceOf(Date);
-    expect((await row(first!.id)).deletedAt).toBeInstanceOf(Date);
+    expect((await candidateRow(db, first!.id)).deletedAt).toBeInstanceOf(Date);
   });
 });

@@ -1,9 +1,7 @@
-// On Vercel every visitor used to share the "direct" rate-limit bucket unless TRUSTED_PROXY_HOPS was set by hand.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { clientIp } from "@/lib/http";
 
 const h = (xff: string) => new Headers({ "x-forwarded-for": xff });
-afterEach(() => vi.unstubAllEnvs());
 
 describe("clientIp default on Vercel", () => {
   it("trusts the one Vercel hop when TRUSTED_PROXY_HOPS is unset", () => {

@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBurst } from "@/components/ui/commit-burst";
 
-// The commit rule of the score control: arrow keys through 1 to 5 must not save four times.
-
 describe("createBurst", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -45,7 +43,7 @@ describe("createBurst", () => {
   it("skips a commit that repeats the last committed value", () => {
     const { burst, commit } = make("3");
     burst.change("4", 600);
-    burst.change("3", 600); // back to where it started within one burst
+    burst.change("3", 600);
     vi.advanceTimersByTime(600);
     expect(commit).not.toHaveBeenCalled();
     burst.change("5", 600);
@@ -93,7 +91,7 @@ describe("createBurst", () => {
   it("a flush after the group is gone still delivers the waiting value", () => {
     const { burst, commit } = make();
     burst.change("2", 600);
-    burst.flush(); // what the component does on unmount
+    burst.flush();
     expect(commit).toHaveBeenCalledWith("2");
   });
 
@@ -119,8 +117,8 @@ describe("createBurst", () => {
       burst.change("3", 600);
       vi.advanceTimersByTime(600);
       expect(commit).toHaveBeenCalledWith("3");
-      burst.change("4", 600); // the person moves on before the server round trip returns
-      expect(burst.external("3")).toBe(false); // the echo of commit 3 arrives
+      burst.change("4", 600);
+      expect(burst.external("3")).toBe(false);
       expect(burst.latest).toBe("4");
       vi.advanceTimersByTime(600);
       expect(commit).toHaveBeenLastCalledWith("4");

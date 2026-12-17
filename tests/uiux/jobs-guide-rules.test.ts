@@ -40,15 +40,17 @@ describe("setQuestionText", () => {
 });
 
 describe("removeQuestion", () => {
+  const questions = [...round().questions, "A fourth question here."];
+
   it("drops the question and its rule", () => {
-    const r = round({ questions: [...round().questions, "A fourth question here."], questionRules: { "A fourth question here.": { budgetSeconds: 60 }, "What did you change afterwards?": { core: false } } });
+    const r = round({ questions, questionRules: { "A fourth question here.": { budgetSeconds: 60 }, "What did you change afterwards?": { core: false } } });
     const next = removeQuestion(r, 3);
     expect(next.questions).toHaveLength(3);
     expect(next.questionRules).toEqual({ "What did you change afterwards?": { core: false } });
   });
 
   it("removes the rules key once nothing is left in it", () => {
-    const r = round({ questions: [...round().questions, "A fourth question here."], questionRules: { "A fourth question here.": { budgetSeconds: 60 } } });
+    const r = round({ questions, questionRules: { "A fourth question here.": { budgetSeconds: 60 } } });
     expect("questionRules" in removeQuestion(r, 3)).toBe(false);
   });
 });

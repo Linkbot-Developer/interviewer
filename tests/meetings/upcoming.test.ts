@@ -8,7 +8,7 @@ import { auditLog, calendarEvents, jobs } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { createInvite } from "@/lib/invite";
 import { CALENDARS, invitationText, sendInvitation } from "@/lib/meetings/calendar";
-import { compare, inspectUpcoming, upcomingInterviews, type UpcomingRow } from "@/lib/meetings/upcoming";
+import { compare, countUpcoming, inspectUpcoming, upcomingInterviews, type UpcomingRow } from "@/lib/meetings/upcoming";
 import { CalendarError } from "@/lib/meetings/types";
 import { deleteCandidateData } from "@/lib/retention";
 
@@ -85,15 +85,23 @@ describe("upcomingInterviews", () => {
     vi.spyOn(CALENDARS.lark, "cancel").mockResolvedValue(undefined);
     await deleteCandidateData(db, erased.id, "test", "test", false);
 
-    const ids = (await upcomingInterviews(db)).map((r) => r.id);
-    const mine = ids.filter((id) => id.startsWith("u-"));
+    const upcoming = await upcomingInterviews(db);
+    const mine = upcoming.map((r) => r.id).filter((id) => id.startsWith("u-"));
     expect(mine).toEqual(["u-soon", "u-later"]);
-    const later_ = (await upcomingInterviews(db)).find((r) => r.id === "u-later")!;
-    expect(later_).toMatchObject({ candidateName: "Fajar Nugroho", jobTitle: "Finance Lead", organizerName: "Bob Lim", organizerRef: "lark:ou_bob" });
+    expect(upcoming.find((r) => r.id === "u-later")).toMatchObject({ candidateName: "Fajar Nugroho", jobTitle: "Finance Lead", organizerName: "Bob Lim", organizerRef: "lark:ou_bob" });
   });
 
   it("limits how many it returns", async () => {
     expect((await upcomingInterviews(db, { limit: 1 })).length).toBe(1);
+  });
+});
+
+describe("countUpcoming", () => {
+  it("counts the interviews upcomingInterviews lists, up to the cap", async () => {
+    const listed = (await upcomingInterviews(db, { limit: 100 })).length;
+    expect(listed).toBeGreaterThan(1);
+    expect(await countUpcoming(db, { cap: 100 })).toBe(listed);
+    expect(await countUpcoming(db, { cap: 1 })).toBe(1);
   });
 });
 

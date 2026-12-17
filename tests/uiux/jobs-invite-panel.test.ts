@@ -1,23 +1,18 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { createElement as h } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup as html } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AdjustmentFields, TIME_OPTIONS, timeFactorLabel } from "@/components/jobs/adjustment-fields";
 import { AiInviteRows } from "@/components/jobs/ai-invite-rows";
 import { CandidateList } from "@/components/jobs/candidate-list";
 import { HumanInviteForm } from "@/components/jobs/human-invite-form";
 import type { Candidate } from "@/lib/db/schema";
+import { readSource } from "./read-source";
 
 vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn(), regenerateInviteAction: vi.fn(), reopenInterviewAction: vi.fn() }));
 vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn(), updateInvitee: vi.fn(), withdrawInvite: vi.fn() }));
 
-const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
-const ROOT = path.resolve(import.meta.dirname, "../..");
-const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
 const noop = () => undefined;
 const fields = () => html(h(AdjustmentFields, { idPrefix: "t", timeFactor: 100, onTimeFactor: noop }));
-/** No control or wording that would let a recruiter allow typed answers: interviews are voice and video only. */
 const noTyping = (out: string) => {
   expect(out).not.toContain("allowText");
   expect(out).not.toContain('type="checkbox"');
@@ -38,7 +33,6 @@ describe("adjustment fields, as submitted to adjustInvite", () => {
 });
 
 describe("candidate list: no way to allow typing", () => {
-  // An invite made before typed answers were retired: it may hold the old permission and a stored request to type.
   const old = {
     id: "c1", jobId: "j1", name: "Ada Lovelace", email: "ada@example.com", status: "invited", kind: "ai", tokenExpiresAt: new Date(Date.now() + 86_400_000),
     deletedAt: null, decision: null, endedReason: null, reportStatus: null, meetingProvider: null, consentAt: null, consentDeclinedAt: null, completedAt: null,
@@ -60,8 +54,10 @@ describe("candidate list: no way to allow typing", () => {
 });
 
 describe("form contract of the invite forms", () => {
+  const aiRows = () => html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
+
   it("AI rows: one blank person, one primary button, a visible reason while it is disabled", () => {
-    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
+    const out = aiRows();
     expect(out).toContain("People to invite");
     expect(out).toContain("Candidate name");
     expect(out).toContain('type="email"');
@@ -72,14 +68,14 @@ describe("form contract of the invite forms", () => {
   });
 
   it("AI rows: each person gets a timing choice, any time by default, with no provider and no email", () => {
-    const out = html(h(AiInviteRows, { jobId: "j1", onCreated: noop }));
+    const out = aiRows();
     expect(out).toContain("When person 1 interviews");
     expect(out).toMatch(/checked="" value="anytime"/);
     expect(out).toContain("At a set time");
     expect(out).toContain("The candidate picks a time");
     expect(out).toContain("Link works until");
     expect(out).not.toMatch(/Lark|Send a calendar invitation|connect a calendar/);
-    expect(out).not.toContain('type="datetime-local"'); // a time field appears only for a set time or windows
+    expect(out).not.toContain('type="datetime-local"');
   });
 
   it("a staged invitation does not offer it (its stages have their own schedule)", () => {
@@ -89,7 +85,7 @@ describe("form contract of the invite forms", () => {
   });
 
   it("the invite panel passes the connected calendar to the meeting form only, never to the AI rows", () => {
-    const panel = read("src/components/invite-panel.tsx");
+    const panel = readSource("src/components/invite-panel.tsx");
     expect(panel).toMatch(/<HumanInviteForm[^>]*calendarLabel=\{calendarLabel\} calendarPerson=\{calendarPerson\}/);
     expect(panel).not.toMatch(/<AiInviteRows[^>]*calendar/);
   });
@@ -103,12 +99,10 @@ describe("form contract of the invite forms", () => {
   });
 
   it("the sources call the existing actions with the unchanged payload keys", () => {
-    const rows = read("src/components/jobs/ai-invite-rows.tsx");
-    // The payload is built by aiInviteInput (its exact output is pinned in jobs-invite-batch.test.ts).
-    expect(rows).toMatch(/createInviteAction\(jobId, aiInviteInput\(r, withTiming\)\)/);
-    expect(read("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, kind: "ai"/);
-    const human = read("src/components/jobs/human-invite-form.tsx");
+    expect(readSource("src/components/jobs/ai-invite-rows.tsx")).toMatch(/createInviteAction\(jobId, aiInviteInput\(r, withTiming\)\)/);
+    expect(readSource("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, kind: "ai"/);
+    const human = readSource("src/components/jobs/human-invite-form.tsx");
     for (const key of ["kind: \"meeting\"", "meetingProvider", "meetingRef", "startsAt", "timeZone", "sendInvitation"]) expect(human).toContain(key);
-    expect(read("src/components/jobs/edit-invite.tsx")).toContain('name="candidateId"');
+    expect(readSource("src/components/jobs/edit-invite.tsx")).toContain('name="candidateId"');
   });
 });

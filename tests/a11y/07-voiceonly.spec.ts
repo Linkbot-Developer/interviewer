@@ -1,24 +1,12 @@
-import fs from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
-import { activeDescription, ART, ariaSnap, axe, contrast, expectNoTypingUi, focusAudit, fresh, readSeed, save, targets } from "./lib";
+import { expect, test } from "@playwright/test";
+import { ariaSnap, auditPage, axe, contrast } from "./audit";
+import { activeDescription, clearLive, expectNoTypingUi, fresh, mergeSave, readLive, readSeed, toDeviceStep } from "./lib";
 
-// Interviews are voice only. These checks use the two links 01-seed made for them ("voiceonly", "voiceonlyroom").
 test.skip(!["a11y-wave5", "a11y-wave7"].includes(process.env.A11Y_OUT ?? ""), "voice-only checks: run with A11Y_OUT=a11y-wave5|7");
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 const notes: Record<string, unknown> = {};
-test.afterAll(() => {
-  const file = `${ART}/note-voiceonly.json`;
-  const old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-  save("note-voiceonly.json", { ...old, ...notes });
-});
-
-async function toDeviceStep(page: Page, link: string) {
-  await page.goto(link);
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Continue to device check" }).click();
-  await page.getByRole("heading", { name: /Check your camera/ }).waitFor();
-}
+test.afterAll(() => mergeSave("note-voiceonly.json", notes));
 
 test("voice-only lobby, notice step", async ({ browser }) => {
   const { context, page } = await fresh(browser);
@@ -27,11 +15,7 @@ test("voice-only lobby, notice step", async ({ browser }) => {
   const choices = await page.locator("h3", { hasText: "Your choices" }).locator("xpath=following-sibling::ul[1]").innerText();
   expect.soft(choices, "the notice offers no typed answers").not.toMatch(/type your answers/i);
   notes.noticeStep = { choices, contactShown: /Contact /.test(choices) };
-  await axe(page, "voiceonly-lobby-notice");
-  await ariaSnap(page, "voiceonly-lobby-notice");
-  await contrast(page, "voiceonly-lobby-notice");
-  await targets(page, "voiceonly-lobby-notice");
-  await focusAudit(page, "voiceonly-lobby-notice", 20);
+  await auditPage(page, "voiceonly-lobby-notice", 20);
   await context.close();
 });
 
@@ -52,12 +36,12 @@ test("voice-only device step: no devices (blocked), initial, and the dead end fo
   await contrast(page, "voiceonly-lobby-devices-initial");
 
   await page.getByRole("button", { name: "Turn on camera and microphone" }).focus();
-  await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
+  await clearLive(page);
   await page.keyboard.press("Enter");
   await page.waitForTimeout(1500);
   const banner = await page.locator(".banner").allInnerTexts();
   notes.deviceBlockedAnnouncement = {
-    liveEventsAfterPress: await page.evaluate(() => (window as unknown as { __live: { region: string; text: string }[] }).__live.map((e) => `${e.region}: ${e.text.slice(0, 90)}`)),
+    liveEventsAfterPress: (await readLive(page)).map((e) => `${e.region}: ${e.text.slice(0, 90)}`),
     bannerRoleOrLive: await page.locator(".banner").first().evaluate((e) => ({ role: e.getAttribute("role"), live: e.getAttribute("aria-live"), insideLive: !!e.closest("[aria-live],[role=status],[role=alert]") })),
   };
   notes.deviceBlocked = {
@@ -68,11 +52,7 @@ test("voice-only device step: no devices (blocked), initial, and the dead end fo
     contactVisibleOnThisStep: /Contact|recruiter|adjustment/i.test(await page.locator("body").innerText()),
   };
   await expectNoTypingUi(page);
-  await axe(page, "voiceonly-lobby-devices-blocked");
-  await ariaSnap(page, "voiceonly-lobby-devices-blocked");
-  await contrast(page, "voiceonly-lobby-devices-blocked");
-  await targets(page, "voiceonly-lobby-devices-blocked");
-  await focusAudit(page, "voiceonly-lobby-devices-blocked", 14);
+  await auditPage(page, "voiceonly-lobby-devices-blocked", 14);
   await context.close();
 });
 
@@ -90,10 +70,7 @@ test("voice-only device step: devices work (fake camera and microphone)", async 
       return m && { label: m.getAttribute("aria-label"), now: m.getAttribute("aria-valuenow") };
     }),
   };
-  await axe(page, "voiceonly-lobby-devices-ok");
-  await ariaSnap(page, "voiceonly-lobby-devices-ok");
-  await contrast(page, "voiceonly-lobby-devices-ok");
-  await targets(page, "voiceonly-lobby-devices-ok");
+  await auditPage(page, "voiceonly-lobby-devices-ok");
   await context.close();
 });
 
@@ -129,10 +106,6 @@ test("voice-only room: no typing surface, captions and controls", async ({ brows
     hiddenPoliteRegionPresent: await page.locator(".sr-only[aria-live=polite]").count(),
     statusText: await page.locator("[role=status]").first().textContent(),
   };
-  await axe(page, "voiceonly-room");
-  await ariaSnap(page, "voiceonly-room");
-  await contrast(page, "voiceonly-room");
-  await targets(page, "voiceonly-room");
-  await focusAudit(page, "voiceonly-room", 12);
+  await auditPage(page, "voiceonly-room", 12);
   await context.close();
 });

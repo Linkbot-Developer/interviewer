@@ -20,7 +20,6 @@ describe("conflictsWith", () => {
 });
 
 describe("suggestSlots", () => {
-  // Mon 21 Dec 2026, Singapore (UTC+8): working day 09:00 to 18:00 local is 01:00 to 10:00 UTC.
   const base = { days: 5, minutes: 35, timeZone: "Asia/Singapore", now: at("2026-12-21T00:00:00Z") };
 
   it("offers the first free half hour inside working hours, one per day, earliest first", () => {
@@ -29,7 +28,6 @@ describe("suggestSlots", () => {
   });
 
   it("never offers a slot that runs past the end of the working day", () => {
-    // Busy until 17:00 local. A 35 minute slot at 17:00 ends 17:35, inside the day; one at 17:30 would not.
     const slots = suggestSlots({ ...base, busy: [win("2026-12-21T01:00:00Z", "2026-12-21T09:00:00Z")], from: at("2026-12-21T01:00:00Z"), max: 1 });
     expect(slots[0]!.toISOString()).toBe("2026-12-21T09:00:00.000Z");
     const late = suggestSlots({ ...base, busy: [win("2026-12-21T01:00:00Z", "2026-12-21T09:30:00Z")], from: at("2026-12-21T01:00:00Z"), max: 1 });
@@ -37,7 +35,6 @@ describe("suggestSlots", () => {
   });
 
   it("skips weekends in the recruiter's zone", () => {
-    // Fri 25 Dec 2026 busy all day, so the next offer is Monday 28 Dec.
     const slots = suggestSlots({ ...base, now: at("2026-12-25T00:00:00Z"), busy: [win("2026-12-25T00:00:00Z", "2026-12-25T11:00:00Z")], from: at("2026-12-25T00:00:00Z"), days: 6, max: 1 });
     expect(slots[0]!.toISOString()).toBe("2026-12-28T01:00:00.000Z");
   });

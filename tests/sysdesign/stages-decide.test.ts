@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
@@ -10,8 +7,7 @@ import { generateToken, hashToken } from "@/lib/invite";
 import { closeApplication, decide } from "@/lib/stages/decide";
 import { checkInvariants } from "@/lib/stages/invariants";
 import type { StageDef, StageMode } from "@/lib/stages/types";
-
-// b1 step 5: one decision writer, conditional batches, races on a real DB file (design-v2 D4).
+import { candidateRow, tempDbFile } from "../helpers/app-db";
 
 const H = 3_600_000;
 let db: Db;
@@ -23,8 +19,7 @@ const PLAN: StageDef[] = [
 ];
 
 beforeAll(async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "interviewer-stages-decide-"));
-  db = await openDb(`file:${path.join(dir, "test.db")}`);
+  db = await openDb(`file:${tempDbFile("stages-decide")}`);
   const input = { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 30 };
   await db.insert(jobs).values({ id: "job1", ...input, language: "en-US", status: "published", guide: templateGuide(input), createdAt: new Date(), updatedAt: new Date() });
   await db.insert(settings).values({ id: 1, retentionDays: 30, updatedAt: new Date() } as never).onConflictDoNothing();
@@ -48,11 +43,10 @@ async function seed({ mode = "gated", plan = PLAN, completed = 1, endedReason = 
       tokenExpiresAt: new Date(now + 48 * H), createdAt: new Date(now - 10 * H), status: done ? "completed" : "invited", completedAt: done ? new Date(now - 5 * H) : null, endedReason: done ? endedReason : null,
       tokenConsumedAt: done ? new Date(now - 6 * H) : null, sessionHash: done ? hashToken("k") : null,
       openAt: mode === "scheduled" ? new Date(now + (i + 1) * 24 * H) : null, closeAt: mode === "scheduled" ? new Date(now + (i + 1) * 24 * H + 2 * H) : null,
-      // a proceeded predecessor, for stages after a finished one in scheduled mode
       decision: i < completed - 1 ? "proceed" : null, decisionAt: i < completed - 1 ? new Date(now - 4 * H) : null, decisionBy: i < completed - 1 ? "r@example.com" : null,
     });
   }
-  return { appId, ids, n };
+  return { appId, ids };
 }
 const rows = (appId: string) => db.select().from(candidates).where(eq(candidates.applicationId, appId));
 const live = async (appId: string) => (await rows(appId)).filter((r) => !r.cancelledAt);
@@ -126,16 +120,16 @@ describe("reject", () => {
     expect((await app(s.appId)).status).toBe("rejected");
     const all = await rows(s.appId);
     expect(all.find((x) => x.stageIndex === 2)!.cancelledAt).not.toBeNull();
-    expect(all.find((x) => x.stageIndex === 0)!.cancelledAt).toBeNull(); // finished sessions stay
+    expect(all.find((x) => x.stageIndex === 0)!.cancelledAt).toBeNull();
     expect(await decide(db, s.ids[0]!, "recruiter_advance", ME)).toMatchObject({ ok: false, reason: "application_closed" });
   });
   it("a started later session is cancelled and loses its cookie", async () => {
     const s = await seed({ mode: "scheduled", completed: 1 });
     await db.update(candidates).set({ status: "started", sessionHash: hashToken("live"), tokenConsumedAt: new Date() }).where(eq(candidates.id, s.ids[1]!));
     await decide(db, s.ids[0]!, "recruiter_reject", ME, { confirmed: true });
-    const [row] = await db.select().from(candidates).where(eq(candidates.id, s.ids[1]!));
+    const row = await candidateRow(db, s.ids[1]!);
     expect(row).toMatchObject({ sessionHash: null, status: "completed", endedReason: "cancelled" });
-    expect(row!.cancelledAt).not.toBeNull();
+    expect(row.cancelledAt).not.toBeNull();
   });
 });
 
@@ -195,11 +189,11 @@ describe("races on a real database file (both orders)", () => {
       const l = await live(s.appId);
       if (application.status === "rejected") {
         expect(l.filter((x) => x.stageIndex > 0 && x.status !== "completed")).toHaveLength(0);
-        expect((await db.select().from(candidates).where(eq(candidates.id, s.ids[0]!)))[0]!.decision).toBe("reject");
+        expect((await candidateRow(db, s.ids[0]!)).decision).toBe("reject");
       } else {
         expect(application.status).toBe("active");
         expect(l.filter((x) => x.stageIndex === 1)).toHaveLength(1);
-        expect((await db.select().from(candidates).where(eq(candidates.id, s.ids[0]!)))[0]!.decision).toBe("proceed");
+        expect((await candidateRow(db, s.ids[0]!)).decision).toBe("proceed");
       }
     }
   });
@@ -209,8 +203,8 @@ describe("races on a real database file (both orders)", () => {
       const a = () => decide(db, s.ids[0]!, "recruiter_advance", ME);
       const h = () => decide(db, s.ids[0]!, "recruiter_hold", ME);
       await Promise.all(reverse ? [h(), a()] : [a(), h()]);
-      const [first] = await live(s.appId);
       const l = await live(s.appId);
+      const [first] = l;
       if (first!.decision === "proceed") expect(l.filter((x) => x.stageIndex === 1)).toHaveLength(1);
       else {
         expect(first!.decision).toBe("hold");
@@ -230,10 +224,10 @@ describe("races on a real database file (both orders)", () => {
         expect(await hold()).toMatchObject({ ok: false });
       } else {
         expect(await hold()).toMatchObject({ ok: true });
-        await start(); // the cancelled row never matches
-        const [n] = await db.select().from(candidates).where(eq(candidates.id, nextId));
-        expect(n).toMatchObject({ status: "invited" });
-        expect(n!.cancelledAt).not.toBeNull();
+        await start();
+        const next = await candidateRow(db, nextId);
+        expect(next).toMatchObject({ status: "invited" });
+        expect(next.cancelledAt).not.toBeNull();
       }
     }
   });
@@ -247,15 +241,10 @@ describe("races on a real database file (both orders)", () => {
 describe("invariants hold after every decision (checked from rows)", () => {
   it("a three-stage walk keeps invariants 1-4 on the rows", async () => {
     const s = await seed({ mode: "gated", completed: 1 });
-    const snap = async () => {
-      const a = await app(s.appId);
-      const l = await live(s.appId);
-      return { a, l };
-    };
     await decide(db, s.ids[0]!, "recruiter_advance", ME);
-    const { a, l } = await snap();
+    const a = await app(s.appId);
+    const l = await live(s.appId);
     expect(a.status).toBe("active");
-    // at most one live row per stage index
     expect(new Set(l.map((x) => x.stageIndex)).size).toBe(l.length);
     expect(typeof checkInvariants).toBe("function");
   });

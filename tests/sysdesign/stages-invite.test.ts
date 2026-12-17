@@ -1,10 +1,7 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
-import { applications, candidates, jobs, settings } from "@/lib/db/schema";
+import { applications, auditLog, candidates, jobs, settings } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { hashToken } from "@/lib/invite";
 import { decide } from "@/lib/stages/decide";
@@ -12,29 +9,28 @@ import { checkWindows, inviteApplicantCore } from "@/lib/stages/invite-applicant
 import { stagePresets } from "@/lib/stages/presets";
 import { utcMsToLocal, zonedLocalToUtc } from "@/lib/stages/time";
 import type { StageDef, StageMode } from "@/lib/stages/types";
-
-// b1 step 6: inviteApplicant (design-v2 D9).
+import { candidateRow, tempDbFile } from "../helpers/app-db";
 
 const H = 3_600_000;
 const D = 24 * H;
 let db: Db;
 let seq = 0;
-const GUIDE = templateGuide({ title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 45 });
+const JOB_INPUT = { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 45 };
+const GUIDE = templateGuide(JOB_INPUT);
 const THREE = stagePresets(GUIDE).find((p) => p.id === "three")!.stages;
 const ctx = (extra: object = {}) => ({ actor: "r@example.com", base: "https://example.test", ...extra });
 const email = () => `p${++seq}@example.com`;
 
 async function job(mode: StageMode, stages: StageDef[] | null, status: "published" | "draft" = "published") {
   const id = `ij${++seq}`;
-  const input = { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 45 };
-  await db.insert(jobs).values({ id, ...input, language: "en-US", status, guide: GUIDE, stageMode: mode, stages, createdAt: new Date(), updatedAt: new Date() });
+  await db.insert(jobs).values({ id, ...JOB_INPUT, language: "en-US", status, guide: GUIDE, stageMode: mode, stages, createdAt: new Date(), updatedAt: new Date() });
   return id;
 }
 const sessions = async (appId: string) => (await db.select().from(candidates).where(eq(candidates.applicationId, appId))).sort((a, b) => a.stageIndex - b.stageIndex);
 const windows = (stages: StageDef[], start = Date.now() + D) => stages.map((s, i) => ({ stageId: s.id, openAt: start + i * 3 * D, closeAt: start + i * 3 * D + 2 * D }));
 
 beforeAll(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-stages-invite-")), "t.db")}`);
+  db = await openDb(`file:${tempDbFile("stages-invite")}`);
   await db.insert(settings).values({ id: 1, retentionDays: 30, transcriptProviders: [], updatedAt: new Date() } as never).onConflictDoNothing();
 });
 
@@ -65,14 +61,12 @@ describe("combined and gated", () => {
     expect(s[0]).toMatchObject({ stageId: THREE[0]!.id, timeFactor: 150, allowText: false });
     const [app] = await db.select().from(applications).where(eq(applications.id, r.applicationId!));
     expect(app!.stages).toHaveLength(THREE.length);
-    // one application date for the whole thing, equal on the application and its session
     expect(app!.purgeAfter!.getTime()).toBe(s[0]!.purgeAfter!.getTime());
   });
   it("a gated accessibility adjustment follows the candidate: the stage created by Advance has the same extra time, and never inherits typing", async () => {
     const j = await job("gated", THREE);
     const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 200 }, ctx());
     const [first] = await sessions(r.applicationId!);
-    // allowText: a stage invited before typed answers were retired can still hold it.
     await db.update(candidates).set({ status: "completed", completedAt: new Date(), tokenConsumedAt: new Date(), allowText: true }).where(eq(candidates.id, first!.id));
     const adv = await decide(db, first!.id, "recruiter_advance", "r@example.com", { userId: null });
     expect(adv.ok).toBe(true);
@@ -108,9 +102,7 @@ describe("scheduled", () => {
     expect(s.map((x) => [x.stageIndex, x.openAt!.getTime(), x.closeAt!.getTime()])).toEqual(w.map((x, i) => [i, x.openAt, x.closeAt]));
     expect(s[0]!.linkIssuedAt).not.toBeNull();
     expect(s.slice(1).every((x) => x.linkIssuedAt === null)).toBe(true);
-    // a token lives at least until its window closes plus a day
     for (const x of s) expect(x.tokenExpiresAt.getTime()).toBeGreaterThanOrEqual(x.closeAt!.getTime() + D);
-    // every session carries the application's single purge date
     expect(new Set(s.map((x) => x.purgeAfter!.getTime())).size).toBe(1);
   });
   it("refuses missing, unordered, past, overlong, duplicate and foreign windows", async () => {
@@ -150,21 +142,19 @@ describe("scheduled", () => {
       expect(new Date((o as { ms: number }).ms).toISOString()).toBe(expectOpenUtc);
       expect(utcMsToLocal((c as { ms: number }).ms, tz)).toBe(`${day}T17:00`);
     };
-    check("Europe/Berlin", "2027-03-27", "2027-03-27T08:00:00.000Z"); // the day before the change: CET
-    check("Europe/Berlin", "2027-03-28", "2027-03-28T07:00:00.000Z"); // the day of the change: CEST all day after 03:00
+    check("Europe/Berlin", "2027-03-27", "2027-03-27T08:00:00.000Z");
+    check("Europe/Berlin", "2027-03-28", "2027-03-28T07:00:00.000Z");
     check("America/New_York", "2027-03-13", "2027-03-13T14:00:00.000Z");
     check("America/New_York", "2027-03-14", "2027-03-14T13:00:00.000Z");
     check("Asia/Kolkata", "2027-03-14", "2027-03-14T03:30:00.000Z");
-    // a three-day window across the change is 72 wall-clock hours minus the lost hour in UTC terms
     const a = zonedLocalToUtc("2027-03-26T09:00", "Europe/Berlin") as { ms: number };
     const b = zonedLocalToUtc("2027-03-29T09:00", "Europe/Berlin") as { ms: number };
     expect((b.ms - a.ms) / H).toBe(71);
   });
   it("checkWindows: the first stage may open now (within five minutes' slack)", () => {
     const now = new Date();
-    const plan = THREE;
-    const w = plan.map((s, i) => ({ stageId: s.id, openAt: now.getTime() - 60_000 + i * 3 * D, closeAt: now.getTime() + 2 * D + i * 3 * D }));
-    expect(checkWindows(plan, w, "UTC", now)).toMatchObject({ ok: true });
+    const w = THREE.map((s, i) => ({ stageId: s.id, openAt: now.getTime() - 60_000 + i * 3 * D, closeAt: now.getTime() + 2 * D + i * 3 * D }));
+    expect(checkWindows(THREE, w, "UTC", now)).toMatchObject({ ok: true });
   });
 });
 
@@ -200,17 +190,16 @@ describe("idempotency, duplicates, atomicity", () => {
     const j = await job("scheduled", THREE);
     const e = email();
     const first = await inviteApplicantCore(db, j, { name: "Sam Lee", email: e, windows: windows(THREE) }, ctx());
-    expect(first.duplicateOf).toBeUndefined(); // three sessions of its own, no warning
+    expect(first.duplicateOf).toBeUndefined();
     const second = await inviteApplicantCore(db, j, { name: "Sam Lee", email: e.toUpperCase(), windows: windows(THREE) }, ctx());
     expect(second.ok).toBe(true);
     expect(second.duplicateOf).toHaveLength(1);
-    const owner = (await db.select().from(candidates).where(eq(candidates.id, second.duplicateOf![0]!)))[0]!;
+    const owner = await candidateRow(db, second.duplicateOf![0]!);
     expect(owner.applicationId).toBe(first.applicationId);
   });
   it("one failing insert rolls back the whole batch: no application, no sessions", async () => {
     const j = await job("scheduled", THREE);
     let n = 0;
-    // ids: application, then sessions; the third session reuses the first session's id and breaks the primary key
     const ids = ["AP", "S1", "S2", "S1"];
     const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), windows: windows(THREE) }, ctx({ ids: () => `${ids[n++] ?? `x${n}`}${j}` }));
     expect(r).toMatchObject({ ok: false });
@@ -220,7 +209,6 @@ describe("idempotency, duplicates, atomicity", () => {
   it("a refused invite writes no audit row, an accepted one writes one", async () => {
     const j = await job("combined", null);
     await inviteApplicantCore(db, j, { name: "S", email: email() }, ctx());
-    const { auditLog } = await import("@/lib/db/schema");
     expect((await db.select().from(auditLog).where(eq(auditLog.jobId, j)))).toHaveLength(0);
     const ok = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email() }, ctx());
     const rows = await db.select().from(auditLog).where(eq(auditLog.jobId, j));

@@ -1,29 +1,15 @@
-// fix1-engine: round-7 appsec A2 (an erasure during a turn leaves rows nothing would purge) and the uiux copy rows
-// for the template guide and the scripted interviewer.
-//   pnpm exec vitest run tests/sysdesign/fix1-engine
+// Erasure sweeps for rows a turn in flight can leave behind, and the template and scripted interviewer wording.
 import { count, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The model layer is replaced; a test can hold the stream open to delete the candidate while a turn is in flight.
 const llm = vi.hoisted(() => ({ text: "", gate: null as Promise<void> | null, started: null as (() => void) | null }));
-vi.mock("@/lib/llm", () => {
-  class LlmUnavailable extends Error {
-    constructor(public reason: string) {
-      super(reason);
-    }
-  }
-  return {
-    LlmUnavailable,
-    generateStructured: vi.fn(async () => {
-      throw new LlmUnavailable("not_configured");
-    }),
-    streamReply: async function* () {
-      llm.started?.();
-      if (llm.gate) await llm.gate;
-      yield llm.text;
-    },
-  };
-});
+vi.mock("@/lib/llm", async () =>
+  (await import("../helpers/fake-llm")).fakeLlm(async function* () {
+    llm.started?.();
+    if (llm.gate) await llm.gate;
+    yield llm.text;
+  }),
+);
 
 import { openDb, type Db } from "@/lib/db";
 import { aiViews, auditLog, candidates, integrityEvents, jobs, ratings, reports, turns } from "@/lib/db/schema";
@@ -34,44 +20,32 @@ import { guideIssues } from "@/lib/guide/schema";
 import { runTurn } from "@/lib/interview/engine";
 import { mockReply } from "@/lib/interview/mock";
 import { initialState } from "@/lib/interview/state";
-import { consumeInvite, createInvite } from "@/lib/invite";
 import { deleteCandidateData } from "@/lib/retention";
+import { candidateRow } from "../helpers/app-db";
+import { publishedJob, startInterview } from "../helpers/interview";
+import { drain } from "../helpers/stream";
 
-const MIN = 60_000;
 const job = { title: "Senior Frontend Engineer", description: "We build a design system in React and TypeScript.", seniority: "Senior", lengthMinutes: 45 };
 let db: Db;
 
 beforeAll(async () => {
   process.env.SESSION_SECRET = "fix1-engine-test-secret-0123456789abcdef";
   db = await openDb(":memory:");
-  const now = new Date();
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: now, updatedAt: now });
+  await db.insert(jobs).values(publishedJob("job1", job, new Date()));
 });
 beforeEach(() => {
   llm.text = "";
   llm.gate = null;
   llm.started = null;
-  process.env.ANTHROPIC_API_KEY = "test-not-a-real-key"; // the model layer is mocked; this only makes the engine call it
+  process.env.ANTHROPIC_API_KEY = "test-not-a-real-key";
 });
 
-async function newCandidate(state = initialState()) {
-  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
-  const started = await consumeInvite(db, token, { state, now: new Date(Date.now() - MIN) });
-  if (!started.ok) throw new Error("could not start");
-  return started.candidate;
-}
+const newCandidate = (state = initialState()) => startInterview(db, { state });
 const tableCounts = async (id: string) => {
   const n = async (table: typeof turns | typeof integrityEvents | typeof reports | typeof ratings | typeof aiViews) => (await db.select({ n: count() }).from(table).where(eq(table.candidateId, id)))[0]!.n;
   return { turns: await n(turns), integrityEvents: await n(integrityEvents), reports: await n(reports), ratings: await n(ratings), aiViews: await n(aiViews) };
 };
 const ZERO = { turns: 0, integrityEvents: 0, reports: 0, ratings: 0, aiViews: 0 };
-const drain = async (stream: ReadableStream<Uint8Array>) => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let all = "";
-  for (let r = await reader.read(); !r.done; r = await reader.read()) all += decoder.decode(r.value);
-  return all;
-};
 const job1 = async () => (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!;
 
 /** The rows an in-flight writer could leave for a candidate, one in each table. */
@@ -100,13 +74,12 @@ describe("sweepErasedOrphans", () => {
 
     expect(await tableCounts(gone.id)).toEqual(ZERO);
     expect(await tableCounts(kept.id)).toEqual({ turns: 1, integrityEvents: 1, reports: 1, ratings: 1, aiViews: 1 });
-    const [tomb] = await db.select().from(candidates).where(eq(candidates.id, gone.id));
-    expect(tomb!.state).toBeNull();
+    expect((await candidateRow(db, gone.id)).state).toBeNull();
     expect(await db.select().from(auditLog).where(eq(auditLog.candidateId, gone.id))).toHaveLength(0);
     const folded = await db.select().from(auditLog).where(eq(auditLog.candidateId, candidatePseudonym(gone.id)));
     expect(folded.map((a) => a.action).sort()).toEqual(["candidate_request", "report_failed"]);
     expect(folded.every((a) => a.detail === null)).toBe(true);
-    expect(await db.select().from(auditLog).where(eq(auditLog.candidateId, kept.id))).toHaveLength(2); // a live candidate's audit rows are untouched
+    expect(await db.select().from(auditLog).where(eq(auditLog.candidateId, kept.id))).toHaveLength(2);
   });
 
   it("is idempotent", async () => {
@@ -120,7 +93,7 @@ describe("sweepErasedOrphans", () => {
   it("runs at the end of deleteCandidateData, so one erasure also cleans up an earlier one that was raced", async () => {
     const earlier = await newCandidate();
     await db.update(candidates).set({ deletedAt: new Date() }).where(eq(candidates.id, earlier.id));
-    await plantRows(earlier.id); // a writer that finished after that erasure
+    await plantRows(earlier.id);
     const next = await newCandidate();
     expect(await deleteCandidateData(db, next.id, "qa@example.com", "recruiter request", false)).toBe(true);
     expect(await tableCounts(earlier.id)).toEqual(ZERO);
@@ -132,27 +105,25 @@ describe("an erasure that lands while a turn is being generated", () => {
     const g = templateGuide(job);
     const c = await newCandidate({ ...initialState(), roundIndex: 1, askedInRound: 1, seedIndex: 1 });
     await db.insert(turns).values({ candidateId: c.id, seq: 1, role: "interviewer", roundId: g.rounds[1]!.id, text: g.rounds[1]!.questions[0]!, tMs: 0 });
-    llm.text = "[[stay]] What was your own part in that?"; // a thin answer gets a probe, and a probe is written by the model
+    llm.text = "[[stay]] What was your own part in that?";
 
     let release!: () => void;
     llm.gate = new Promise<void>((resolve) => (release = resolve));
     const started = new Promise<void>((resolve) => (llm.started = resolve));
     const stream = await runTurn(db, c, await job1(), { kind: "answer", text: "We talked about it.", source: "voice", replyTo: 1 });
     const reading = drain(stream);
-    await started; // the model call is open: the turn holds the lock and has not saved its reply
+    await started;
 
     await deleteCandidateData(db, c.id, "qa@example.com", "recruiter request", false);
     release();
     const events = await reading;
 
-    // The candidate's browser is told, not given an "end" for a reply that was never stored.
     expect(events).toContain('"t":"error"');
     expect(events).not.toContain('"t":"end"');
-    // The reply and the state were not written (the conditional writes), and the sweep finds nothing to do.
     expect(await tableCounts(c.id)).toEqual(ZERO);
-    const [tomb] = await db.select().from(candidates).where(eq(candidates.id, c.id));
-    expect(tomb!.state).toBeNull();
-    expect(tomb!.purgeAfter).toBeNull();
+    const tomb = await candidateRow(db, c.id);
+    expect(tomb.state).toBeNull();
+    expect(tomb.purgeAfter).toBeNull();
     expect(await sweepErasedOrphans(db)).toBe(0);
   });
 });

@@ -1,42 +1,15 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MeetingRoom } from "@/components/candidate/room";
 import { EndConfirm, EndControl, RoomToggle } from "@/components/candidate/room-parts";
-import { HINT, STATUS, roomView, speakingMoment, withHeard, withText, withVoiced, type Moment } from "@/components/candidate/room-view";
-import type { CandidateConfig, JoinResult } from "@/components/candidate/types";
 import { END_DIALOG } from "@/components/candidate/wording";
+import { joined, renderRoom } from "./candidate-fixtures";
+import { readSource } from "./read-source";
 
-// The room needs a browser to run, so its markup is rendered once (before any effect) and its phases are tested through the
-// pure view model (room-view.ts). e2e/room.spec.ts drives the same behaviour in Chrome.
-const root = path.join(import.meta.dirname, "..", "..");
-const read = (file: string) => readFileSync(path.join(root, file), "utf8");
-const room = read("src/components/candidate/room.tsx");
-const parts = read("src/components/candidate/room-parts.tsx");
-const engine = read("src/lib/interview/engine.ts");
+const room = readSource("src/components/candidate/room.tsx");
+const parts = readSource("src/components/candidate/room-parts.tsx");
+const engine = readSource("src/lib/interview/engine.ts");
 
-const config: CandidateConfig = {
-  token: "t".repeat(32),
-  agencyName: "Harbour & Finch Recruitment",
-  logo: null,
-  jobTitle: "Senior Frontend Engineer",
-  lengthMinutes: 30,
-  timeFactor: 100,
-  roundCount: 6,
-  language: "en-US",
-  languageLabel: "English",
-  firstName: "Priya",
-  retentionDays: 30,
-  privacyContact: null,
-  processors: [],
-  caps: { ai: true, serverTts: false, serverStt: false, avatar: "local" },
-  noticeVersion: "test-version",
-};
-const track = {} as MediaStreamTrack;
-const stream = { getAudioTracks: () => [track], getVideoTracks: () => [track], getTracks: () => [track, track] } as unknown as MediaStream;
-const render = (join: JoinResult | null) => renderToStaticMarkup(h(MeetingRoom, { config, join, brand: null, onEnded: () => {} }));
 const buttonTags = (html: string) => [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1]!, name: m[2]!.replace(/<[^>]+>/g, "").trim(), inner: m[2]! }));
 const buttons = (html: string) => buttonTags(html).map((b) => b.name);
 
@@ -44,10 +17,8 @@ describe("a 409 on a voice answer (r1-f4 S1)", () => {
   it("treats it as a refused receipt only when the server says so", () => {
     const constant = /const RECEIPT_REFUSED = "([^"]+)"/.exec(room)?.[1];
     expect(constant).toBeTruthy();
-    // The same words start the sentence the server throws for ReceiptRejected, so the two cannot drift apart.
     expect(engine).toContain(`new ReceiptRejected("${constant}`);
     expect(room).toMatch(/receiptRefused[\s\S]{0,400}startsWith\(RECEIPT_REFUSED\)/);
-    // Busy or already-answered conflicts still take the wait-and-resync path, so the old branch must not match on the receipt alone.
     expect(room).not.toMatch(/if \(res\.status === 409 && body\.kind === "answer" && body\.receipt\)/);
     expect(room).toMatch(/if \(res\.status === 409 \|\| res\.status === 401\)/);
   });
@@ -63,21 +34,20 @@ describe("a held answer whose receipt has run out (r1-f4 S2)", () => {
   });
 });
 
-// The candidate room is voice and video only: nothing lets a candidate type an answer.
 describe("the room is voice and video only", () => {
   it("has no text field and no Send or Type instead button in the room", () => {
-    const html = render({ stream, audioContext: {} as AudioContext });
+    const html = renderRoom(joined);
     expect(html).not.toMatch(/<textarea|<input|<form|contenteditable/);
     expect(buttons(html)).toEqual(["Mute", "Camera off", "Sound off", "End"]);
     expect(html).not.toMatch(/Type your answer|Type instead|Use voice/);
   });
 
   it("keeps captions, so a candidate with the sound off still reads each question", () => {
-    expect(render({ stream, audioContext: {} as AudioContext })).toContain('aria-label="Live captions"');
+    expect(renderRoom(joined)).toContain('aria-label="Live captions"');
   });
 
   it("offers only Rejoin after a reload, with no way to continue by typing", () => {
-    const html = render(null);
+    const html = renderRoom(null);
     expect(buttons(html)).toEqual(["Rejoin interview"]);
     expect(html).not.toMatch(/<textarea|<input|<form/);
   });
@@ -91,7 +61,6 @@ describe("the room is voice and video only", () => {
     expect(room).toContain('onError: () => block("recognition")');
     expect(room).toContain('else block("recognition");');
     expect(room).toContain('const onMicEnded = () => block("microphone");');
-    // A rejoin without a microphone stays on the rejoin screen; the room never opens without one.
     expect(room).not.toMatch(/setSession\(\{[^}]*stream: null/);
   });
 });
@@ -108,103 +77,23 @@ describe("a spoken answer is sent by the pause that ends it", () => {
   });
 });
 
-// The caption glitch the owner reported: while Anna thought, the caption went back to her previous question.
-describe("captions follow the phase and never show stale words", () => {
-  const settings = { muted: false, blocked: false, soundOn: true };
-  const QUESTION = "Hello Priya. Which part of your recent work are you most proud of?";
-  const ANSWER = "I led the migration of our component library.";
-  /** Everything the room shows on screen (the screen-reader text is checked on its own). */
-  const onScreen = (m: Moment, s = settings) => {
-    const { announce: _announce, ...visible } = roomView(m, s);
-    return JSON.stringify(visible);
-  };
-
-  // A whole exchange through the same updates the room makes.
-  const speaking = withVoiced(speakingMoment(), QUESTION);
-  const answered = withText(speaking, QUESTION, true);
-  const listening: Moment = { phase: "listening", heard: "", question: QUESTION };
-  const hearing = withHeard(listening, ANSWER);
-  const thinking: Moment = { phase: "thinking" };
-
-  it("speaking: the caption is what Anna has said so far, and screen readers get the reply once it is complete", () => {
-    expect(roomView(speaking, settings)).toMatchObject({ status: { text: STATUS.speaking }, caption: { who: "anna", text: QUESTION }, announce: "" });
-    expect(roomView(answered, settings).announce).toBe(QUESTION);
-  });
-
-  it("speaking with the sound off: the caption is the reply as it arrives, not the part a muted voice reached", () => {
-    const partial = withText(speakingMoment(), "Hello Priya.");
-    expect(roomView(partial, { ...settings, soundOn: false }).caption).toEqual({ who: "anna", text: "Hello Priya." });
-    expect(roomView(partial, settings).caption).toEqual({ who: "anna", text: "" });
-  });
-
-  it("listening: a listening state, then the candidate's own words, and never Anna's question", () => {
-    expect(roomView(listening, settings)).toMatchObject({ status: { tone: "you", text: STATUS.listening }, caption: { who: "hint", text: HINT.listening }, meter: true });
-    expect(onScreen(listening)).not.toContain(QUESTION);
-    expect(roomView(hearing, settings).caption).toEqual({ who: "you", text: ANSWER });
-    expect(onScreen(hearing)).not.toContain(QUESTION);
-  });
-
-  it("listening with the sound off keeps the question on screen: captions are then the only way to get it", () => {
-    expect(roomView(hearing, { ...settings, soundOn: false })).toMatchObject({ asked: QUESTION, caption: { who: "you", text: ANSWER } });
-  });
-
-  it("thinking: only the thinking state, with neither the old question nor the answer", () => {
-    const view = roomView(thinking, settings);
-    expect(view).toEqual({ status: { tone: "wait", text: STATUS.thinking }, asked: null, caption: { who: "none" }, announce: "", meter: false });
-    expect(JSON.stringify(view)).not.toContain(QUESTION);
-    expect(JSON.stringify(view)).not.toContain(ANSWER);
-  });
-
-  it("drops a late caption or interim result that arrives after its phase ended", () => {
-    expect(withVoiced(thinking, "A late sentence.")).toBe(thinking);
-    expect(withHeard(thinking, "late words")).toBe(thinking);
-    expect(withText(listening, "late text", true)).toBe(listening);
-    expect(withHeard(speaking, "words")).toBe(speaking);
-  });
-
-  it("adds each spoken sentence once, in order", () => {
-    const two = withVoiced(withVoiced(speakingMoment(), "Hello Priya."), "Ready to start?");
-    expect(roomView(two, settings).caption).toEqual({ who: "anna", text: "Hello Priya. Ready to start?" });
-    expect(withVoiced(two, "Ready to start?")).toBe(two);
-  });
-
-  it("muted: no meter and no words, and a way back; blocked: says Anna cannot hear", () => {
-    expect(roomView(hearing, { ...settings, muted: true })).toMatchObject({ status: { tone: "muted", text: STATUS.muted }, caption: { who: "hint", text: HINT.muted }, meter: false });
-    expect(roomView(hearing, { ...settings, blocked: true })).toMatchObject({ status: { tone: "blocked", text: STATUS.blocked }, caption: { who: "none" }, meter: false });
-    // Muting stops the recogniser, which drops the words not yet sent; the room clears them with the same update.
-    expect(room).toMatch(/if \(next\) \{\s*sttRef\.current\?\.stop\(\);\s*setMoment\(\(m\) => withHeard\(m, ""\)\);/);
-  });
-
-  it("starts each phase from nothing: the room never keeps a caption outside the moment", () => {
-    expect(room).not.toMatch(/useState<string>\(""\)|setCaption|setHeard|setSpoken/);
-    expect(room).toContain('enter({ phase: "thinking" })');
-    expect(room).toContain("enter(speakingMoment())");
-    expect(room).toContain('enter({ phase: "listening", heard: "", question: replyRef.current })');
-  });
-
-  it("opens on a connecting state, not an empty caption", () => {
-    const html = render({ stream, audioContext: {} as AudioContext });
-    expect(html).toContain(STATUS.connecting);
-    expect(html).toContain(HINT.connecting);
-    expect(html).not.toContain("Captions appear here");
-  });
-});
-
 describe("the call controls", () => {
+  const toggle = (kind: "mic" | "camera" | "sound", pressed: boolean) => buttonTags(renderToStaticMarkup(h(RoomToggle, { kind, pressed, onClick: () => {} })))[0]!;
+
   it("start unpressed, each with one name and its own icon", () => {
-    const tags = buttonTags(render({ stream, audioContext: {} as AudioContext }));
-    const toggle = (name: string) => tags.find((b) => b.name === name)!;
-    expect(toggle("Mute").attrs).toContain('aria-pressed="false"');
-    expect(toggle("Mute").inner).toContain('data-icon="mic"');
-    expect(toggle("Camera off").attrs).toContain('aria-pressed="false"');
-    expect(toggle("Sound off").attrs).toContain('aria-pressed="false"');
-    expect(toggle("End").attrs).toContain('aria-expanded="false"');
-    expect(toggle("End").inner).toContain('data-icon="hang-up"');
+    const tags = buttonTags(renderRoom(joined));
+    const named = (name: string) => tags.find((b) => b.name === name)!;
+    expect(named("Mute").attrs).toContain('aria-pressed="false"');
+    expect(named("Mute").inner).toContain('data-icon="mic"');
+    expect(named("Camera off").attrs).toContain('aria-pressed="false"');
+    expect(named("Sound off").attrs).toContain('aria-pressed="false"');
+    expect(named("End").attrs).toContain('aria-expanded="false"');
+    expect(named("End").inner).toContain('data-icon="hang-up"');
   });
 
   it("Mute pressed keeps its name and turns aria-pressed on, the icon to mic-off and the face red", () => {
-    const off = buttonTags(renderToStaticMarkup(h(RoomToggle, { kind: "mic", pressed: false, onClick: () => {} })))[0]!;
-    const on = buttonTags(renderToStaticMarkup(h(RoomToggle, { kind: "mic", pressed: true, onClick: () => {} })))[0]!;
+    const off = toggle("mic", false);
+    const on = toggle("mic", true);
     expect([off.name, on.name]).toEqual(["Mute", "Mute"]);
     expect(off.attrs).toContain('aria-pressed="false"');
     expect(on.attrs).toContain('aria-pressed="true"');
@@ -215,8 +104,8 @@ describe("the call controls", () => {
   });
 
   it("camera and sound switch their icons the same way; sound off is lit, not red", () => {
-    const camera = buttonTags(renderToStaticMarkup(h(RoomToggle, { kind: "camera", pressed: true, onClick: () => {} })))[0]!;
-    const sound = buttonTags(renderToStaticMarkup(h(RoomToggle, { kind: "sound", pressed: true, onClick: () => {} })))[0]!;
+    const camera = toggle("camera", true);
+    const sound = toggle("sound", true);
     expect(camera.inner).toContain('data-icon="cam-off"');
     expect(sound.inner).toContain('data-icon="vol-off"');
     expect(sound.inner).not.toContain("bg-danger");
@@ -236,7 +125,7 @@ describe("the call controls", () => {
   });
 
   it("puts the confirmation behind End, not on screen from the start", () => {
-    expect(buttons(render({ stream, audioContext: {} as AudioContext }))).not.toContain("End interview now");
+    expect(buttons(renderRoom(joined))).not.toContain("End interview now");
     expect(room).toMatch(/\{confirmEnd && \(\s*<EndConfirm onKeepGoing=\{keepGoing\} onEnd=\{endInterview\}>/);
   });
 });
@@ -253,7 +142,7 @@ describe("the room's layout rules", () => {
 
   it("keeps every control at least 44px (no compact buttons)", () => {
     expect(room + parts).not.toContain("ui-btn-sm");
-    expect(read("src/components/candidate/notice-parts.tsx")).not.toMatch(/size="sm"/);
+    expect(readSource("src/components/candidate/notice-parts.tsx")).not.toMatch(/size="sm"/);
     expect(parts).toMatch(/const ROUND = "size-12 sm:size-14"/);
   });
 
@@ -271,8 +160,8 @@ describe("the room's layout rules", () => {
 });
 
 describe("the journey header (wave 5)", () => {
-  const step = read("src/components/candidate/step-line.tsx");
-  const shell = read("src/components/candidate/shell.tsx");
+  const step = readSource("src/components/candidate/step-line.tsx");
+  const shell = readSource("src/components/candidate/shell.tsx");
   it("names three steps: Notice, Device check, Interview", () => {
     expect(step).toContain('["Notice", "Device check", "Interview"]');
     expect(step).toMatch(/Step \{step\} of \{of\}: \{label\}/);

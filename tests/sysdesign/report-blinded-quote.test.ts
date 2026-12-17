@@ -1,5 +1,5 @@
-// The model reads the transcript with the candidate's name blinded, so a quote it copies from a turn where the candidate
-// said their own name contains "[candidate]". That quote is verbatim from what the model saw and must still count.
+// assembleReport on a transcript with the candidate's name blinded: a quote copied from a turn where the candidate said
+// their own name contains "[candidate]" and still counts as verbatim evidence.
 import { describe, expect, it } from "vitest";
 import { templateGuide } from "@/lib/guide/mock";
 import { assembleReport } from "@/lib/report/generate";

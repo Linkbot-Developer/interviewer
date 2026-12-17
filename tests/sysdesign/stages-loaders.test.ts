@@ -1,17 +1,13 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
-import { applications, candidates, jobs, ratings } from "@/lib/db/schema";
+import { applications, candidates, jobs } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { generateToken, hashToken } from "@/lib/invite";
 import { getApplicationView, getPipeline, STALLED_DAYS } from "@/lib/stages/api";
 import { decide } from "@/lib/stages/decide";
 import type { StageDef } from "@/lib/stages/types";
-
-// b1 step 5: the pipeline and application loaders. No AI number is read; blind second raters see nothing past their session.
+import { tempDbFile } from "../helpers/app-db";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -25,10 +21,9 @@ let db: Db;
 let seq = 0;
 
 beforeAll(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-stages-loaders-")), "t.db")}`);
+  db = await openDb(`file:${tempDbFile("stages-loaders")}`);
   const input = { title: "Finance Lead", description: "x", seniority: "Senior", lengthMinutes: 30 };
-  await db.insert(jobs).values({ id: "job1", ...input, language: "en-US", status: "published", guide: templateGuide(input), createdAt: new Date(), updatedAt: new Date() });
-  await db.insert(jobs).values({ id: "job2", ...input, language: "en-US", status: "published", guide: templateGuide(input), createdAt: new Date(), updatedAt: new Date() });
+  for (const id of ["job1", "job2"]) await db.insert(jobs).values({ id, ...input, language: "en-US", status: "published", guide: templateGuide(input), createdAt: new Date(), updatedAt: new Date() });
 });
 
 type Row = Partial<typeof candidates.$inferInsert> & { stageIndex: number };
@@ -59,12 +54,12 @@ describe("getApplicationView", () => {
     expect(v.nextAction).toBe("send_link");
   });
 
-  it("a gated application with only its first session still reports the planned stage count (found in the browser: the review page took it for single-stage and offered no Advance)", async () => {
+  it("a gated application with only its first session still reports the planned stage count", async () => {
     const s = await seed([done(0)]);
     const v = (await getApplicationView(db, s.appId, VIEWER))!;
-    expect(v.stages.length).toBe(1); // later stages have no session yet and so no candidate id
-    expect(v.stageCount).toBe(3); // the plan has three: that is what makes the application multi-stage
-    expect(v.planned).toEqual([{ n: 2, title: "Deep dive", kind: "ai" }, { n: 3, title: "Final", kind: "ai" }]); // real titles for the unsent stages
+    expect(v.stages.length).toBe(1);
+    expect(v.stageCount).toBe(3);
+    expect(v.planned).toEqual([{ n: 2, title: "Deep dive", kind: "ai" }, { n: 3, title: "Final", kind: "ai" }]);
     const single = await seed([done(0)], { stages: null, mode: "combined" });
     expect((await getApplicationView(db, single.appId, VIEWER))!.stageCount).toBe(1);
   });
@@ -105,7 +100,7 @@ describe("getApplicationView", () => {
   });
 });
 
-describe("blind second rating (D8)", () => {
+describe("blind second rating", () => {
   it("a viewer who has not rated a session with a requested second rating sees no outcome and nothing after it", async () => {
     const s = await seed([done(0, { decision: "proceed", decisionAt: new Date(), decisionBy: "lead@example.com", secondRating: "requested" }), { stageIndex: 1 }]);
     const blind = (await getApplicationView(db, s.appId, { email: "second@example.com" }))!;
@@ -114,12 +109,9 @@ describe("blind second rating (D8)", () => {
     expect(blind.stages[0]!.state).toBe("completed");
     expect(blind.status).toBe("active");
     expect(blind.nextAction).toBeNull();
-    // the decider sees everything
     const lead = (await getApplicationView(db, s.appId, { email: "lead@example.com" }))!;
     expect(lead.stages.length).toBeGreaterThan(1);
     expect(lead.stages[0]!.decision).toBe("proceed");
-    // after rating, the blind rater sees it too
-    await db.insert(ratings).values({ id: `rt${s.appId}`, candidateId: s.ids[0]!, competencyId: "c1", raterEmail: "second@example.com", score: 3, createdAt: new Date() } as never).catch(() => undefined);
   });
 });
 

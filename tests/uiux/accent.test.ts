@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "@/components/ui/__fixtures__/accent-derived.json";
 import { DEFAULT_ACCENT, accentStyle, contrast, deriveAccent } from "@/components/ui/accent";
+import { readSource } from "./read-source";
 
-// Surfaces from DESIGN.md. The fixtures come from tools/contrast.py (the reference algorithm).
 const SHEET = "#fcfcfb";
 const DESK = "#e9ecef";
 const ROOM = "#0f1217";
@@ -32,7 +32,6 @@ describe("deriveAccent: reference fixtures", () => {
 });
 
 describe("deriveAccent: contrast guarantees over a sweep", () => {
-  // Deterministic sweep: a fixed linear congruential generator, no Math.random.
   const colours: string[] = [];
   let seed = 20261214;
   const next = () => {
@@ -40,23 +39,16 @@ describe("deriveAccent: contrast guarantees over a sweep", () => {
     return seed;
   };
   for (let i = 0; i < 200; i++) colours.push("#" + (next() >>> 8).toString(16).padStart(6, "0"));
-  // The extremes and the luminance band where neither ink nor white reaches 4.5:1.
   colours.push("#000000", "#ffffff", "#767676", "#777777", "#808080", "#0284c7");
 
+  const failing = (list: string[], fails: (t: ReturnType<typeof deriveAccent>) => boolean) => list.filter((c) => fails(deriveAccent(c)));
+
   it("on-colour reaches 4.5:1 on the fill", () => {
-    const bad = colours.filter((c) => {
-      const t = deriveAccent(c);
-      return contrast(t.on, t.fill) < 4.5;
-    });
-    expect(bad).toEqual([]);
+    expect(failing(colours, (t) => contrast(t.on, t.fill) < 4.5)).toEqual([]);
   });
 
   it("hover and pressed keep the on-colour at 4.5:1 over the sweep and all ten fixtures (r1 M3)", () => {
-    const bad = [...colours, ...Object.keys(table)].filter((c) => {
-      const t = deriveAccent(c);
-      return contrast(t.on, t.hover) < 4.5 || contrast(t.on, t.pressed) < 4.5;
-    });
-    expect(bad).toEqual([]);
+    expect(failing([...colours, ...Object.keys(table)], (t) => contrast(t.on, t.hover) < 4.5 || contrast(t.on, t.pressed) < 4.5)).toEqual([]);
   });
 
   it("hover and pressed visibly differ from the fill and from each other for all ten fixtures, including #1a1a1a and #f5d90a", () => {
@@ -76,19 +68,11 @@ describe("deriveAccent: contrast guarantees over a sweep", () => {
   });
 
   it("ink reaches 4.5:1 on sheet and desk", () => {
-    const bad = colours.filter((c) => {
-      const t = deriveAccent(c);
-      return contrast(t.ink, SHEET) < 4.5 || contrast(t.ink, DESK) < 4.5;
-    });
-    expect(bad).toEqual([]);
+    expect(failing(colours, (t) => contrast(t.ink, SHEET) < 4.5 || contrast(t.ink, DESK) < 4.5)).toEqual([]);
   });
 
   it("onDark reaches 3:1 on room and room tile", () => {
-    const bad = colours.filter((c) => {
-      const t = deriveAccent(c);
-      return contrast(t.onDark, ROOM) < 3 || contrast(t.onDark, TILE) < 3;
-    });
-    expect(bad).toEqual([]);
+    expect(failing(colours, (t) => contrast(t.onDark, ROOM) < 3 || contrast(t.onDark, TILE) < 3)).toEqual([]);
   });
 
   it("leaves a colour alone when its on-colour already reads, and says so", () => {
@@ -116,14 +100,14 @@ describe("deriveAccent: input handling", () => {
   });
 
   it("reports the default accent for the default", () => {
-    expect(fromDefault.accent).toBe("#2f67e0"); // the Linkbot blue-fill (wave 6 brand pass)
+    expect(fromDefault.accent).toBe("#2f67e0");
     expect(fromDefault.adjusted).toBe(false);
   });
 });
 
 describe("the :root defaults in globals.css", () => {
-  it("equal the derived tokens of the default accent", async () => {
-    const css = (await import("node:fs")).readFileSync("src/app/globals.css", "utf8");
+  it("equal the derived tokens of the default accent", () => {
+    const css = readSource("src/app/globals.css");
     const root = css.slice(css.indexOf(":root {"));
     const t = deriveAccent(DEFAULT_ACCENT);
     for (const [name, value] of [["--accent-fill", t.fill], ["--accent-hover", t.hover], ["--accent-pressed", t.pressed], ["--on-accent", t.on], ["--accent-ink", t.ink], ["--accent-on-dark", t.onDark]] as const) {

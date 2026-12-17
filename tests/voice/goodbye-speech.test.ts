@@ -1,14 +1,8 @@
-// The goodbye is spoken. The engine marks the interview complete as soon as it saves the closing line, and the browser asks
-// /api/tts for each sentence only as the turn stream delivers it, so every request for the goodbye arrives after completion.
-//   pnpm exec vitest run tests/voice/goodbye-speech
+// /api/tts speaks the goodbye, which the browser requests only after the engine has marked the interview complete.
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const cookieJar: { value?: string } = {};
-vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: (name: string) => (name === "iv_session" && cookieJar.value ? { name, value: cookieJar.value } : undefined), set() {}, delete() {} }),
-  headers: async () => new Headers(),
-}));
+vi.mock("next/headers", async () => (await import("../helpers/next-request")).nextHeaders());
 const spoken = vi.hoisted(() => ({ texts: [] as string[] }));
 vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
@@ -20,40 +14,29 @@ vi.mock("ai", async (importOriginal) => {
     }),
   };
 });
-vi.mock("@/lib/llm", () => {
-  class LlmUnavailable extends Error {
-    constructor(public reason: string) {
-      super(reason);
-    }
-  }
-  return {
-    LlmUnavailable,
-    generateStructured: vi.fn(async () => {
-      throw new LlmUnavailable("not_configured");
-    }),
-    streamReply: async function* () {
-      yield "[[stay]] Thanks.";
-    },
-  };
-});
+vi.mock("@/lib/llm", async () =>
+  (await import("../helpers/fake-llm")).fakeLlm(async function* () {
+    yield "[[stay]] Thanks.";
+  }),
+);
 
-import { openDb, type Db } from "@/lib/db";
+import type { Db } from "@/lib/db";
 import { candidates, jobs, settings, turns } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { runTurn } from "@/lib/interview/engine";
-import { closingLine } from "@/lib/interview/prompt";
+import { closingLine } from "@/lib/interview/fixed-lines";
 import { initialState, type InterviewState } from "@/lib/interview/state";
-import { consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
+import { CANDIDATE_COOKIE, consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
 import { squashSentence } from "@/lib/voice/sentence";
+import { publishedJob } from "../helpers/interview";
+import { jar } from "../helpers/next-request";
+import { openRouteDb, postTts } from "./tts-route";
 
 type Sentence = { t: "s"; v: string; n: number; q: number; sig?: string };
 const job = { title: "Backend Engineer", description: "Build services.", seniority: "Senior", lengthMinutes: 45 };
 let db: Db;
 
-const tts = async (s: Sentence) => {
-  const { POST } = await import("@/app/api/tts/route");
-  return POST(new Request("http://localhost/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: s.v, seq: s.q, n: s.n, sig: s.sig }) }));
-};
+const tts = (s: Sentence) => postTts({ text: s.v, seq: s.q, n: s.n, sig: s.sig });
 
 async function sentencesOf(stream: ReadableStream<Uint8Array>): Promise<Sentence[]> {
   const text = await new Response(stream).text();
@@ -69,22 +52,21 @@ async function atTheEnd() {
   const guide = templateGuide(job);
   const last = guide.rounds.length - 1;
   const state: InterviewState = { ...initialState(), roundIndex: last, askedInRound: 1, seedIndex: 1 };
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
+  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
   const started = await consumeInvite(db, token, { state, now: new Date(Date.now() - 60_000) });
   if (!started.ok) throw new Error("could not start");
+  const { candidate } = started;
   await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "interviewer", roundId: guide.rounds[last]!.id, text: guide.rounds[last]!.questions[0]!, tMs: 0 });
-  cookieJar.value = sessionCookieValue(candidate.id, started.sessionKey);
+  jar.set(CANDIDATE_COOKIE, sessionCookieValue(candidate.id, started.sessionKey));
   const jobRow = (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!;
-  return { candidate: started.candidate, jobRow };
+  return { candidate, jobRow };
 }
 
 beforeAll(async () => {
   process.env.SESSION_SECRET = "goodbye-speech-secret-0123456789abcdef";
-  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key"; // server speech on; the provider and the model are mocked
-  db = await openDb(":memory:");
-  (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db); // the route's getDb()
-  const now = new Date();
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: now, updatedAt: now });
+  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key";
+  db = await openRouteDb();
+  await db.insert(jobs).values(publishedJob("job1", job, new Date()));
 });
 beforeEach(() => {
   spoken.texts = [];
@@ -109,7 +91,7 @@ describe("the closing turn", () => {
   it("after the interview is complete, speaks nothing but the goodbye", async () => {
     const { candidate, jobRow } = await atTheEnd();
     const [first] = await sentencesOf(await runTurn(db, candidate, jobRow, { kind: "continue" }));
-    expect(first!.q).toBe(1); // the question before the goodbye, replayed and signed
+    expect(first!.q).toBe(1);
     await sentencesOf(await runTurn(db, candidate, jobRow, { kind: "answer", text: "No, nothing to add.", source: "voice", replyTo: 1 }));
     expect((await tts(first!)).status).toBe(401);
     expect(spoken.texts).toEqual([]);

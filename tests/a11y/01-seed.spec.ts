@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
-import { activeDescription, ariaSnap, axe, contrast, createInvite, focusAudit, login, save, targets, writeSeed, type Seed } from "./lib";
+import { ariaSnap, auditPage, axe, focusAudit } from "./audit";
+import { activeDescription, createInvite, login, save, writeSeed, type Seed } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 
@@ -8,11 +9,7 @@ const seed: Seed = { jobId: "", invites: {} };
 
 test("login page and its error state", async ({ page }) => {
   await page.goto("/login");
-  await axe(page, "login");
-  await contrast(page, "login");
-  await targets(page, "login");
-  await ariaSnap(page, "login");
-  await focusAudit(page, "login");
+  await auditPage(page, "login", 40);
   await page.getByLabel("Email").fill("qa@example.com");
   await page.getByLabel("Password").fill("wrong-password");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -25,7 +22,6 @@ test("login page and its error state", async ({ page }) => {
 test("seed job, guide editor, published job", async ({ page }) => {
   await login(page);
   if (process.env.A11Y_OUT !== undefined && process.env.A11Y_OUT !== "a11y") {
-    // The fixed build refuses invites until a data-request contact is set.
     await page.goto("/dashboard/settings");
     await page.getByLabel("Contact for candidate data requests").fill("privacy@example.com");
     await page.getByRole("button", { name: "Save settings" }).click();
@@ -51,11 +47,7 @@ test("seed job, guide editor, published job", async ({ page }) => {
     return page.url().split("/").pop()!;
   };
   seed.draftJobId = await mkJob("Draft Job For Editor Tests");
-  // Guide editor (draft) audit
-  await axe(page, "job-draft-guide-editor");
-  await ariaSnap(page, "job-draft-guide-editor");
-  await contrast(page, "job-draft-guide-editor");
-  await targets(page, "job-draft-guide-editor");
+  await auditPage(page, "job-draft-guide-editor");
 
   seed.jobId = await mkJob("Senior Frontend Engineer");
   await page.evaluate(() => {
@@ -66,7 +58,7 @@ test("seed job, guide editor, published job", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Publish guide" }).focus();
   await page.getByRole("button", { name: "Publish guide" }).click();
-  await expect(page.getByRole("button", { name: "Invite", exact: true })).toBeVisible(); // w5: invite lives in a dialog behind this button
+  await expect(page.getByRole("button", { name: "Invite", exact: true })).toBeVisible();
   save("note-publish-focus.json", {
     focusAfterPublish: await activeDescription(page),
     statusMessageEverVisible: await page.evaluate(() => (window as unknown as { __seenPublished: boolean }).__seenPublished),
@@ -79,18 +71,11 @@ test("seed job, guide editor, published job", async ({ page }) => {
 
 test("create invites and expire one", async ({ page }) => {
   await login(page);
-  const names = ["main", "early", "offline", "layout", "lobby", "expired", "spare"];
+  const names = ["main", "early", "offline", "layout", "lobby", "expired", "spare", "voiceonly", "voiceonlyroom"];
   for (const n of names) {
-    const link = await createInvite(page, seed.jobId, `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, `${n}@example.com`);
-    seed.invites[n] = { name: `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, link };
+    const name = `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`;
+    seed.invites[n] = { name, link: await createInvite(page, seed.jobId, name, `${n}@example.com`) };
   }
-  // The two links 07-voiceonly uses for its lobby and room checks.
-  const voiceOnly = ["voiceonly", "voiceonlyroom"];
-  for (const n of voiceOnly) {
-    const link = await createInvite(page, seed.jobId, `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, `${n}@example.com`);
-    seed.invites[n] = { name: `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, link };
-  }
-  // Show the "link created" state once for axe.
   await axe(page, "job-invite-link-created");
   await ariaSnap(page, "job-invite-link-created");
 
@@ -98,5 +83,5 @@ test("create invites and expire one", async ({ page }) => {
   await db.execute({ sql: "UPDATE candidates SET token_expires_at = ? WHERE name = 'Candidate Expired'", args: [Date.now() - 86_400_000] });
   db.close();
   writeSeed(seed);
-  expect(Object.keys(seed.invites)).toHaveLength(names.length + voiceOnly.length);
+  expect(Object.keys(seed.invites)).toHaveLength(names.length);
 });

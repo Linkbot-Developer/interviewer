@@ -1,21 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { ART, axe, contrast, createInvite, focusAudit, fresh, joinVoice, login, readSeed, rejoin, save } from "./lib";
+import { contrast, focusAudit } from "./audit";
+import { ART, createInvite, fresh, joinVoice, mergeSave, readSeed, recruiterContext, rejoin } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
-const LAYOUT = process.env.A11Y_LAYOUT_INVITE ?? "layout"; // "new" mints a fresh invite (needed to re-run after "layout" was consumed)
+const LAYOUT = process.env.A11Y_LAYOUT_INVITE ?? "layout";
 const SHOTS = path.join(ART, "shots");
 fs.mkdirSync(SHOTS, { recursive: true });
 const notes: Record<string, unknown> = {};
 
-let candidate: BrowserContext; // keeps the layout invite's session cookie
+let candidate: BrowserContext;
 let recruiter: BrowserContext;
 let cPage: Page;
 let rPage: Page;
 
-/** A reload leaves the room behind the "Rejoin interview" screen: rejoin and wait for the candidate's turn. */
+/** Reloads the room, rejoins and waits for the candidate's turn. */
 async function reloadRoom() {
   await cPage.reload();
   await rejoin(cPage);
@@ -24,17 +25,13 @@ async function reloadRoom() {
 
 test.beforeAll(async ({ browser }) => {
   ({ context: candidate, page: cPage } = await fresh(browser));
-  recruiter = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  rPage = await recruiter.newPage();
-  await login(rPage);
+  ({ context: recruiter, page: rPage } = await recruiterContext(browser));
   if (LAYOUT === "new") seed.invites.new = { name: "Candidate New", link: await createInvite(rPage, seed.jobId, "Candidate New", `new${Date.now()}@example.com`) };
   await joinVoice(cPage, seed.invites[LAYOUT]!.link);
   await cPage.getByText(/^Your turn/).first().waitFor();
 });
 test.afterAll(async () => {
-  const file = path.join(ART, "note-layout.json");
-  const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-  save("note-layout.json", { ...prev, ...notes });
+  mergeSave("note-layout.json", notes);
   await candidate.close();
   await recruiter.close();
 });
@@ -78,7 +75,6 @@ test("reflow at 320 CSS px wide (= 400% zoom on a 1280px screen), recruiter page
     out[name] = await rPage.evaluate(REFLOW);
     if (["dashboard", "job-published", "compare"].includes(name)) await rPage.screenshot({ path: path.join(SHOTS, `reflow320-${name}.png`) });
   }
-  // review page
   await rPage.goto(`/dashboard/jobs/${seed.jobId}`);
   const href = await rPage.getByRole("link", { name: "Review" }).first().getAttribute("href");
   await rPage.goto(href!);
@@ -108,14 +104,13 @@ test("reflow and zoom: candidate lobby and room at 320 and at 200% (640 wide)", 
         captionBox: [cap.clientHeight, cap.scrollHeight],
       };
     });
-    (out as Record<string, unknown>)[label] = { room, reflow: await cPage.evaluate(REFLOW) };
+    out[label] ={ room, reflow: await cPage.evaluate(REFLOW) };
     await cPage.screenshot({ path: path.join(SHOTS, `room-${label}.png`) });
     await cPage.screenshot({ path: path.join(SHOTS, `room-${label}-full.png`), fullPage: true });
   }
   notes.roomZoom = out;
   await cPage.setViewportSize({ width: 1280, height: 800 });
 
-  // lobby at 320 (unconsumed invite, fresh context)
   const ctx = await candidate.browser()!.newContext({ viewport: { width: 320, height: 256 } });
   const p = await ctx.newPage();
   await p.goto(seed.invites.lobby!.link);
@@ -150,7 +145,6 @@ test("text spacing (1.4.12) overrides in room and lobby", async () => {
 test("reduced motion: avatar and spinner", async ({ browser }) => {
   const sample = async (reduce: boolean) => {
     const { context: ctx, page: p } = await fresh(browser, { reducedMotion: reduce ? "reduce" : "no-preference" });
-    // reuse the layout candidate's session cookie so the same interview resumes
     await ctx.addCookies(await candidate.cookies());
     await p.goto(seed.invites[LAYOUT]!.link);
     await rejoin(p);
@@ -202,9 +196,6 @@ test("keyboard focus obscured by the sticky save bar in the guide editor (2.4.11
 });
 
 test("custom accent colours: #ffd400 and #111111 (as built, then with the setting applied at :root)", async ({ browser }) => {
-  // As built, the setting is saved but never reaches the UI: --color-accent is resolved at :root in globals.css,
-  // above the wrapper that carries --accent. So each colour is measured twice: as built, and simulated by
-  // overriding --color-accent / --color-on-accent at :root, which is what the setting is meant to do.
   const setAccent = async (hex: string) => {
     await rPage.goto("/dashboard/settings");
     await rPage.getByLabel("Accent colour", { exact: true }).fill(hex);
@@ -212,7 +203,7 @@ test("custom accent colours: #ffd400 and #111111 (as built, then with the settin
     await rPage.waitForLoadState("networkidle");
     await rPage.waitForTimeout(600);
   };
-  const ringList = (stops: object[]) => stops.filter((s) => (s as { ringContrast?: number }).ringContrast != null).map((s) => `${(s as { name: string }).name}: ${(s as { ringContrast: number }).ringContrast}:1`);
+  const ringList = (stops: Record<string, unknown>[]) => stops.filter((s) => s.ringContrast != null).map((s) => `${s.name}: ${s.ringContrast}:1`);
   const out: Record<string, unknown> = {};
   for (const hex of ["#ffd400", "#111111"]) {
     await setAccent(hex);
@@ -229,7 +220,7 @@ test("custom accent colours: #ffd400 and #111111 (as built, then with the settin
     res.asBuiltLobbyButton = await btnStyle();
     await p.screenshot({ path: path.join(SHOTS, `accent-${tag}-lobby-as-built.png`) });
     await p.addStyleTag({ content: sim });
-    await p.waitForTimeout(400); // .btn transitions background-color for 120ms
+    await p.waitForTimeout(400);
     res.simulatedLobbyButton = await btnStyle();
     res.simulatedLobbyFocusRings = ringList(await focusAudit(p, `accent-${tag}-lobby-simulated`, 6));
     await contrast(p, `accent-${tag}-lobby-simulated`);

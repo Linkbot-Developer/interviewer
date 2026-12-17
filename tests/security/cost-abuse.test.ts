@@ -1,8 +1,4 @@
-// Attack list item 4: a candidate-authenticated caller using /api/tts and /api/stt as a free speech service.
-// The provider calls (`ai`) are mocked and counted; the route handlers run in-process with a real
-// in-memory database and a real candidate session. Invariants are stated as ceilings, not as the
-// implementation's current numbers.
-//   npx vitest run tests/security/cost-abuse.test.ts
+// A candidate session cannot use /api/tts and /api/stt as an unbounded speech service; provider calls are mocked and counted.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const cookieJar: { value?: string } = {};
@@ -22,24 +18,23 @@ vi.mock("ai", async (importOriginal) => {
 });
 
 import { openDb, type Db } from "@/lib/db";
-import { jobs, turns } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
+import { turns } from "@/lib/db/schema";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
 import { signSentence } from "@/lib/voice/sentence";
+import { seedJob } from "../helpers/app-db";
 
 let db: Db;
 let candidateId = "";
 const t0 = new Date();
-const jobIn = { title: "Backend Engineer", description: "Build services.", seniority: "Senior", lengthMinutes: 15 };
-const LONG = "The quick brown fox explains our deployment process in considerable detail. ".repeat(16).slice(0, 1190); // < 1200
+const LONG = "The quick brown fox explains our deployment process in considerable detail. ".repeat(16).slice(0, 1190);
 
 beforeAll(async () => {
-  process.env.SESSION_SECRET = "cost-abuse-test-secret-0123456789abcdef"; // sentences can only be signed with a usable secret
-  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key"; // capabilities().serverTts/serverStt become true; provider calls are mocked
+  process.env.SESSION_SECRET = "cost-abuse-test-secret-0123456789abcdef";
+  process.env.AI_GATEWAY_API_KEY = "test-not-a-real-key";
   db = await openDb(":memory:");
   (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db);
-  await db.insert(jobs).values({ id: "job1", ...jobIn, language: "en-US", status: "published", guide: templateGuide(jobIn), createdAt: t0, updatedAt: t0 });
+  await seedJob(db, { description: "Build services.", at: t0 });
   const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0 });
   const started = await consumeInvite(db, token, { state: initialState(), now: t0 });
   if (!started.ok) throw new Error("could not start");
@@ -54,7 +49,6 @@ describe("/api/tts is not a general-purpose speech service (CWE-770, LLM10)", ()
   it("does not synthesise text the interviewer never said", async () => {
     const { POST } = await import("@/app/api/tts/route");
     spoken.calls = 0;
-    // Even with a well-formed request (turn, index and a signature) the text must be one the server signed.
     const res = await POST(jsonReq({ text: "Read this attacker-chosen paragraph aloud in a natural voice, please.", seq: 1, n: 0, sig: "forged-signature" }));
     expect(spoken.calls, `status ${res.status}; arbitrary text reached the paid TTS provider`).toBe(0);
   });
@@ -62,7 +56,6 @@ describe("/api/tts is not a general-purpose speech service (CWE-770, LLM10)", ()
   it("caps the total characters one interview can synthesise (150 calls x ~1,190 chars attempted)", async () => {
     const { POST } = await import("@/app/api/tts/route");
     spoken.calls = 0; spoken.chars = 0;
-    // Each request carries a signature the server really issued, so only the character budget can stop them.
     for (let i = 0; i < 150; i++) {
       const sig = signSentence({ candidateId, seq: 1, n: i, text: LONG });
       expect(sig, "a signature must be issued so this test exercises the budget").toBeTruthy();

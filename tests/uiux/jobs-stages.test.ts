@@ -2,15 +2,12 @@ import { describe, expect, it } from "vitest";
 import { ago, currentStage, filterRows, rowAction, rowChip, waitingLine } from "@/components/jobs/stages/pipeline-row";
 import { checkSlots, clockIn, isValidZone, scheduleBlocker, windowFor, zonedToUtc } from "@/components/jobs/stages/schedule";
 import { assignRound, hasStages, jobStageMode, jobStages, stagePresets, validateStagePlan, modeLabel, MODE_OPTIONS } from "@/components/jobs/stages/stage-plan";
-
-// The presets and the check are the server's; these tests pin what the editor relies on from them.
-const localPresets = stagePresets;
-const localIssues = (g: Guide, mode: Parameters<typeof validateStagePlan>[1], stages: StageDef[]) => validateStagePlan(g, mode, stages).issues;
 import { decisionKey } from "@/components/jobs/compare-cells";
 import type { Guide } from "@/lib/guide/schema";
-import type { PipelineRow, StageDef } from "@/lib/stages/types";
+import type { StageDef } from "@/lib/stages/types";
+import { guideRound as round, pipelineRow as row, pipelineStage as stage } from "./stage-fixtures";
 
-const round = (id: string, type: string, minutes = 5) => ({ id, type, title: id, goal: "g", minutes, questions: ["a", "b", "c"], competencies: [] });
+const issues = (g: Guide, mode: Parameters<typeof validateStagePlan>[1], stages: StageDef[]) => validateStagePlan(g, mode, stages).issues;
 const guide = { rounds: [round("r1", "intro", 3), round("r2", "behavioral"), round("r3", "technical"), round("r4", "situational"), round("r5", "candidate_questions", 3), round("r6", "wrap_up", 2)] } as unknown as Guide;
 
 describe("mode options", () => {
@@ -38,16 +35,16 @@ describe("a job's stage plan", () => {
 
 describe("the local preset and validation shim", () => {
   it("puts the intro first, the closing rounds last, and every round in exactly one stage", () => {
-    const [three, two] = localPresets(guide);
+    const [three, two] = stagePresets(guide);
     expect(three!.stages).toHaveLength(3);
     expect(two!.stages).toHaveLength(2);
     expect(three!.stages[0]!.roundIds).toContain("r1");
     expect(three!.stages[2]!.roundIds).toEqual(expect.arrayContaining(["r5", "r6"]));
     expect(three!.stages.flatMap((s) => s.roundIds).sort()).toEqual(["r1", "r2", "r3", "r4", "r5", "r6"]);
-    expect(localIssues(guide, "gated", three!.stages)).toEqual([]);
+    expect(issues(guide, "gated", three!.stages)).toEqual([]);
   });
   it("adds an AI stage's length up from its rounds", () => {
-    const [three] = localPresets(guide);
+    const [three] = stagePresets(guide);
     for (const s of three!.stages) expect(s.lengthMin).toBe(s.roundIds.reduce((n, id) => n + guide.rounds.find((r) => r.id === id)!.minutes, 0));
   });
   it("names the problems in plain sentences", () => {
@@ -55,13 +52,13 @@ describe("the local preset and validation shim", () => {
       { id: "a", title: "Screen", roundIds: ["r1", "r2"], kind: "ai", lengthMin: 8 },
       { id: "b", title: "screen", roundIds: [], kind: "ai", lengthMin: 1 },
     ];
-    const out = localIssues(guide, "scheduled", stages);
+    const out = issues(guide, "scheduled", stages);
     expect(out).toContain("Stage 2 (screen) has no rounds.");
     expect(out.some((x) => x.startsWith('The round "r3" is not in any stage'))).toBe(true);
-    expect(localIssues(guide, "combined", [])).toEqual(["Add at least one stage."]);
+    expect(issues(guide, "combined", [])).toEqual(["Add at least one stage."]);
   });
   it("moves a round between stages and keeps it in exactly one", () => {
-    const [three] = localPresets(guide);
+    const [three] = stagePresets(guide);
     const moved = assignRound(guide, three!.stages, "r2", 2);
     expect(moved[2]!.roundIds).toContain("r2");
     expect(moved.flatMap((s) => s.roundIds).filter((id) => id === "r2")).toHaveLength(1);
@@ -111,12 +108,10 @@ describe("schedule", () => {
     expect(tight.error).toBeNull();
     expect(tight.note).toBe("Stage 1 ends about 03:05 and Stage 2 starts at 03:50. That leaves 45 minutes.");
     expect(checkSlots(two, [at(10, 3), at(10, 5)], now, "UTC")[1]).toEqual({ error: null, note: null });
-    expect(checkSlots(two, [at(10, 23, 30), at(11, 0, 20)], now, "UTC")[1]!.note).toBeNull(); // different days: no note
+    expect(checkSlots(two, [at(10, 23, 30), at(11, 0, 20)], now, "UTC")[1]!.note).toBeNull();
   });
 });
 
-const stage = (n: number, state: PipelineRow["stages"][number]["state"], extra: Partial<PipelineRow["stages"][number]> = {}) => ({ n, title: `S${n}`, kind: "ai" as const, state, linkState: "sent" as const, candidateId: `c${n}`, ...extra });
-const row = (over: Partial<PipelineRow>): PipelineRow => ({ applicationId: "a", name: "Priya Raman", email: "p@x.io", status: "active", stages: [stage(1, "completed"), stage(2, "planned"), stage(3, "planned")], waitingOn: "recruiter", nextAction: "advance", ...over });
 const NOW = Date.UTC(2026, 11, 14, 12, 0);
 const DAY = 86_400_000;
 const advanced = [stage(1, "advanced"), stage(2, "planned"), stage(3, "planned")];

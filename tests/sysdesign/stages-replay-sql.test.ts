@@ -2,11 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-// The replay script repairs rows an older build inserts after the migration with a copy of the migration's backfill SQL.
-// This keeps the two copies identical, so the replay proves what the migration really does.
-
 const root = path.resolve(import.meta.dirname, "../..");
 const squash = (s: string) => s.replace(/`/g, "").replace(/--[^\n]*/g, "").replace(/\s+/g, " ").replace(/;\s*$/, "").trim().toLowerCase();
+const TOMBSTONE_REPAIR = "update applications set stages = null, closed_at = null, purge_after = null, idempotency_key = null where deleted_at is not null";
 
 describe("replay.mjs repair SQL equals the migration's backfill SQL", () => {
   const migration = readFileSync(path.join(root, "drizzle/0011_stages_applications.sql"), "utf8");
@@ -23,7 +21,7 @@ describe("replay.mjs repair SQL equals the migration's backfill SQL", () => {
   });
   it("the tombstone repair in 0012 is the sweep's statement", () => {
     const m12 = squash(readFileSync(path.join(root, "drizzle/0012_stages_link_issued.sql"), "utf8"));
-    expect(m12).toContain("update applications set stages = null, closed_at = null, purge_after = null, idempotency_key = null where deleted_at is not null");
-    expect(squash(replay)).toContain("update applications set stages = null, closed_at = null, purge_after = null, idempotency_key = null where deleted_at is not null");
+    expect(m12).toContain(TOMBSTONE_REPAIR);
+    expect(squash(replay)).toContain(TOMBSTONE_REPAIR);
   });
 });

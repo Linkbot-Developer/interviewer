@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { csvCell, toCsv } from "@/lib/csv";
 import { templateGuide } from "@/lib/guide/mock";
 import { answerFromJobDescription, mockReply } from "@/lib/interview/mock";
-import { applyAction, createTagParser, decideDirective, initialState } from "@/lib/interview/state";
+import { applyAction, decideDirective, initialState } from "@/lib/interview/state";
+import { createTagParser } from "@/lib/interview/tag-parser";
 
 const description = "We build a design system in React and TypeScript. The team is fully remote across Europe. You will mentor two junior engineers.";
 const guide = templateGuide({ title: "Senior Frontend Engineer", description, seniority: "Senior", lengthMinutes: 15 });
@@ -10,7 +11,6 @@ const MIN = 60_000;
 
 describe("round state machine", () => {
   it("forces an advance when the round time budget is used up", () => {
-    // Every question of the round has been asked: an unasked must-ask question would keep the round open past its time.
     const state = { ...initialState(), askedInRound: 1, seedIndex: guide.rounds[0]!.questions.length };
     const d = decideDirective(state, guide, guide.rounds[0]!.minutes * MIN, 15);
     expect(d).toMatchObject({ kind: "must_advance", reason: "round_time", toIndex: 1 });
@@ -18,7 +18,7 @@ describe("round state machine", () => {
   });
 
   it("jumps to the wrap-up when total time is used up, then ends", () => {
-    const state = { ...initialState(), roundIndex: 2, roundStartedMs: 14 * MIN, askedInRound: 1, seedIndex: guide.rounds[2]!.questions.length }; // all asked, as above
+    const state = { ...initialState(), roundIndex: 2, roundStartedMs: 14 * MIN, askedInRound: 1, seedIndex: guide.rounds[2]!.questions.length };
     const d = decideDirective(state, guide, 15 * MIN, 15);
     expect(d).toMatchObject({ kind: "must_advance", reason: "total_time", toIndex: guide.rounds.length - 1 });
     const wrap = applyAction(state, d, "stay", 15 * MIN).state;

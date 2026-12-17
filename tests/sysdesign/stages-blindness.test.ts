@@ -1,7 +1,3 @@
-// b2 step 5: blindness across stages (design-v2 D8, a1 section 3, a3 F10).
-// A rater of stage N+1 sees nothing from other stages before rating it (the recruiter included); a blind second rater of a
-// stage also does not see later stages' existence, the application's outcome, link state or waitingOn; the blind rater of a
-// stage cannot decide it. b3's getPipeline / getApplicationView reuse stageBlindness and canDecide.
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
@@ -13,6 +9,7 @@ import { getReviewView } from "@/lib/review/view";
 import type { Viewer } from "@/lib/review/visibility";
 import { guideForStage } from "@/lib/stages/guide";
 import { stagePresets } from "@/lib/stages/presets";
+import { candidateRow } from "../helpers/app-db";
 
 const jobBase = { title: "Finance Lead", description: "Billing.", seniority: "Senior", lengthMinutes: 45 };
 const guide = templateGuide(jobBase);
@@ -60,14 +57,13 @@ async function build(count = 2, drawn: number[] = [0]): Promise<{ appId: string;
       secondRating: drawn.includes(i) ? "requested" : null,
       secondRatingDraw: drawn.includes(i) ? 0.01 : 0.9,
     });
-    s.push({ id, row: (await db.select().from(candidates).where(eq(candidates.id, id)))[0]! });
+    s.push({ id, row: await candidateRow(db, id) });
   }
   return { appId, s };
 }
-const rate = async (c: S, who: Viewer, role: "first" | "second", only?: string[]) => {
-  for (const cid of only ?? comps(c.row.stageIndex)) await saveRating(db, { candidate: (await db.select().from(candidates).where(eq(candidates.id, c.id)))[0]!, competencyId: cid, score: 3, rater: who, role });
+const rate = async (c: S, who: Viewer, role: "first" | "second") => {
+  for (const cid of comps(c.row.stageIndex)) await saveRating(db, { candidate: await candidateRow(db, c.id), competencyId: cid, score: 3, rater: who, role });
 };
-const fresh = async (c: S) => (await db.select().from(candidates).where(eq(candidates.id, c.id)))[0]!;
 const ids = (set: Set<string>) => [...set].sort();
 
 describe("stageBlindness", () => {
@@ -90,7 +86,7 @@ describe("stageBlindness", () => {
     for (const v of [blind, other, admin]) {
       const b = await stageBlindness(db, appId, v);
       expect(ids(b.blindSessionIds), v.email).toEqual([s[0]!.id]);
-      expect(ids(b.hiddenSessionIds), v.email).toEqual([s[1]!.id]); // stage 2 is not theirs to see while they are blind on stage 1
+      expect(ids(b.hiddenSessionIds), v.email).toEqual([s[1]!.id]);
       expect(b.hideAfterStageIndex, v.email).toBe(0);
       expect(b.hideApplicationOutcome, v.email).toBe(true);
     }
@@ -131,7 +127,7 @@ describe("stageBlindness", () => {
     await rate(s[0]!, blind, "second");
     await db.update(candidates).set({ secondRating: "done" }).where(eq(candidates.id, s[0]!.id));
     expect((await stageBlindness(db, appId, blind)).blindSessionIds.size).toBe(0);
-    expect((await canDecide(db, blind, await fresh(s[0]!))).ok).toBe(false);
+    expect((await canDecide(db, blind, await candidateRow(db, s[0]!.id))).ok).toBe(false);
   });
 });
 
@@ -139,17 +135,17 @@ describe("canDecide", () => {
   it("the first rater may decide their stages; the blind second rater (and a recruiter who is blind on the stage) may not decide that stage or any later one", async () => {
     const { s } = await build();
     await rate(s[0]!, first, "first");
-    expect((await canDecide(db, first, await fresh(s[0]!))).ok).toBe(true);
-    expect((await canDecide(db, first, await fresh(s[1]!))).ok).toBe(true);
+    expect((await canDecide(db, first, await candidateRow(db, s[0]!.id))).ok).toBe(true);
+    expect((await canDecide(db, first, await candidateRow(db, s[1]!.id))).ok).toBe(true);
     for (const v of [blind, other, admin]) {
-      expect((await canDecide(db, v, await fresh(s[0]!))).ok, v.email).toBe(false);
-      expect((await canDecide(db, v, await fresh(s[1]!))).ok, `${v.email} on a later stage`).toBe(false);
+      expect((await canDecide(db, v, await candidateRow(db, s[0]!.id))).ok, v.email).toBe(false);
+      expect((await canDecide(db, v, await candidateRow(db, s[1]!.id))).ok, `${v.email} on a later stage`).toBe(false);
     }
   });
 
   it("the refusal is generic: it names no decision, rating, stage outcome or draw", async () => {
     const { s } = await build();
-    const r = await canDecide(db, blind, await fresh(s[0]!));
+    const r = await canDecide(db, blind, await candidateRow(db, s[0]!.id));
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).not.toMatch(/second|blind|draw|proceed|advance|reject|hold|shortlist|rated/i);
   });
@@ -158,22 +154,21 @@ describe("canDecide", () => {
     const { s } = await build(2, [0]);
     await rate(s[0]!, first, "first");
     await rate(s[0]!, blind, "second");
-    expect((await canDecide(db, blind, await fresh(s[0]!))).ok).toBe(false);
+    expect((await canDecide(db, blind, await candidateRow(db, s[0]!.id))).ok).toBe(false);
   });
 
   it("is unchanged for combined and legacy sessions: anyone may decide, as today", async () => {
     const { s } = await build(1, [0]);
     await db.update(applications).set({ mode: "combined", stages: null }).where(eq(applications.id, s[0]!.row.applicationId!));
-    expect((await canDecide(db, blind, await fresh(s[0]!))).ok).toBe(true);
+    expect((await canDecide(db, blind, await candidateRow(db, s[0]!.id))).ok).toBe(true);
     await db.update(candidates).set({ applicationId: null }).where(eq(candidates.id, s[0]!.id));
-    expect((await canDecide(db, blind, await fresh(s[0]!))).ok).toBe(true);
+    expect((await canDecide(db, blind, await candidateRow(db, s[0]!.id))).ok).toBe(true);
   });
 });
 
 describe("getReviewView per stage: viewer matrix", () => {
   it("each viewer sees only their own rows for the stage, the blind rater gets no quotes, and nothing of the other stage appears", async () => {
     const { s } = await build();
-    // A scorecard with evidence quotes on each stage; in Rate first AI numbers show only to whoever has scored that stage in full.
     for (const [i, c] of s.entries()) {
       await db.insert(reports).values({
         candidateId: c.id,
@@ -190,7 +185,6 @@ describe("getReviewView per stage: viewer matrix", () => {
     expect(f0!.quotesWithheld).toBe(false);
     expect(f0!.canSecondRate).toBe(false);
     expect(f0!.unrated).toEqual([]);
-    // The first rater has scored stage 1 in full, so its AI assessment is open to them; nothing of stage 2 shows through.
     expect(f0!.aiVisible).toBe(true);
     expect(f0!.overall?.summary).toBe("STAGE-0-SUMMARY");
     expect(mark(f0)).not.toMatch(/STAGE-1/);
@@ -203,7 +197,6 @@ describe("getReviewView per stage: viewer matrix", () => {
       expect([...v0!.unrated].sort(), v.email).toEqual([...comps(0)].sort());
       expect(v0!.competencies.every((c) => c.quotes.length === 0), v.email).toBe(true);
       expect(mark(v0), v.email).not.toMatch(/STAGE-|first@example|proceed/);
-      // Stage 2 is its own view with its own competencies; the first rater's stage-1 ratings do not show through.
       const v1 = await getReviewView(db, s[1]!.id, v);
       expect(v1!.competencies.map((c) => c.id), v.email).toEqual(comps(1));
       expect(v1!.myRatings, v.email).toEqual([]);
@@ -212,7 +205,7 @@ describe("getReviewView per stage: viewer matrix", () => {
     }
     const f1 = await getReviewView(db, s[1]!.id, first);
     expect(f1!.competencies.map((c) => c.id)).toEqual(comps(1));
-    expect(f1!.myRatings).toEqual([]); // the stage-1 ratings are not stage 2's
+    expect(f1!.myRatings).toEqual([]);
     expect([...f1!.unrated].sort()).toEqual([...comps(1)].sort());
     expect(await db.select().from(ratings).where(eq(ratings.candidateId, s[1]!.id))).toHaveLength(0);
   });

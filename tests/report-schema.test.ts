@@ -58,7 +58,6 @@ describe("report schema", () => {
     const entry = stored.competencies.find((c) => c.competencyId === ids[0])!;
     expect(entry.score).toBeNull();
     expect(entry.evidence[0]!.verified).toBe(false);
-    // Every competency in the guide gets an entry, scored or not.
     expect(stored.competencies.map((c) => c.competencyId)).toEqual(ids);
   });
 

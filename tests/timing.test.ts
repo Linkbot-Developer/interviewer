@@ -1,17 +1,14 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createFeed, revokeFeed } from "@/lib/calendar-feed";
 import { getDb, type Db } from "@/lib/db";
-import { candidates, jobs, users } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
+import { candidates, users } from "@/lib/db/schema";
 import { createInvite } from "@/lib/invite";
 import { LEAD_MS, SLOT_MS, parseTiming, slots, type ParsedTiming } from "@/lib/timing";
+import { candidateRow, seedJob, tempDbFile } from "./helpers/app-db";
+import { icsStamp, unfold } from "./helpers/ics";
 
-const dir = mkdtempSync(path.join(tmpdir(), "interviewer-timing-"));
-process.env.DATABASE_URL = `file:${path.join(dir, "test.db")}`;
+process.env.DATABASE_URL = `file:${tempDbFile("timing")}`;
 process.env.APP_URL = "https://jobs.example.com";
 process.env.RECRUITER_EMAIL = "Owner@Example.com";
 
@@ -22,9 +19,7 @@ const feed = (await import("@/app/feed/[token]/route")).GET;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const stamp = (ms: number) => `${new Date(ms).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
-/** The first half-hour mark at least `ms` from now. */
-const grid = (ms: number) => Math.ceil((Date.now() + ms) / SLOT_MS) * SLOT_MS;
+const slotFromNow = (ms: number) => Math.ceil((Date.now() + ms) / SLOT_MS) * SLOT_MS;
 
 describe("parseTiming", () => {
   const now = new Date("2027-03-01T00:00:00Z");
@@ -75,9 +70,7 @@ describe("slots", () => {
 let db: Db;
 beforeAll(async () => {
   db = await getDb();
-  const now = new Date();
-  const job = { title: "Senior Frontend Engineer", description: "React.", seniority: "Senior", lengthMinutes: 15 };
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: now, updatedAt: now });
+  await seedJob(db);
 });
 
 describe("candidate routes", () => {
@@ -88,17 +81,16 @@ describe("candidate routes", () => {
   };
   const pick = (token: string, startsAt: unknown) => schedule(new Request(`https://jobs.example.com/i/${token}/schedule`, { method: "POST", body: JSON.stringify({ startsAt }) }), { params: Promise.resolve({ token }) });
   const ics = (token: string, query = "") => calendar(new Request(`https://jobs.example.com/i/${token}/calendar${query}`), { params: Promise.resolve({ token }) });
-  const from = grid(DAY);
+  const from = slotFromNow(DAY);
   const windows = [{ from, to: from + 3 * HOUR }];
 
   it("stores an offered slot, after which the link's .ics carries it", async () => {
     const { id, token } = await invite({ timing: "pick", scheduledAt: null, pickWindows: windows });
     expect((await ics(token)).status).toBe(404);
     expect((await pick(token, from + 30 * MIN)).status).toBe(200);
-    const [row] = await db.select().from(candidates).where(eq(candidates.id, id));
-    expect(row!.scheduledAt?.getTime()).toBe(from + 30 * MIN);
+    expect((await candidateRow(db, id)).scheduledAt?.getTime()).toBe(from + 30 * MIN);
     const body = await (await ics(token)).text();
-    expect(body).toContain(`DTSTART:${stamp(from + 30 * MIN)}`);
+    expect(body).toContain(`DTSTART:${icsStamp(from + 30 * MIN)}`);
     expect(body).toContain(`UID:${id}@jobs.example.com`);
   });
 
@@ -124,10 +116,10 @@ describe("candidate routes", () => {
 
   it("gives an any-time link a reminder at the candidate's own time, inside the link's life only", async () => {
     const { token } = await invite();
-    const at = grid(2 * DAY);
+    const at = slotFromNow(2 * DAY);
     const body = await (await ics(token, `?at=${at}`)).text();
-    expect(body).toContain(`DTSTART:${stamp(at)}`);
-    expect(body.replace(/\r\n /g, "")).toContain(`https://jobs.example.com/i/${token}`);
+    expect(body).toContain(`DTSTART:${icsStamp(at)}`);
+    expect(unfold(body)).toContain(`https://jobs.example.com/i/${token}`);
     expect((await ics(token, `?at=${Date.now() - HOUR}`)).status).toBe(404);
     expect((await ics(token, `?at=${Date.now() + 30 * DAY}`)).status).toBe(404);
     expect((await ics(token)).status).toBe(404);
@@ -137,9 +129,9 @@ describe("candidate routes", () => {
   });
 
   it("ignores a reminder time when the interview already has a set time", async () => {
-    const at = grid(DAY);
+    const at = slotFromNow(DAY);
     const { token } = await invite({ timing: "fixed", scheduledAt: new Date(at), pickWindows: null });
-    expect(await (await ics(token, `?at=${at + 3 * HOUR}`)).text()).toContain(`DTSTART:${stamp(at)}`);
+    expect(await (await ics(token, `?at=${at + 3 * HOUR}`)).text()).toContain(`DTSTART:${icsStamp(at)}`);
   });
 });
 
@@ -149,7 +141,7 @@ describe("the recruiter's calendar feed", () => {
   let candidateId = "";
 
   beforeAll(async () => {
-    const r = await createInvite(db, { jobId: "job1", name: "Ben Okafor", email: "ben@example.com", ttlDays: 7, timing: { timing: "fixed", scheduledAt: new Date(grid(DAY)), pickWindows: null } });
+    const r = await createInvite(db, { jobId: "job1", name: "Ben Okafor", email: "ben@example.com", ttlDays: 7, timing: { timing: "fixed", scheduledAt: new Date(slotFromNow(DAY)), pickWindows: null } });
     candidateToken = r.token;
     candidateId = r.candidate.id;
     const now = new Date();
@@ -164,7 +156,7 @@ describe("the recruiter's calendar feed", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/calendar");
     expect(res.headers.get("cache-control")).toBe("private, no-store");
-    const body = (await res.text()).replace(/\r\n /g, "");
+    const body = unfold(await res.text());
     expect(body).toContain("X-WR-CALNAME:Interviews");
     expect(body).toContain("SUMMARY:Interview: Ben Okafor (Senior Frontend Engineer)");
     expect(body).toContain(`URL:https://jobs.example.com/dashboard/candidates/${candidateId}`);

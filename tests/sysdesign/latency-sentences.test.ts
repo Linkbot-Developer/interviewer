@@ -1,36 +1,21 @@
-// latency-a: the turn stream carries signed sentence events {"t":"s","n","q","v","sig"} as each sentence completes,
-// before the reply is saved or the model has finished, so the browser can start speaking sentence 1 at once.
-//   pnpm exec vitest run tests/sysdesign/latency-sentences
+// The turn stream carries a signed sentence event {"t":"s","n","q","v","sig"} as each sentence completes, before the reply is saved.
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const llm = vi.hoisted(() => ({ first: "", rest: "", gate: null as Promise<void> | null }));
-vi.mock("@/lib/llm", () => {
-  class LlmUnavailable extends Error {
-    constructor(public reason: string) {
-      super(reason);
-    }
-  }
-  return {
-    LlmUnavailable,
-    generateStructured: vi.fn(async () => {
-      throw new LlmUnavailable("not_configured");
-    }),
-    streamReply: async function* () {
-      yield llm.first;
-      if (llm.gate) await llm.gate;
-      if (llm.rest) yield llm.rest;
-    },
-  };
-});
+vi.mock("@/lib/llm", async () =>
+  (await import("../helpers/fake-llm")).fakeLlm(async function* () {
+    yield llm.first;
+    if (llm.gate) await llm.gate;
+    if (llm.rest) yield llm.rest;
+  }),
+);
 
 import { openDb, type Db } from "@/lib/db";
 import { jobs, turns } from "@/lib/db/schema";
-import { templateGuide } from "@/lib/guide/mock";
 import { runTurn } from "@/lib/interview/engine";
-import { initialState } from "@/lib/interview/state";
-import { consumeInvite, createInvite } from "@/lib/invite";
 import { squashSentence, verifySentence } from "@/lib/voice/sentence";
+import { publishedJob, startInterview } from "../helpers/interview";
 
 type Ev = { t: string; v?: string; n?: number; q?: number; sig?: string; seq?: number };
 const job = { title: "Senior Frontend Engineer", description: "We build a design system in React and TypeScript.", seniority: "Senior", lengthMinutes: 45 };
@@ -38,18 +23,14 @@ let db: Db;
 
 beforeAll(async () => {
   process.env.SESSION_SECRET = "latency-sentences-secret-0123456789abcdef";
-  process.env.ANTHROPIC_API_KEY = "test-not-a-real-key"; // the model layer is mocked; this only makes the engine call it
+  process.env.ANTHROPIC_API_KEY = "test-not-a-real-key";
   db = await openDb(":memory:");
-  const now = new Date();
-  await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: now, updatedAt: now });
+  await db.insert(jobs).values(publishedJob("job1", job, new Date()));
 });
 
-async function start() {
-  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
-  const started = await consumeInvite(db, token, { state: initialState(), now: new Date(Date.now() - 60_000) });
-  if (!started.ok) throw new Error("could not start");
-  return started.candidate;
-}
+const job1 = async () => (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!;
+
+/** Reads the newline-delimited JSON events of a turn stream, calling `onEvent` as each one arrives. */
 const readAll = async (stream: ReadableStream<Uint8Array>, onEvent?: (e: Ev) => void) => {
   const reader = stream.getReader();
   const dec = new TextDecoder();
@@ -74,7 +55,7 @@ const readAll = async (stream: ReadableStream<Uint8Array>, onEvent?: (e: Ev) => 
 
 describe("signed sentence events", () => {
   it("emits each sentence signed, and sentence 1 before the model has finished", async () => {
-    const candidate = await start();
+    const candidate = await startInterview(db);
     let release!: () => void;
     llm.gate = new Promise<void>((r) => (release = r));
     llm.first = "Hello Sam, welcome. I am Anna, an AI interviewer. ";
@@ -82,7 +63,7 @@ describe("signed sentence events", () => {
     const seen: string[] = [];
     let firstSentenceBeforeRelease = false;
     let released = false;
-    const stream = await runTurn(db, candidate, (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!, { kind: "continue" });
+    const stream = await runTurn(db, candidate, await job1(), { kind: "continue" });
     const events = await readAll(stream, (e) => {
       seen.push(e.t);
       if (e.t === "s" && !released && e.n === 0) {
@@ -99,20 +80,18 @@ describe("signed sentence events", () => {
     expect(sentences.every((s) => s.q === end.seq)).toBe(true);
     expect(sentences.map((s) => s.n)).toEqual(sentences.map((_, i) => i));
     for (const s of sentences) expect(verifySentence(s.sig!, { candidateId: candidate.id, seq: s.q!, n: s.n!, text: s.v! })).toBe(true);
-    // The sentence events are the whole reply, and the reply is what was saved.
     const [saved] = await db.select().from(turns).where(eq(turns.candidateId, candidate.id));
     expect(squashSentence(sentences.map((s) => s.v).join(" "))).toBe(squashSentence(saved!.text));
     expect(seen.indexOf("end")).toBeGreaterThan(seen.lastIndexOf("s"));
   });
 
   it("replays signed sentences when the last interviewer turn is replayed (reload)", async () => {
-    const candidate = await start();
+    const candidate = await startInterview(db);
     llm.gate = null;
     llm.first = "Welcome back, Sam. Ready when you are.";
     llm.rest = "";
-    const jobRow = (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!;
+    const jobRow = await job1();
     await readAll(await runTurn(db, candidate, jobRow, { kind: "continue" }));
-    // The last saved turn is now the interviewer's, so a second "continue" replays it.
     const replay = await readAll(await runTurn(db, candidate, jobRow, { kind: "continue" }));
     const s = replay.filter((e) => e.t === "s");
     expect(s.length).toBeGreaterThanOrEqual(1);

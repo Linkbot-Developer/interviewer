@@ -5,7 +5,6 @@ import { z } from "zod";
 import { allCompetencies, guideSchema } from "@/lib/guide/schema";
 import { reportPrompt } from "@/lib/report/generate";
 
-// A seeded interview (23 turns, 6 scored competencies), frozen with its guide so the budget measures this prompt and nothing else.
 const fixture = z
   .object({
     job: z.object({ title: z.string(), seniority: z.string(), guide: guideSchema }),
@@ -17,7 +16,6 @@ const fixture = z
 const { system, prompt } = reportPrompt(fixture.job, fixture.candidateName, fixture.turns);
 const transcript = prompt.slice(prompt.indexOf("<transcript>\n") + "<transcript>\n".length, prompt.indexOf("\n</transcript>")).split("\n");
 
-// Set REPORT_PROMPT_OUT to a file path to write exactly what the model receives, for a token count.
 if (process.env.REPORT_PROMPT_OUT) writeFileSync(process.env.REPORT_PROMPT_OUT, JSON.stringify({ system, prompt }));
 
 describe("report prompt", () => {
@@ -44,7 +42,6 @@ describe("report prompt", () => {
     expect(system).toMatch(/never decide/i);
   });
 
-  // 9,890 characters before the trim, 9,113 after. Raise the budget only for an instruction that earns its tokens.
   it("stays inside its size budget", () => {
     expect(system.length + prompt.length).toBeLessThanOrEqual(9_200);
   });

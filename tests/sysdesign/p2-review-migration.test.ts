@@ -5,8 +5,10 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, it } from "vitest";
+import { tempDbFile } from "../helpers/app-db";
 
 const full = path.join(process.cwd(), "drizzle");
+const freshDb = () => drizzle({ connection: { url: `file:${tempDbFile("mig-db")}` } });
 
 /** A copy of the migrations folder that stops after `lastTag`. */
 function foldersUpTo(lastTag: string) {
@@ -21,7 +23,7 @@ function foldersUpTo(lastTag: string) {
   return dir;
 }
 
-/** The driver wraps the SQLite message in `cause`. */
+/** The error text of a failed statement, including the SQLite message in `cause`; empty when it succeeds. */
 async function refusal(run: Promise<unknown>): Promise<string> {
   try {
     await run;
@@ -34,8 +36,7 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 
 describe("migration 0009 (review tables)", () => {
   it("applies on a database already at 0008 that holds data, and keeps that data", async () => {
-    const dbFile = path.join(mkdtempSync(path.join(tmpdir(), "interviewer-mig-db-")), "t.db");
-    const db = drizzle({ connection: { url: `file:${dbFile}` } });
+    const db = freshDb();
     await migrate(db, { migrationsFolder: foldersUpTo("0008") });
     const now = Date.now();
     await db.run(sql`INSERT INTO jobs (id, title, description, seniority, length_minutes, language, status, guide, guide_source, created_at, updated_at)
@@ -49,13 +50,11 @@ describe("migration 0009 (review tables)", () => {
     expect(job.mode).toBe("rate_first");
     const cand = (await db.all(sql`SELECT name, reviewer_scores AS rs, second_rating AS sr, second_rating_draw AS d FROM candidates WHERE id = 'c1'`))[0] as Record<string, unknown>;
     expect(cand).toEqual({ name: "Old Person", rs: '{"a":4}', sr: null, d: null });
-    // A second run is a no-op.
     await migrate(db, { migrationsFolder: full });
   });
 
   it("refuses to update a rating or an AI-view row, but allows insert and delete", async () => {
-    const dbFile = path.join(mkdtempSync(path.join(tmpdir(), "interviewer-mig-db-")), "t.db");
-    const db = drizzle({ connection: { url: `file:${dbFile}` } });
+    const db = freshDb();
     await migrate(db, { migrationsFolder: full });
     const now = Date.now();
     await db.run(sql`INSERT INTO jobs (id, title, description, seniority, length_minutes, language, status, guide, guide_source, created_at, updated_at) VALUES ('j1','t','d','s',30,'en-US','published','{}','template',${now},${now})`);

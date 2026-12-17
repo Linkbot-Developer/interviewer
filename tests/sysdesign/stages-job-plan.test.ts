@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "@/lib/db";
@@ -8,6 +5,7 @@ import { jobs } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { planForNewJob, saveJobPlan } from "@/lib/stages/job-plan";
 import { stagePresets } from "@/lib/stages/presets";
+import { tempDbFile } from "../helpers/app-db";
 
 const t0 = new Date("2026-12-14T09:00:00Z");
 const job = { title: "Finance Lead", description: "Billing and reconciliation across several entities.", seniority: "Senior", lengthMinutes: 45 };
@@ -15,7 +13,7 @@ const guide = templateGuide(job);
 let db: Db;
 
 beforeEach(async () => {
-  db = await openDb(`file:${path.join(mkdtempSync(path.join(tmpdir(), "interviewer-jobplan-")), "t.db")}`);
+  db = await openDb(`file:${tempDbFile("jobplan")}`);
   await db.insert(jobs).values({ id: "draft", ...job, language: "en-US", status: "draft", guide, createdAt: t0, updatedAt: t0 });
   await db.insert(jobs).values({ id: "pub", ...job, language: "en-US", status: "published", guide, createdAt: t0, updatedAt: t0 });
 });

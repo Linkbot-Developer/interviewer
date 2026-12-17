@@ -7,6 +7,7 @@ import type { StageDef } from "@/lib/stages/types";
 const job = { title: "Finance Lead", description: "Billing and reconciliation across several entities.", seniority: "Senior", lengthMinutes: 45 };
 const guide = templateGuide(job);
 const allRoundIds = guide.rounds.map((r) => r.id);
+const presetStages = (id: string): StageDef[] => stagePresets(guide).find((p) => p.id === id)!.stages;
 
 describe("stagePresets", () => {
   it("offers three, two and later, and every preset is a valid plan covering every round once", () => {
@@ -28,7 +29,7 @@ describe("stagePresets", () => {
   });
 
   it("stage length is the sum of its rounds' minutes and every stage is AI-led by default", () => {
-    for (const s of stagePresets(guide).find((p) => p.id === "three")!.stages) {
+    for (const s of presetStages("three")) {
       const minutes = s.roundIds.reduce((n, id) => n + guide.rounds.find((r) => r.id === id)!.minutes, 0);
       expect(s.lengthMin).toBe(Math.max(1, minutes));
       expect(s.kind).toBe("ai");
@@ -42,14 +43,13 @@ describe("stagePresets", () => {
     expect(three.fallback).toBe(true);
     expect(three.stages).toHaveLength(1);
     expect(validateStagePlan(thin, "gated", three.stages).ok).toBe(true);
-    // "two" still has rounds for both stages, so it is not a fallback.
     expect(thinPresets.find((x) => x.id === "two")!.fallback).toBeUndefined();
     expect(thinPresets.every((p) => validateStagePlan(thin, "gated", p.stages).ok)).toBe(true);
   });
 });
 
 describe("validateStagePlan", () => {
-  const ok = (): StageDef[] => stagePresets(guide).find((p) => p.id === "two")!.stages;
+  const ok = () => presetStages("two");
 
   it("accepts a good plan", () => {
     expect(validateStagePlan(guide, "scheduled", ok())).toMatchObject({ ok: true, issues: [] });
@@ -93,12 +93,11 @@ describe("validateStagePlan", () => {
   });
   it("combined mode accepts one stage only", () => {
     expect(validateStagePlan(guide, "combined", ok()).ok).toBe(false);
-    expect(validateStagePlan(guide, "combined", stagePresets(guide).find((p) => p.id === "later")!.stages).ok).toBe(true);
+    expect(validateStagePlan(guide, "combined", presetStages("later")).ok).toBe(true);
   });
   it("a competency with two home stages is a warning, not an issue", () => {
     const withComp = guide.rounds.filter((r) => r.competencies.length > 0);
     expect(withComp.length).toBeGreaterThan(1);
-    // Put two rounds that share a competency id into different stages by editing the guide copy.
     const g = structuredClone(guide);
     const [a, b] = g.rounds.filter((r) => r.competencies.length > 0);
     b!.competencies[0] = { ...b!.competencies[0]!, id: a!.competencies[0]!.id };

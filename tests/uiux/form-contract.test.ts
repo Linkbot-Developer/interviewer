@@ -1,12 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-
-// D6: the server actions read form fields by name, and nothing else ties those names to the markup.
-// Rename an input and the action silently receives nothing. This test keeps the two in step.
-
-const ROOT = path.resolve(import.meta.dirname, "../..");
-const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
+import { readSource, REPO_ROOT } from "./read-source";
 
 function walk(dir: string, keep: (file: string) => boolean): string[] {
   const out: string[] = [];
@@ -18,15 +13,15 @@ function walk(dir: string, keep: (file: string) => boolean): string[] {
   return out;
 }
 
-const norm = (p: string) => p.split(path.sep).join("/");
-const components = walk(path.join(ROOT, "src/components"), (f) => f.endsWith(".tsx"));
-const pages = walk(path.join(ROOT, "src/app"), (f) => norm(f).endsWith("/page.tsx"));
-const markup = (files: string[]) => files.map((f) => stripComments(readFileSync(f, "utf8"))).join("\n");
-
-/** Drops comments, so a key mentioned in one is neither required (action side) nor satisfied (markup side). */
 const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1").replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
 
-/** The top-level keys of `const <name> = z.object({ ... })`: what Object.fromEntries(formData) must supply. */
+const norm = (p: string) => p.split(path.sep).join("/");
+const components = walk(path.join(REPO_ROOT, "src/components"), (f) => f.endsWith(".tsx"));
+const pages = walk(path.join(REPO_ROOT, "src/app"), (f) => norm(f).endsWith("/page.tsx"));
+const markup = (files: string[]) => files.map((f) => stripComments(readFileSync(f, "utf8"))).join("\n");
+const allMarkup = markup([...components, ...pages]);
+
+/** The top-level keys of `const <name> = z.object({ ... })`. */
 function schemaKeys(source: string, name: string): string[] {
   const start = source.search(new RegExp(`const\\s+${name}\\s*=\\s*z\\.object\\(\\{`));
   if (start < 0) return [];
@@ -52,12 +47,12 @@ function schemaKeys(source: string, name: string): string[] {
   return keys;
 }
 
-/** The keys of a schema the file imports from "@/…" (a "use server" file cannot export one, so it is shared from a lib module). */
+/** The keys of a schema that the file imports from "@/…" instead of declaring. */
 function importedSchemaKeys(source: string, name: string): string[] {
   if (schemaKeys(source, name).length > 0) return [];
   const from = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*"@/([^"]+)"`).exec(source)?.[1];
-  const file = from ? [`src/${from}.ts`, `src/${from}.tsx`].find((f) => existsSync(path.join(ROOT, f))) : undefined;
-  return file ? schemaKeys(stripComments(read(file)), name) : [];
+  const file = from ? [`src/${from}.ts`, `src/${from}.tsx`].find((f) => existsSync(path.join(REPO_ROOT, f))) : undefined;
+  return file ? schemaKeys(stripComments(readSource(file)), name) : [];
 }
 
 /**
@@ -77,7 +72,7 @@ const hasName = (html: string, key: string) => new RegExp(`name=(?:"${escape(key
 const hasNamePrefix = (html: string, prefix: string) => new RegExp(`name=\\{\`${escape(prefix)}`).test(html);
 
 function missing(actionFile: string, html: string): string[] {
-  const { exact, prefixes } = readKeys(read(actionFile));
+  const { exact, prefixes } = readKeys(readSource(actionFile));
   return [
     ...exact.filter((k) => !hasName(html, k)).map((k) => `name="${k}"`),
     ...prefixes.filter((p) => !hasNamePrefix(html, p)).map((p) => `name={\`${p}\${…}\`}`),
@@ -86,33 +81,29 @@ function missing(actionFile: string, html: string): string[] {
 
 describe("form contract: every formData key has an input with that name", () => {
   it("finds the keys it is meant to check (guards against a scan that matches nothing)", () => {
-    const dash = readKeys(read("src/app/dashboard/actions.ts"));
+    const dash = readKeys(readSource("src/app/dashboard/actions.ts"));
     expect(dash.exact).toEqual(
       expect.arrayContaining(["note", "score", "agencyName", "accentColor", "retentionDays", "privacyContact", "logo", "removeLogo", "meetingRef", "transcriptRef", "calendarProvider"]),
     );
     expect(dash.prefixes).toContain("transcript_");
-    // createJob reads Object.fromEntries(formData): its keys come from the zod schema.
     expect(dash.exact).toEqual(expect.arrayContaining(["title", "description", "seniority", "lengthMinutes", "language"]));
-    const users = readKeys(read("src/app/dashboard/users/actions.ts"));
+    const users = readKeys(readSource("src/app/dashboard/users/actions.ts"));
     expect(users.exact).toEqual(expect.arrayContaining(["email", "name", "password", "role", "userId"]));
     expect(components.length).toBeGreaterThan(5);
     expect(pages.length).toBeGreaterThan(5);
   });
 
   it("src/app/dashboard/actions.ts: all keys appear as name= in src/components/** or a page.tsx", () => {
-    expect(missing("src/app/dashboard/actions.ts", markup([...components, ...pages]))).toEqual([]);
+    expect(missing("src/app/dashboard/actions.ts", allMarkup)).toEqual([]);
   });
 
   it("src/app/dashboard/invites/actions.ts: all keys appear as name= in src/components/** or a page.tsx", () => {
-    expect(readKeys(read("src/app/dashboard/invites/actions.ts")).exact).toEqual(expect.arrayContaining(["candidateId", "timeFactor", "name", "email"]));
-    expect(missing("src/app/dashboard/invites/actions.ts", markup([...components, ...pages]))).toEqual([]);
+    expect(readKeys(readSource("src/app/dashboard/invites/actions.ts")).exact).toEqual(expect.arrayContaining(["candidateId", "timeFactor", "name", "email"]));
+    expect(missing("src/app/dashboard/invites/actions.ts", allMarkup)).toEqual([]);
   });
 
-  // email, name and password also exist on the login form, so for this file the match is limited to the
-  // Users page and its components: otherwise the login form would satisfy it by accident.
-  // The page must exist: with no Users files the test fails instead of skipping.
   const usersFiles = [
-    ...walk(path.join(ROOT, "src/components"), (f) => norm(f).includes("/components/users/") && f.endsWith(".tsx")),
+    ...components.filter((f) => norm(f).includes("/components/users/")),
     ...pages.filter((f) => norm(f).includes("/dashboard/settings/users/") || norm(f).includes("/dashboard/users/")),
   ];
   it("src/app/dashboard/users/actions.ts: all keys appear as name= on the Users page", () => {
@@ -133,6 +124,6 @@ describe("form contract: every formData key has an input with that name", () => 
 
   it("a key with no input is reported (the check itself can fail)", () => {
     expect(missing("src/app/dashboard/actions.ts", '<input name="note" />')).toContain('name="score"');
-    expect(existsSync(path.join(ROOT, "src/app/dashboard/actions.ts"))).toBe(true);
+    expect(existsSync(path.join(REPO_ROOT, "src/app/dashboard/actions.ts"))).toBe(true);
   });
 });

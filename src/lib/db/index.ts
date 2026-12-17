@@ -7,19 +7,17 @@ import * as schema from "./schema";
 
 export type Db = LibSQLDatabase<typeof schema>;
 
+const FILE_PREFIX = "file:";
+const isLocalFile = (url: string) => url.startsWith(FILE_PREFIX);
+
 /** Opens a database, applies pending migrations and makes sure the settings row exists. */
 export async function openDb(url: string, authToken?: string): Promise<Db> {
-  if (url.startsWith("file:")) {
-    const file = url.slice("file:".length);
-    mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  }
-  // The client keeps a small pool of connections. `timeout` is SQLite's busy
-  // timeout: a write waits for another writer to finish instead of failing at once.
+  const localFile = isLocalFile(url);
+  if (localFile) mkdirSync(path.dirname(path.resolve(url.slice(FILE_PREFIX.length))), { recursive: true });
+  // `timeout` is SQLite's busy timeout in ms.
   const db = drizzle({ connection: { url, authToken, timeout: 2_000 }, schema });
-  if (url.startsWith("file:")) {
-    // Overwrite deleted rows with zeros instead of leaving them readable in free pages.
+  if (localFile) {
     await db.run(sql`PRAGMA secure_delete = ON`);
-    // Write-ahead logging lets candidates' reads proceed while another request writes.
     await db.run(sql`PRAGMA journal_mode = WAL`);
   }
   await migrate(db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
@@ -35,27 +33,19 @@ const databaseAuthToken = () => process.env.DATABASE_AUTH_TOKEN?.trim() || proce
 const holder = globalThis as unknown as { __interviewerDb?: Promise<Db> };
 
 export function getDb(): Promise<Db> {
-  if (!holder.__interviewerDb) {
-    const p = openDb(databaseUrl(), databaseAuthToken());
-    // Do not cache a failed connection attempt.
-    p.catch(() => {
-      if (holder.__interviewerDb === p) holder.__interviewerDb = undefined;
-    });
-    holder.__interviewerDb = p;
-  }
-  return holder.__interviewerDb;
+  if (holder.__interviewerDb) return holder.__interviewerDb;
+  const opening = openDb(databaseUrl(), databaseAuthToken());
+  opening.catch(() => {
+    if (holder.__interviewerDb === opening) holder.__interviewerDb = undefined;
+  });
+  holder.__interviewerDb = opening;
+  return opening;
 }
 
-/**
- * Makes a deletion durable in a local database file: folds the write-ahead log
- * back into the file and rewrites it, so removed text is no longer recoverable
- * from free pages. A hosted database manages its own storage; see COMPLIANCE.md.
- */
+/** In a local database file, folds the write-ahead log back into the file and rewrites it so deleted rows leave no trace. */
 export async function scrubDeleted(db: Db): Promise<void> {
-  if (!databaseUrl().startsWith("file:")) return;
+  if (!isLocalFile(databaseUrl())) return;
   await db.run(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
   await db.run(sql`VACUUM`);
   await db.run(sql`PRAGMA wal_checkpoint(TRUNCATE)`);
 }
-
-export { schema };

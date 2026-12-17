@@ -1,9 +1,8 @@
-// Which recording store is configured. Kept free of Node imports so the proxy (the CSP) can read it too.
-
 export type StoreKind = "r2" | "disk";
 
 const env = (name: string) => process.env[name]?.trim() || "";
-/** Cloudflare R2, through its S3 API: the endpoint (account or jurisdiction), the bucket and an access key pair. */
+
+/** The Cloudflare R2 settings, or null when any is missing. */
 export const r2Config = () => {
   const endpoint = env("R2_ENDPOINT").replace(/\/+$/, "");
   const bucket = env("R2_BUCKET");
@@ -12,10 +11,7 @@ export const r2Config = () => {
   return endpoint && bucket && accessKeyId && secretAccessKey ? { endpoint, bucket, accessKeyId, secretAccessKey } : null;
 };
 
-/**
- * The configured store. RECORDING_STORE picks one explicitly ("r2" or "disk"). Otherwise R2 when it is configured,
- * and disk only outside production: on a serverless host a local disk would lose the files.
- */
+/** The configured store: RECORDING_STORE when set, else R2 when configured, else disk outside production. */
 export function storeKind(): StoreKind | null {
   const chosen = env("RECORDING_STORE").toLowerCase();
   if (chosen === "r2") return r2Config() ? "r2" : null;
@@ -24,7 +20,6 @@ export function storeKind(): StoreKind | null {
   return process.env.NODE_ENV === "production" ? null : "disk";
 }
 
-/** Where the candidate's browser sends an R2 upload. Only allowed by the CSP when R2 is the store. */
 export const r2UploadOrigin = (): string | null => {
   const cfg = r2Config();
   if (!cfg) return null;

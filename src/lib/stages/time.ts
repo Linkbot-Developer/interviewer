@@ -1,10 +1,7 @@
-// Wall-clock to UTC conversion for stage windows. Windows are stored as UTC milliseconds; a recruiter enters a local date
-// and time in a named IANA zone. The conversion goes through Intl only (no dependency), refuses a time that does not exist
-// (the hour skipped when clocks go forward), and takes the first occurrence of a time that happens twice (clocks go back).
+// Converts between UTC milliseconds and wall-clock times in a named IANA zone for stage windows, using Intl only.
 
 export function isKnownTimeZone(tz: unknown): tz is string {
   if (typeof tz !== "string" || tz.length === 0 || tz.length > 64 || tz !== tz.trim()) return false;
-  // Area/Location with capitalised segments (Intl itself would also accept "europe/berlin", "GMT+2" and abbreviations).
   if (tz !== "UTC" && !/^[A-Z][A-Za-z0-9_+\-]*(\/[A-Z][A-Za-z0-9_+\-]*)+$/.test(tz)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -36,9 +33,14 @@ export function utcMsToLocal(ms: number, tz: string): string {
   return new Date(wallAsUtc(ms, tz)).toISOString().slice(0, 16);
 }
 
-export type ZonedResult = { ok: true; ms: number } | { ok: false; reason: "invalid" | "nonexistent" };
+type ZonedResult = { ok: true; ms: number } | { ok: false; reason: "invalid" | "nonexistent" };
 
-/** Converts "YYYY-MM-DDTHH:mm" in `tz` to UTC ms. */
+const DAY_AND_HALF_MS = 36 * 3_600_000;
+
+/**
+ * Converts "YYYY-MM-DDTHH:mm" in `tz` to UTC ms. A time the zone skips is "nonexistent"; a time it repeats resolves to
+ * its first occurrence.
+ */
 export function zonedLocalToUtc(local: string, tz: string): ZonedResult {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
   if (!m || !isKnownTimeZone(tz)) return { ok: false, reason: "invalid" };
@@ -46,8 +48,8 @@ export function zonedLocalToUtc(local: string, tz: string): ZonedResult {
   const naive = Date.UTC(y, mo - 1, d, h, mi);
   const check = new Date(naive);
   if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d || h > 23 || mi > 59) return { ok: false, reason: "invalid" };
-  // The offset on either side of the moment bounds every offset the zone can have there (a change never moves it by a day).
-  const offsets = new Set([wallAsUtc(naive - 36 * 3_600_000, tz) - (naive - 36 * 3_600_000), wallAsUtc(naive + 36 * 3_600_000, tz) - (naive + 36 * 3_600_000), wallAsUtc(naive, tz) - naive]);
+  const offsetAt = (ms: number) => wallAsUtc(ms, tz) - ms;
+  const offsets = new Set([offsetAt(naive - DAY_AND_HALF_MS), offsetAt(naive + DAY_AND_HALF_MS), offsetAt(naive)]);
   const hits = [...offsets].map((o) => naive - o).filter((candidate) => wallAsUtc(candidate, tz) === naive);
   if (hits.length === 0) return { ok: false, reason: "nonexistent" };
   return { ok: true, ms: Math.min(...hits) };

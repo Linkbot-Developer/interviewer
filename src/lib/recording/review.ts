@@ -2,21 +2,19 @@
 
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import { audit, type AuditAction } from "@/lib/audit";
-import { getRecruiter } from "@/lib/auth";
+import { recruiterOr401 } from "@/lib/api-guard";
 import { getDb, type Db } from "@/lib/db";
-import { auditLog, candidates, recordingPieces, turns, type Candidate, type PiecePlaylist } from "@/lib/db/schema";
+import { loadCandidate } from "@/lib/db/load";
+import { auditLog, recordingPieces, turns, type Candidate, type PiecePlaylist } from "@/lib/db/schema";
 import { isBlindSecondRater } from "@/lib/review/ledger";
 import { placePieces, turnStarts, type Gap, type PlacedPiece } from "./timeline";
 
-export type RecordingSummary = {
+type RecordingSummary = {
   placed: (PlacedPiece & { playlist: PiecePlaylist })[];
   gaps: Gap[];
   totalS: number;
-  /** Pieces still on their way or being processed: the page says the recording is not complete yet. */
   pending: number;
-  /** Pieces that never arrived or could not be processed. Their time shows as a gap. */
   missing: number;
-  /** The candidate's browser said it could not record (from the start, or from some point on). */
   unrecorded: boolean;
 };
 
@@ -35,7 +33,7 @@ export async function loadRecording(db: Db, candidateId: string): Promise<Record
   };
 }
 
-/** Each turn's start in seconds, for the transcript's time links and captions. */
+/** Each turn's start in seconds on the recording's timeline, with the turn rows. */
 export async function loadTurnStarts(db: Db, candidateId: string, placed: PlacedPiece[]) {
   const rows = await db
     .select({ seq: turns.seq, role: turns.role, at: turns.at, durationMs: turns.durationMs, text: turns.text })
@@ -45,20 +43,20 @@ export async function loadTurnStarts(db: Db, candidateId: string, placed: Placed
   return { rows, starts: turnStarts(placed, rows) };
 }
 
-export type RecordingAccess = { db: Db; who: { email: string; userId: string | null }; candidate: Candidate; blind: boolean };
+type RecordingAccess = { db: Db; who: { email: string; userId: string | null }; candidate: Candidate; blind: boolean };
 
-/** A signed-in recruiter and a candidate that is not erased. A blind second rater hears the recording but is not shown the video. */
+/** The signed-in recruiter and the candidate whose recording they ask for, or the error response. */
 export async function recordingAccess(candidateId: string): Promise<RecordingAccess | Response> {
-  const who = await getRecruiter();
-  if (!who) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const who = await recruiterOr401();
+  if (who instanceof Response) return who;
   const db = await getDb();
-  const [candidate] = await db.select().from(candidates).where(eq(candidates.id, candidateId));
+  const candidate = await loadCandidate(db, candidateId);
   if (!candidate || candidate.deletedAt || candidate.recording !== "on") return Response.json({ error: "Not found" }, { status: 404 });
   const viewer = { email: who.email, userId: who.userId ?? null };
   return { db, who: viewer, candidate, blind: await isBlindSecondRater(db, candidate, viewer) };
 }
 
-/** At most one audit row a day for each person and candidate: watching means many requests. */
+/** Writes this audit action at most once a day for each actor and candidate. */
 export async function auditOncePerDay(db: Db, actor: string, candidate: Candidate, action: Extract<AuditAction, "recording_viewed" | "recording_downloaded">, now = new Date()) {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const [seen] = await db
@@ -69,16 +67,15 @@ export async function auditOncePerDay(db: Db, actor: string, candidate: Candidat
   if (!seen) await audit(db, { actor, action, candidateId: candidate.id, jobId: candidate.jobId });
 }
 
+const recordingBase = (candidateId: string) => `/api/candidates/${encodeURIComponent(candidateId)}/recording`;
+
 /** What the review page's player needs. Null when nothing has been recorded or is on its way. */
 export async function recordingView(db: Db, candidateId: string, blind: boolean) {
   const rec = await loadRecording(db, candidateId);
-  // Nothing recorded at all (the browser could not record, or never reached the server): the review page keeps its usual
-  // layout and says so in a note. A browser that stopped partway is shown with the player.
   if (rec.placed.length === 0 && rec.pending === 0 && rec.missing === 0) return null;
   const { starts } = await loadTurnStarts(db, candidateId, rec.placed);
-  const base = `/api/candidates/${encodeURIComponent(candidateId)}/recording`;
+  const base = recordingBase(candidateId);
   return {
-    // Null until a piece is ready. The count is in the link so the player reloads when the page refreshes with more.
     playlistUrl: rec.placed.length > 0 ? `${base}/index.m3u8?parts=${rec.placed.length}` : null,
     captionsUrl: `${base}/captions.vtt`,
     downloadUrl: blind ? null : `${base}/download`,
@@ -93,4 +90,4 @@ export async function recordingView(db: Db, candidateId: string, blind: boolean)
   };
 }
 
-export const pieceUrl =(candidateId: string, pieceId: string) => `/api/candidates/${encodeURIComponent(candidateId)}/recording/${encodeURIComponent(pieceId)}`;
+export const pieceUrl = (candidateId: string, pieceId: string) => `${recordingBase(candidateId)}/${encodeURIComponent(pieceId)}`;

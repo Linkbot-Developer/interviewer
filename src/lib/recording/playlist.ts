@@ -1,20 +1,17 @@
-// Pure: reading the HLS playlist ffmpeg writes for one piece, and writing the one playlist the recruiter's player loads.
-// Each piece is a single fMP4 file (`-hls_flags single_file`): its init section and fragments are byte ranges of it.
-// Pieces are joined with EXT-X-DISCONTINUITY and their own EXT-X-MAP, so pieces recorded by different browsers (and so
-// with different encoder settings) play back to back. Checked in Chrome, Firefox and WebKit in the recording spike.
+// Pure HLS helpers: parse the playlist ffmpeg writes for one piece, and build the recruiter's playlist and captions.
 
 import type { PiecePlaylist } from "@/lib/db/schema";
 
 const BYTERANGE = /^\d+@\d+$/;
 
-/** The parts of a piece's playlist that are needed again; the file name is not kept (the route serves the file). */
+/** The init section range and the fragments of one piece's playlist. */
 export function parsePiecePlaylist(m3u8: string): PiecePlaylist {
-  const lines = m3u8.split(/\r?\n/).map((l) => l.trim());
   let map: string | null = null;
   const fragments: PiecePlaylist["fragments"] = [];
   let duration: number | null = null;
   let range: string | null = null;
-  for (const line of lines) {
+  for (const raw of m3u8.split(/\r?\n/)) {
+    const line = raw.trim();
     if (line.startsWith("#EXT-X-MAP:")) {
       const m = /BYTERANGE="(\d+@\d+)"/.exec(line);
       if (!m) throw new Error("piece playlist: the init section has no byte range (was single_file used?)");
@@ -37,7 +34,7 @@ export function parsePiecePlaylist(m3u8: string): PiecePlaylist {
 
 export const playlistDurationMs = (p: PiecePlaylist) => Math.round(p.fragments.reduce((s, f) => s + f.duration, 0) * 1000);
 
-/** One VOD playlist for the whole recording. `uri` gives the URL the player fetches a piece's file from. */
+/** One VOD playlist for the whole recording. `uri` gives the URL of a piece's file. */
 export function buildPlaylist(pieces: { id: string; playlist: PiecePlaylist }[], uri: (id: string) => string): string {
   const longest = Math.max(1, ...pieces.flatMap((p) => p.playlist.fragments.map((f) => f.duration)));
   const out = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-PLAYLIST-TYPE:VOD", `#EXT-X-TARGETDURATION:${Math.ceil(longest)}`, "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-INDEPENDENT-SEGMENTS"];
@@ -55,23 +52,26 @@ export function buildPlaylist(pieces: { id: string; playlist: PiecePlaylist }[],
   return out.join("\n");
 }
 
+const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+
+function vttStamp(s: number): string {
+  const ms = Math.max(0, Math.round(s * 1000));
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  const sec = Math.floor((ms % 60_000) / 1000);
+  return `${pad(h)}:${pad(m)}:${pad(sec)}.${pad(ms % 1000, 3)}`;
+}
+
+const vttText = (s: string) => s.replace(/-->/g, "→").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\s*\n\s*/g, " ").trim();
+
 /** WebVTT captions on the playlist's timeline, one cue per turn, from that turn's start to the next one's. */
 export function buildCaptions(turns: { start: number | null; speaker: string; text: string }[], totalS: number): string {
-  const stamp = (s: number) => {
-    const ms = Math.max(0, Math.round(s * 1000));
-    const h = Math.floor(ms / 3_600_000);
-    const m = Math.floor((ms % 3_600_000) / 60_000);
-    const sec = Math.floor((ms % 60_000) / 1000);
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
-  };
-  // A cue's text must not contain "-->" or a blank line; "<" and "&" would be read as markup.
-  const clean = (s: string) => s.replace(/-->/g, "→").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\s*\n\s*/g, " ").trim();
   const timed = turns.filter((t): t is { start: number; speaker: string; text: string } => t.start != null);
   const out = ["WEBVTT", ""];
   timed.forEach((t, i) => {
     const end = Math.min(totalS, i + 1 < timed.length ? timed[i + 1]!.start : totalS);
     if (end <= t.start) return;
-    out.push(`${stamp(t.start)} --> ${stamp(end)}`, `${clean(t.speaker)}: ${clean(t.text)}`, "");
+    out.push(`${vttStamp(t.start)} --> ${vttStamp(end)}`, `${vttText(t.speaker)}: ${vttText(t.text)}`, "");
   });
   return out.join("\n");
 }

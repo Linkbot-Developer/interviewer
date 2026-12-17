@@ -18,7 +18,7 @@ const walk = (d: string): string[] =>
   });
 
 /** Where AI numbers legitimately come from. */
-const PRODUCERS = ["src/lib/review/", "src/lib/comparison.ts", "src/lib/report/", "src/lib/ats.ts", "src/lib/db/schema.ts", "src/lib/retention.ts"];
+const PRODUCERS = ["src/lib/review/", "src/lib/comparison.ts", "src/lib/report/", "src/lib/db/schema.ts", "src/lib/db/tables/", "src/lib/retention.ts"];
 /** Routes that select reports directly but gate what they emit through getReviewView. */
 const GATED = ["src/app/api/candidates/[id]/export/", "src/app/dashboard/review/actions.ts" /* reads competency ids only */];
 const LOADER_IMPORT = /from "@\/lib\/(review\/|comparison")/;

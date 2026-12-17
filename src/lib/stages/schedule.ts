@@ -6,7 +6,7 @@ import { cancelInvitations } from "@/lib/meetings/calendar";
 import { recomputeRetention } from "@/lib/retention";
 import { applicationActive, cancelSession, TOKEN_GRACE_MS, voidedLink } from "./links";
 import { transition } from "./machine";
-import { contextFor } from "./decide";
+import { contextFor } from "./decision-context";
 import type { StageResult } from "./types";
 
 // Recruiter scheduling events: reschedule and cancel one stage. Both run the machine first, then write with a conditional
@@ -35,7 +35,6 @@ export async function rescheduleStageRow(db: Db, candidateId: string, openAt: nu
   const { state, ctx } = contextFor(loaded, {});
   const result = transition(state, "recruiter_reschedule", { ...ctx, windowOpenNow: openAt <= now.getTime() && closeAt > now.getTime() });
   if ("refused" in result) return { ok: false, error: "That stage cannot be rescheduled now." };
-  // The previous stage's window must end before this one starts (ordered windows across the application).
   if (row.applicationId) {
     for (const o of loaded.live) {
       if (o.id === row.id) continue;
@@ -50,15 +49,11 @@ export async function rescheduleStageRow(db: Db, candidateId: string, openAt: nu
       closeAt: new Date(closeAt),
       missedAt: null,
       tokenExpiresAt: sql`MAX(${candidates.tokenExpiresAt}, ${closeAt + TOKEN_GRACE_MS})`,
-      // The old link (and the calendar invitation that carried it) belong to the old time: the link dies now and the stage
-      // goes back to "unsent". The token is stored hashed, so a new invitation cannot be rebuilt: the recruiter re-sends with
-      // sendNextLink, which issues a fresh link and creates the one new event.
       ...voidedLink(),
     })
     .where(and(eq(candidates.id, row.id), eq(candidates.status, "invited"), isNull(candidates.cancelledAt), isNull(candidates.deletedAt), row.applicationId ? applicationActive : undefined))
     .returning({ id: candidates.id });
   if (updated.length === 0) return { ok: false, error: "This stage changed while you were looking at it. Reload and try again." };
-  // The calendar invitation names the old time: withdraw it. The new one is created by sendNextLink({ via: "calendar" }).
   await cancelInvitations(db, row.id, actor, { realId: true }).catch(() => undefined);
   if (row.applicationId) await recomputeRetention(db, row.applicationId, now).catch(() => undefined);
   await audit(db, { actor, action: "invite_adjusted", candidateId: row.id, jobId: row.jobId, detail: `stage ${row.stageIndex + 1} window moved` }).catch(() => undefined);

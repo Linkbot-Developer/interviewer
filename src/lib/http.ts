@@ -1,3 +1,5 @@
+import { clamp } from "./clamp";
+
 export class PayloadTooLarge extends Error {}
 
 /** Reads a request body, refusing anything longer than `maxBytes` without buffering it all first. */
@@ -37,18 +39,14 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
 }
 
 /**
- * The client address as seen by the nearest trusted proxy. X-Forwarded-For is a
- * list the client can prepend to, so only the entry added by our own proxy is
- * used. TRUSTED_PROXY_HOPS says how many proxies we run in front: 0 (default)
- * ignores the header, 1 takes the last entry, 2 the one before it, and so on.
+ * The client address added by the nearest trusted proxy, or "direct". TRUSTED_PROXY_HOPS (0 to 5; default 1
+ * on Vercel, else 0) is the number of proxies in front: 0 ignores X-Forwarded-For, 1 takes its last entry,
+ * 2 the one before it, and so on.
  */
 export function clientIp(headers: Headers): string {
-  // Unset on Vercel means one hop: Vercel replaces X-Forwarded-For with the real client address. Without this every visitor
-  // shares the "direct" bucket and one flood could lock everyone out of withdrawing or signing in. An explicit value wins.
   const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
   const fallback = process.env.VERCEL === "1" ? 1 : 0;
-  const hops = raw ? Math.max(0, Math.min(5, Math.floor(Number(raw)) || 0)) : fallback;
-  // With no trusted proxy the header is whatever the client typed, so it is ignored.
+  const hops = raw ? clamp(Math.floor(Number(raw)) || 0, 0, 5) : fallback;
   if (hops === 0) return "direct";
   const list = (headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   return list[list.length - hops] ?? "direct";

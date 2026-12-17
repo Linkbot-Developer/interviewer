@@ -38,7 +38,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     candidate.decision ?? "",
     candidate.decisionBy ?? "",
     candidate.decisionAt?.toISOString() ?? "",
-    !hasReport ? (candidate.reportStatus === "failed" ? "scoring failed" : "no scorecard yet") : heuristic ? "DEMO HEURISTIC, not an AI assessment" : (source ?? ""),
+    !hasReport ? (candidate.reportStatus === "failed" ? "generation failed" : candidate.reportStatus === "pending" ? "being generated" : "not generated") : heuristic ? "DEMO HEURISTIC, not an AI assessment" : (source ?? ""),
     report ? BAND_LABELS[report.band].label : "",
     report?.weightedScore ?? "",
     ...columns.flatMap((col) => {

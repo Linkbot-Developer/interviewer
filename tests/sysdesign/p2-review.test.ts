@@ -221,8 +221,8 @@ describe("assessmentView: Rate first opens the AI's assessment once the viewer h
     await setReviewerScore(c.id, compIds[0]!, fd({ score: "3" })); // before any view
     const t1 = new Date("2026-12-14T10:00:00Z");
     const t2 = new Date("2026-12-14T11:00:00Z");
-    await getReviewView(db, c.id, viewerA(), t1);
-    await getReviewView(db, c.id, viewerA(), t2);
+    await getReviewView(db, c.id, viewerA(), { now: t1 });
+    await getReviewView(db, c.id, viewerA(), { now: t2 });
     const views = await db.select().from(aiViews).where(eq(aiViews.candidateId, c.id));
     expect(views).toHaveLength(1);
     expect(views[0]!.firstAt.getTime()).toBe(t1.getTime());
@@ -234,8 +234,8 @@ describe("assessmentView: Rate first opens the AI's assessment once the viewer h
 
   it("another viewer's first view is recorded separately", async () => {
     const c = await completed("jobA");
-    await getReviewView(db, c.id, viewerA(), t0);
-    await getReviewView(db, c.id, viewerB(), t0);
+    await getReviewView(db, c.id, viewerA(), { now: t0 });
+    await getReviewView(db, c.id, viewerB(), { now: t0 });
     expect(await db.select().from(aiViews).where(eq(aiViews.candidateId, c.id))).toHaveLength(2);
   });
 });

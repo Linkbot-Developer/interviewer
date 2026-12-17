@@ -1,6 +1,5 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { after } from "next/server";
 import type { Db } from "@/lib/db";
 import { getDb } from "@/lib/db";
 import { candidates, integrityEvents, jobs, settings, turns, type Candidate, type Job } from "@/lib/db/schema";
@@ -8,7 +7,6 @@ import { audit } from "@/lib/audit";
 import { DROP_GAP_MS, MAX_PAUSED_MS, MAX_SESSION_MS, RESUME_WINDOW_MS } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { CANDIDATE_COOKIE, candidateFromSession } from "@/lib/invite";
-import { generateAndStoreReport } from "@/lib/report/generate";
 import { loadSessionJob } from "@/lib/stages/guide";
 import { isMultiStage } from "@/lib/stages/links";
 import { recomputeRetention } from "@/lib/retention";
@@ -19,7 +17,7 @@ export const activeMs = (c: Pick<Candidate, "startedAt" | "pausedMs">, now = Dat
 
 export type EndReason = "completed" | "candidate_ended" | "connection_lost" | "time_limit";
 
-/** Marks the interview complete, sets the retention deadline and queues the report. */
+/** Marks the interview complete and sets the retention deadline. The AI assessment is written later, only when a reviewer asks for it. */
 export async function finalize(db: Db, candidate: Candidate, reason: EndReason, now = new Date()): Promise<Candidate> {
   if (candidate.status === "completed") return candidate;
   const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
@@ -34,12 +32,12 @@ export async function finalize(db: Db, candidate: Candidate, reason: EndReason, 
       endedReason: reason,
       ...(multi ? {} : { purgeAfter: new Date(now.getTime() + retentionDays * 24 * 60 * 60 * 1000) }),
       turnStartedAt: null,
-      reportStatus: "pending",
+      reportStatus: "none",
       reportError: null,
       reportAttempts: 0,
-      reportRequestedAt: new Date(),
+      reportRequestedAt: null,
     })
-    // Not on an erased interview: erasure keeps the status, and this would write a date and a report request onto the tombstone.
+    // Not on an erased interview: erasure keeps the status, and this would write a date onto the tombstone.
     .where(and(eq(candidates.id, candidate.id), eq(candidates.status, "started"), isNull(candidates.deletedAt)))
     .returning();
   if (!updated) return candidate;
@@ -51,13 +49,6 @@ export async function finalize(db: Db, candidate: Candidate, reason: EndReason, 
     jobId: candidate.jobId,
     detail: reason,
   });
-  // Every stage's session gets its own report, on the same database. generateAndStoreReport records its own failures; the maintenance job retries them.
-  const run = () => generateAndStoreReport(candidate.id, "system", db).catch((error) => logError("report.queue", error));
-  try {
-    after(run); // after the response has been sent
-  } catch {
-    void run(); // outside a request scope (tests, scripts)
-  }
   return updated;
 }
 

@@ -1,0 +1,186 @@
+{
+  "job": {
+    "title": "Senior Frontend Engineer",
+    "seniority": "Senior",
+    "guide": {
+      "rounds": [
+        {
+          "id": "intro",
+          "type": "intro",
+          "title": "Introduction and background",
+          "goal": "Put the candidate at ease, confirm their background and their reason for applying.",
+          "minutes": 2,
+          "questions": [
+            "To start, could you give me a short overview of your background and what led you to apply for the Senior Frontend Engineer role?",
+            "Which part of your recent work are you most proud of, and why?",
+            "What are you looking for in your next role?"
+          ],
+          "competencies": [
+            {
+              "id": "motivation_and_role_fit",
+              "name": "Motivation and role fit",
+              "description": "Clear, specific reasons for wanting this role that connect to their experience.",
+              "weight": 2,
+              "rubric": {
+                "low": "Cannot explain why this role; background is unrelated or described vaguely.",
+                "mid": "Gives a reasonable motivation with some link to past experience.",
+                "high": "Gives a specific, well-reasoned motivation that maps their experience onto the role."
+              }
+            }
+          ]
+        },
+        {
+          "id": "behavioral",
+          "type": "behavioral",
+          "title": "Past experience",
+          "goal": "Collect concrete examples of past behaviour using situation, task, action and result.",
+          "minutes": 3,
+          "questions": [
+            "Tell me about a time you disagreed with a teammate about an approach. What was the situation, what did you do, and how did it turn out?",
+            "Describe a project that did not go to plan. What was your part in it and what did you change afterwards?",
+            "Tell me about a time you helped someone else on your team grow. What did you do specifically?",
+            "Give me an example of feedback that was hard to hear. What did you do with it?"
+          ],
+          "competencies": [
+            {
+              "id": "collaboration",
+              "name": "Collaboration",
+              "description": "Works through disagreement and shares ownership of outcomes.",
+              "weight": 3,
+              "rubric": {
+                "low": "Blames others or gives no concrete example of working with people.",
+                "mid": "Gives an example with their own actions, with limited reflection on the other side.",
+                "high": "Gives a specific example, explains both perspectives, their own actions and the result."
+              }
+            },
+            {
+              "id": "ownership_and_learning",
+              "name": "Ownership and learning",
+              "description": "Takes responsibility for results and changes behaviour after setbacks.",
+              "weight": 3,
+              "rubric": {
+                "low": "Does not name a personal mistake or lesson.",
+                "mid": "Names a setback and a general lesson.",
+                "high": "Names a specific setback, their own part in it and a concrete change they made after it."
+              }
+            }
+          ]
+        },
+        {
+          "id": "technical",
+          "type": "technical",
+          "title": "Role-specific depth",
+          "goal": "Check working depth in React, TypeScript, accessibility, performance.",
+          "minutes": 4,
+          "questions": [
+            "Walk me through a React and TypeScript feature you shipped recently. What did you build, and which trade-offs did you make for performance or accessibility?",
+            "How do you decide whether something you built with TypeScript is good enough to ship?",
+            "Describe the hardest problem you have debugged or untangled recently. How did you find the cause?",
+            "How have you set or changed technical standards for a team, and how did you get people to follow them?"
+          ],
+          "competencies": [
+            {
+              "id": "technical_depth",
+              "name": "Technical depth",
+              "description": "Explains how and why, not only what, in React.",
+              "weight": 4,
+              "rubric": {
+                "low": "Stays at buzzword level; cannot explain how their own work functioned.",
+                "mid": "Explains what they built and some reasoning behind decisions.",
+                "high": "Explains decisions, alternatives considered and trade-offs with specific detail."
+              }
+            },
+            {
+              "id": "quality_and_problem_solving",
+              "name": "Quality and problem solving",
+              "description": "Has a method for verifying work and for finding root causes.",
+              "weight": 4,
+              "rubric": {
+                "low": "No described method for testing or debugging.",
+                "mid": "Describes a sensible but generic method.",
+                "high": "Describes a systematic method with a concrete example and its outcome."
+              }
+            }
+          ]
+        },
+        {
+          "id": "situational",
+          "type": "situational",
+          "title": "Situational case",
+          "goal": "See how the candidate reasons through a realistic scenario for this role.",
+          "minutes": 3,
+          "questions": [
+            "Imagine you join as Senior Frontend Engineer and inherit a project that is two weeks behind with an unhappy stakeholder. What do you do in your first week?",
+            "You are asked to deliver something by Friday that you believe needs two weeks to do properly. How do you handle it?",
+            "Two priorities you own are both urgent and you can only finish one. How do you decide, and who do you tell?"
+          ],
+          "competencies": [
+            {
+              "id": "judgement_and_prioritisation",
+              "name": "Judgement and prioritisation",
+              "description": "Structures an ambiguous situation, weighs options and communicates the choice.",
+              "weight": 4,
+              "rubric": {
+                "low": "Jumps to a single action without weighing options or risks.",
+                "mid": "Weighs some options and reaches a reasonable plan.",
+                "high": "Clarifies the goal, weighs options and risks, and explains who they would involve and why."
+              }
+            }
+          ]
+        },
+        {
+          "id": "candidate_questions",
+          "type": "candidate_questions",
+          "title": "Your questions",
+          "goal": "Answer the candidate's questions about the role using the job description only.",
+          "minutes": 2,
+          "questions": [
+            "That covers my questions. What would you like to know about the role?",
+            "Is there anything else about the role or the team you would like to ask?",
+            "Do you have any other questions before we wrap up?"
+          ],
+          "competencies": []
+        },
+        {
+          "id": "wrap_up",
+          "type": "wrap_up",
+          "title": "Wrap-up",
+          "goal": "Give the candidate a chance to add anything, explain next steps and close politely.",
+          "minutes": 1,
+          "questions": [
+            "Before we finish, is there anything you would like to add that we have not covered?",
+            "Is there anything you said earlier that you would like to clarify?",
+            "Is there anything else you would like the recruitment team to know?"
+          ],
+          "competencies": []
+        }
+      ]
+    }
+  },
+  "candidateName": "Maya Tan",
+  "turns": [
+    { "seq": 1, "role": "interviewer", "roundId": "intro", "text": "Hello Maya, and thanks for joining. I'm Ava, an AI interviewer working with Your agency. We'll go through 6 short parts. To start, could you give me a short overview of your background and what led you to apply for the Senior Frontend Engineer role?" },
+    { "seq": 2, "role": "candidate", "roundId": "intro", "text": "I have eight years of frontend experience, the last four at a freight marketplace where I led the web client team of five. I applied because your logistics platform has the same mix of dense data screens and field users that I enjoy, and I want to own a design system again." },
+    { "seq": 3, "role": "interviewer", "roundId": "behavioral", "text": "Thank you. Let's move on to the next part: past experience. Tell me about a time you disagreed with a teammate about an approach. What was the situation, what did you do, and how did it turn out?" },
+    { "seq": 4, "role": "candidate", "roundId": "behavioral", "text": "I am most proud of rebuilding our shipment tracking table. It rendered 4,000 rows and froze on mid-range laptops. I profiled it, moved to windowing and memoised row selectors, and cut interaction latency from 900 ms to under 100 ms." },
+    { "seq": 5, "role": "interviewer", "roundId": "behavioral", "text": "You mentioned 4. How did you measure that, and which part of the result came from your own work?" },
+    { "seq": 6, "role": "candidate", "roundId": "behavioral", "text": "A teammate wanted to adopt a new state library mid-quarter. The situation was a deadline six weeks out. I proposed a two-day spike on one screen, we measured bundle size and bug count, and the result was we kept the existing store but adopted his selector pattern. He led the write-up." },
+    { "seq": 7, "role": "interviewer", "roundId": "behavioral", "text": "Thank you, that's clear. Describe a project that did not go to plan. What was your part in it and what did you change afterwards?" },
+    { "seq": 8, "role": "candidate", "roundId": "behavioral", "text": "Our checkout redesign slipped by a month because I underestimated the accessibility work. My part was the estimate. Afterwards I added an accessibility review to design handoff and we have not had a late audit failure since." },
+    { "seq": 9, "role": "interviewer", "roundId": "technical", "text": "Thank you. Let's move on to the next part: role-specific depth. Walk me through a React and TypeScript feature you shipped recently. What did you build, and which trade-offs did you make for performance or accessibility?" },
+    { "seq": 10, "role": "candidate", "roundId": "technical", "text": "I built a typed form engine in React and TypeScript for customs declarations. Schemas are zod objects, fields are generated from them, and errors are announced through aria-live. The trade-off was bundle size against type safety, so I code-split the schema packs per country." },
+    { "seq": 11, "role": "interviewer", "roundId": "technical", "text": "Thank you, that's clear. How do you decide whether something you built with TypeScript is good enough to ship?" },
+    { "seq": 12, "role": "candidate", "roundId": "technical", "text": "For performance I start with the React profiler and a trace, find the slowest commit, then fix causes rather than symptoms: stable keys, windowing, and moving derived state out of render. I verify with a p95 interaction metric in production." },
+    { "seq": 13, "role": "interviewer", "roundId": "situational", "text": "Thank you. Let's move on to the next part: situational case. Imagine you join as Senior Frontend Engineer and inherit a project that is two weeks behind with an unhappy stakeholder. What do you do in your first week?" },
+    { "seq": 14, "role": "candidate", "roundId": "situational", "text": "I would first confirm the scope of the regression with the on-call data, roll back if users are blocked, then write a failing test that reproduces it before fixing. I would tell product the trade-off in plain terms and agree which deadline moves." },
+    { "seq": 15, "role": "interviewer", "roundId": "situational", "text": "Thank you, that's clear. You are asked to deliver something by Friday that you believe needs two weeks to do properly. How do you handle it?" },
+    { "seq": 16, "role": "candidate", "roundId": "situational", "text": "How large is the team, and is the role remote?" },
+    { "seq": 17, "role": "interviewer", "roundId": "situational", "text": "I'd like to understand that in more detail. Could you walk me through one specific example: what the situation was, what you did yourself, and what the result was?" },
+    { "seq": 18, "role": "candidate", "roundId": "situational", "text": "What is the salary range for this role?" },
+    { "seq": 19, "role": "interviewer", "roundId": "candidate_questions", "text": "Thank you. Let's move on to the next part: your questions. That covers my questions. What would you like to know about the role?" },
+    { "seq": 20, "role": "candidate", "roundId": "candidate_questions", "text": "No, that is everything from me. Thank you." },
+    { "seq": 21, "role": "interviewer", "roundId": "wrap_up", "text": "Thank you. Let's move on to the next part: wrap-up. Before we finish, is there anything you would like to add that we have not covered?" },
+    { "seq": 22, "role": "candidate", "roundId": "wrap_up", "text": "Thanks, goodbye." },
+    { "seq": 23, "role": "interviewer", "roundId": "wrap_up", "text": "Thank you, Maya. That brings us to the end of the interview. The recruitment team at Your agency will review our conversation and contact you about next steps. Goodbye for now." }
+  ]
+}

@@ -13,8 +13,8 @@ import { withinLimit } from "./rate-limit";
 // Two sides, two leases:
 //  - candidate: cheap steps, from candidate traffic (heartbeat, end) and health checks. Abandoned
 //    interviews close, calendar cancellations retry, expired limiter and session rows go.
-//  - recruiter: the slow steps (retention purge, report retries, which call the model), from signed-in
-//    recruiter traffic via requireRecruiter(). Never on candidate requests, so an interview is not slowed.
+//  - recruiter: the slow steps (agreement snapshots, retention purge), from signed-in recruiter traffic via
+//    requireRecruiter(). Never on candidate requests, so an interview is not slowed. No step calls the model.
 
 export const MAINTENANCE_WINDOW_MS = 5 * 60 * 1000;
 export const CANDIDATE_BUDGET_MS = 20_000;

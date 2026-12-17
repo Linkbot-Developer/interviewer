@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { asc, desc, eq } from "drizzle-orm";
 import type { ReactNode } from "react";
-import { AssessmentPanel } from "@/components/review/assessment";
+import { AssessmentPanel, type ReportState } from "@/components/review/assessment";
 import { deleteCandidate, saveNote, setMeetingRef, trySetReviewerScore } from "@/app/dashboard/actions";
 import { trySaveSecondRating } from "@/app/dashboard/review/actions";
 import { TranscriptImport } from "@/components/meetings";
@@ -37,7 +37,8 @@ import { formatClock, formatDate, formatDay } from "@/lib/format";
 import { inviteStatus } from "@/lib/invite";
 import { MEETING_LABELS } from "@/lib/meetings/import";
 import { TRANSCRIPT_SOURCES } from "@/lib/meetings/transcripts";
-import { REPORT_ERRORS } from "@/lib/report/generate";
+import { llmBackend } from "@/lib/env";
+import { REPORT_CLAIM_MS, REPORT_ERRORS } from "@/lib/report/generate";
 import { deliveryMetrics } from "@/lib/report/metrics";
 import { REPORT_HEADER } from "@/lib/report/schema";
 import { getReviewView } from "@/lib/review/view";
@@ -46,6 +47,8 @@ import { getApplicationView } from "@/lib/stages/api";
 import { loadStageReview } from "@/lib/stages/rollup";
 
 export const metadata = { title: "Candidate review" };
+// "Show AI assessment" may write the assessment inside its server action: one model call, cut at 120 s and retried once.
+export const maxDuration = 300;
 
 const ENDED = {
   completed: "The interview ran to its end.",
@@ -66,9 +69,11 @@ const Title = ({ id, children }: { id: string; children: ReactNode }) => <span i
 
 type PageNote = { key: string; tier: "info" | "attention" | "problem"; title?: string; role?: "status" | "alert"; body: string };
 
-export default async function ReviewPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ noted?: string; stage?: string }> }) {
+export default async function ReviewPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ noted?: string; stage?: string; ai?: string }> }) {
   const sp = await searchParams;
   const notedAt = Number(sp.noted) || 0;
+  // The AI assessment is closed unless the reviewer opened it. Closed, nothing the AI wrote is loaded and no AI view is recorded.
+  const aiOpen = sp.ai === "1";
   const who = await requireRecruiter();
   const { id } = await params;
   const db = await getDb();
@@ -107,7 +112,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
     db.select().from(integrityEvents).where(eq(integrityEvents.candidateId, id)).orderBy(asc(integrityEvents.tMs)),
     db.select().from(auditLog).where(eq(auditLog.candidateId, id)).orderBy(desc(auditLog.createdAt)).limit(25),
     // The only way this page gets AI numbers: the loader decides what this person may see.
-    getReviewView(db, id, viewer),
+    getReviewView(db, id, viewer, { withAi: aiOpen }),
     db.select({ agencyName: settings.agencyName, transcriptProviders: settings.transcriptProviders, calendarProvider: settings.calendarProvider }).from(settings).where(eq(settings.id, 1)),
     nextToReview(id),
   ]);
@@ -138,42 +143,44 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const fallbackTurns = candidate.state?.fallbackTurns ?? 0;
   const interviewerTurns = history.filter((t) => t.role === "interviewer").length;
   const canReopen = !meeting && candidate.status !== "invited" && !candidate.state?.done && candidate.endedReason !== "completed" && !candidate.decision;
-  const reportFailed = candidate.reportStatus === "failed";
+  // A claim older than REPORT_CLAIM_MS belongs to a run that died: the next request takes it over, so it reads as not generated.
+  const claimLive = candidate.reportStatus === "pending" && candidate.reportRequestedAt !== null && Date.now() - candidate.reportRequestedAt.getTime() < REPORT_CLAIM_MS;
+  const report: ReportState =
+    candidate.reportStatus === "failed"
+      ? { state: "failed", reason: REPORT_ERRORS[candidate.reportError ?? "failed"] ?? REPORT_ERRORS.failed }
+      : claimLive
+        ? { state: "pending" }
+        : view.hasReport
+          ? { state: "ready" }
+          : { state: "none" };
   const meetingEnabled = Boolean(candidate.meetingProvider && (cfg?.transcriptProviders ?? []).includes(candidate.meetingProvider));
   // A blind second rating: this person sees neither the first rating, the decision, the note nor the activity.
   // Deliberately narrower than view.quotesWithheld: that stays true after this person has saved their second rating (so the quotes stay out),
   // while `blind` is only true while a second rating can still be given.
   const blind = view.canSecondRate;
+  // On screen only when opened, allowed for this viewer and stored. The quotes are the AI's too: they come and go with it.
+  const aiShown = aiOpen && !blind && view.aiVisible && view.overall !== undefined;
   const myScore = new Map(view.myRatings.map((r) => [r.competencyId, r.score]));
   const scoreAction = (competencyId: string) => (blind ? trySaveSecondRating.bind(null, id, competencyId) : trySetReviewerScore.bind(null, id, competencyId));
   const byId = new Map(view.competencies.map((c) => [c.id, c]));
   const names = new Map(competencies.map((c) => [c.id, c.name]));
-  const evidence = view.competencies.flatMap((c) => c.quotes.filter((q) => q.verified && q.turnSeq !== null).map((q) => ({ seq: q.turnSeq!, quote: q.quote })));
-  const delivery = view.hasReport && !meeting ? deliveryMetrics(history.filter((t) => t.role === "candidate")) : null;
+  const evidence = aiShown ? view.competencies.flatMap((c) => c.quotes.filter((q) => q.verified && q.turnSeq !== null).map((q) => ({ seq: q.turnSeq!, quote: q.quote }))) : [];
+  const delivery = completed && !meeting ? deliveryMetrics(history.filter((t) => t.role === "candidate")) : null;
   const skipped = candidate.state?.skipped ?? [];
   // A recorded interview: the player takes the side column, beside the transcript. A blind second rater gets sound and captions only.
   const recorded = !meeting && candidate.recording === "on";
   const recording = recorded ? await recordingView(db, id, blind) : null;
-  const transcriptView = (
-    <Transcript
-      interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
-      candidateName={candidate.name}
-      lang={job.language}
-      defaultSource={candidate.mode === "text" ? "text" : "voice"}
-      evidence={evidence}
-      lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
-    />
-  );
 
   // One note at a time, the most important first; the rest are listed under Details instead of stacking up.
   // The assessment's own states (being prepared, failed, demo scoring) are shown inside the assessment, where its action is.
   const notes: PageNote[] = [];
   if (blind) notes.push({ key: "blind", tier: "info", title: "Second rating.", body: "You are giving an independent second rating. You do not see the first rating, the decision, the note, the AI's assessment or the AI's quotes. Read the transcript below and rate from what the candidate said." });
-  if (candidate.status === "started") notes.push({ key: "started", tier: "info", role: "status", body: "This interview is still in progress. The assessment appears after it finishes." });
+  if (candidate.status === "started") notes.push({ key: "started", tier: "info", role: "status", body: "This interview is still in progress. You can score it after it finishes." });
   if (candidate.status === "invited" && candidate.reopenedCount > 0)
-    notes.push({ key: "reopened", tier: "info", body: "This interview was reopened. The candidate can continue from where they stopped with the new link; the assessment is prepared when they finish." });
+    notes.push({ key: "reopened", tier: "info", body: "This interview was reopened. The candidate can continue from where they stopped with the new link; you can score it again when they finish." });
   if (completed && candidate.endedReason && candidate.endedReason !== "completed") notes.push({ key: "ended", tier: "info", body: ENDED[candidate.endedReason as keyof typeof ENDED] });
-  if (fallbackTurns > 0 && view.hasReport && !view.heuristic)
+  // Without a model every turn is scripted (demo mode), so the count says nothing there.
+  if (completed && fallbackTurns > 0 && llmBackend() !== "none")
     notes.push({
       key: "fallback",
       tier: "attention",
@@ -191,22 +198,23 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   if (here?.state === "missed") notes.push({ key: "missed", tier: "attention", body: "The candidate did not open this stage's link before it closed. You can reschedule it from the pipeline." });
   const [topNote, ...otherNotes] = notes;
 
-  // One assessment: the AI's overall view, then each competency once with the AI's score beside the reviewer's own.
-  // The loader decides what of the AI's assessment this person may see (view.aiVisible); a row carries `ai` only then.
+  // One assessment: each competency once with the reviewer's own score, and the AI's assessment, closed until opened.
+  // The loader decides what of the AI's assessment this person may see (view.aiVisible); a row carries `ai` only while it is shown.
   const assessment = completed && (
     <AssessmentPanel
       candidateId={id}
       view={view}
       blind={blind}
-      report={reportFailed ? { state: "failed", reason: REPORT_ERRORS[candidate.reportError ?? "failed"] ?? REPORT_ERRORS.failed } : view.hasReport ? { state: "ready" } : { state: "pending" }}
+      open={aiShown}
+      report={report}
       rows={competencies.map((c) => {
-        const v = byId.get(c.id);
+        const v = aiShown ? byId.get(c.id) : undefined;
         return {
           id: c.id,
           name: c.name,
           weight: c.weight,
           roundTitle: c.roundTitle,
-          quotesWithheld: view.quotesWithheld,
+          quotesWithheld: view.quotesWithheld || !aiShown,
           quotes: (v?.quotes ?? []).map((q) => {
             const turn = q.turnSeq !== null ? turnBySeq.get(q.turnSeq) : undefined;
             return { text: q.quote, verified: q.verified && Boolean(turn), turnSeq: q.turnSeq, round: turn ? roundTitle.get(turn.roundId) ?? "Interview" : "Interview", time: turn ? formatClock(turn.tMs) : "" };
@@ -217,6 +225,161 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         };
       })}
     />
+  );
+
+  // The stages, signals, notes, activity and details: beside the transcript, or under the assessment beside a recording.
+  const secondary = (
+    <>
+    {here && (earlier.length > 0 || later.length > 0) && (
+      <Sheet>
+        {earlier.length > 0 && (
+          <Disclosure summary={<span id="earlier-stages">Earlier stages</span>} meta={String(earlier.length)}>
+            <ul className="ui-divide">
+              {earlier.map((st) => (
+                <li key={st.n} className="py-3">
+                  <p className="text-callout">Stage {st.n}: {st.title} <span className="text-caption text-ink-3">· {st.kind === "meeting" ? "Meeting" : "AI interview"}</span></p>
+                  {st.decision !== undefined ? (
+                    <p className="text-body text-ink-2">
+                      {STAGE_DECISION_WORD[st.decision]}.{" "}
+                      <a className="underline underline-offset-2 hover:text-ink" href={`/dashboard/candidates/${st.candidateId}`}>Open Stage {st.n}</a>
+                    </p>
+                  ) : (
+                    <p className="text-body text-ink-2">
+                      Decision and ratings show after you rate this stage.
+                      <span className="text-caption block text-ink-3">This keeps Stage {st.n} from colouring your scores for Stage {here.n}.</span>
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        )}
+        {later.length > 0 && (
+          <ul className="text-body space-y-2 py-3 text-ink-2">
+            {later.map((st) => (
+              <li key={st.n}>
+                Stage {st.n}: {st.title} · {st.state === "cancelled" || app!.status === "rejected" ? "will not happen" : st.n === here.n + 1 && here.decision === "proceed" ? "advanced to" : nothingYet ? `not unlocked. It opens after Stage ${here.n} is finished and you advance ${candidate.name}.` : `not unlocked. It unlocks when you advance ${candidate.name}.`}
+                {st.n === here.n + 1 && here.decision === "proceed" && st.linkState === "unsent" && st.candidateId && nextForSheet && (
+                  <> <SendLinkButton name={candidate.name} next={nextForSheet} canInvite={canInvite} /></>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Sheet>
+    )}
+
+    <Sheet>
+      {!meeting && !nothingYet && <IntegritySignals flags={flags} />}
+      {delivery && <DeliveryMetricsSection metrics={delivery} />}
+      {skipped.length > 0 && (
+        <Disclosure summary={<Title id="not-asked">Questions not asked</Title>} meta={String(skipped.length)}>
+          <ul className="text-body space-y-3">
+            {skipped.map((s, i) => (
+              <li key={i}>
+                <span className="font-medium">{s.question}</span>
+                {s.mustAsk && <span className="text-caption ml-2 text-ink-2">Must-ask</span>}
+                <span className="text-caption block text-ink-2">{SKIP_WHY[s.reason as keyof typeof SKIP_WHY] ?? SKIP_WHY_FALLBACK} {roundTitle.get(s.roundId) ?? ""}</span>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+      {!blind && !nothingYet && (
+        <Disclosure summary={<Title id="note-title">Notes</Title>} meta={candidate.note ? "Saved" : undefined} defaultOpen={notedAt > 0}>
+          <form action={saveNote.bind(null, id)} className="space-y-3">
+            <Field as="textarea" id="note" name="note" label="Note" rows={5} maxLength={5000} defaultValue={candidate.note ?? ""} help="Your reasoning, follow-ups, things to check." />
+            <Button>Save note</Button>
+            {notedAt > 0 && (
+              <FocusNotice key={notedAt} className="text-body font-medium text-ok">
+                Note saved at <LocalTime ms={notedAt} />.
+              </FocusNotice>
+            )}
+          </form>
+        </Disclosure>
+      )}
+      {!blind && (
+        <Disclosure summary={<Title id="activity">Activity</Title>} meta={String(trail.length)}>
+          <ul className="text-body space-y-3">
+            {groupActivity(trail).map(({ entry: a, count }) => {
+              const target = a.action === "reviewer_score_set" || a.action === "second_rating_saved" ? names.get(competencyOf(a.detail) ?? "") : undefined;
+              const detail = auditDetail(a.action, a.detail);
+              return (
+                <li key={a.id}>
+                  <span className="font-medium">{auditLabel(a.action)}{target ? `: ${target}` : ""}</span>
+                  {count > 1 && <span className="num text-ink-2"> ×{count}</span>}
+                  {detail && <span className="text-ink-2"> · {detail}</span>}
+                  <div className="text-caption text-ink-3">{auditActor(a.actor).text} · <span className="num">{formatDate(a.createdAt)}</span></div>
+                </li>
+              );
+            })}
+          </ul>
+        </Disclosure>
+      )}
+      <Disclosure summary={<Title id="details">Details</Title>}>
+        <dl className="text-body grid gap-x-6 gap-y-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+          <dt className="text-ink-3">Interview</dt>
+          <dd>{meeting && candidate.meetingProvider ? `Human-led interview on ${MEETING_LABELS[candidate.meetingProvider]}` : candidate.mode === "text" ? "Text mode" : "Voice mode"}</dd>
+          {!meeting && (
+            <>
+              <dt className="text-ink-3">Rounds answered</dt>
+              <dd className="num">{roundsCovered} of {review.roundCount}</dd>
+            </>
+          )}
+          {candidate.timeFactor > 100 && (
+            <>
+              <dt className="text-ink-3">Adjustments</dt>
+              <dd>
+                {`Extra time ${candidate.timeFactor - 100}%`}
+                <span className="text-caption block text-ink-3">Set when the candidate was invited. They change how the interview runs, not the assessment.</span>
+              </dd>
+            </>
+          )}
+        </dl>
+        {otherNotes.length > 0 && (
+          <ul className="text-body mt-4 space-y-2 text-ink-2">
+            {otherNotes.map((n) => (
+              <li key={n.key}>{n.title ? `${n.title} ` : ""}{n.body}</li>
+            ))}
+          </ul>
+        )}
+      </Disclosure>
+      <Disclosure summary={<Title id="data">Data and deletion</Title>}>
+        <p className="text-body text-ink-2">
+          {candidate.purgeAfter
+            ? `The transcript, scores, flags, notes, personal details and adjustment settings are scheduled for automatic deletion on ${formatDay(candidate.purgeAfter)}. The invite record, the decision and audit entries (under a pseudonym) are kept.`
+            : "No deletion date set yet."}{" "}
+          {/* The approved texts stay as they are; a recorded interview adds one sentence. */}
+          {recorded
+            ? "This interview was recorded (the candidate's camera when they had one, their voice and the interviewer's voice). The recording is deleted with the transcript."
+            : "This tool stores no video or audio."}
+        </p>
+        <p className="mt-3">
+          {/* A plain anchor: the export is a file, not a page to prefetch. */}
+          <a className="ui-btn ui-btn-sm" href={`/api/candidates/${id}/export`} download>Download this candidate&apos;s data</a>
+        </p>
+        <Help>A JSON file with the transcript, assessment, signals and your review, for when a candidate asks for a copy.</Help>
+        {canReopen && (
+          <div className="mt-4">
+            <p className="text-body text-ink-2">Interview cut short by a technical problem? Reopen it and send the candidate a new link. Their answers so far are kept.</p>
+            <div className="mt-2"><ReopenInterview candidateId={id} /></div>
+          </div>
+        )}
+        <form action={deleteCandidate.bind(null, id)} className="mt-4">
+          <ConfirmAction
+            label="Delete candidate data"
+            confirmLabel="Delete transcript, scores and details"
+            question="Delete this candidate's data?"
+            consequence={
+              multi && !view.canSecondRate
+                ? `This deletes the transcripts, scores, flags, notes, personal details and adjustment settings from every stage of this candidate's application. It cancels calendar invitations for the stages. It keeps a record that the invite existed (when it was created, its status and link expiry, and the stage sessions that were created with the status of each), the type of each interview, the decisions and cancellations with their dates and who made them, and audit entries under a pseudonym. It does not keep the stage titles or plan, or the dates and times of the stages. This cannot be undone.${hasMeeting ? ` ${stageMeetingPlatformLine({ agency: cfg?.agencyName || "the agency", days: 0, contact: null })}` : ""}`
+                : `This deletes the transcript, scores, flags, notes, personal details and adjustment settings. It keeps a record that the invite existed (status and dates), the type of interview, the decision and who made it, and audit entries under a pseudonym. This cannot be undone.${recorded ? " The interview recording is deleted with the transcript." : ""}`
+            }
+          />
+        </form>
+      </Disclosure>
+    </Sheet>
+    </>
   );
 
   return (
@@ -331,179 +494,39 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         </Sheet>
       )}
 
-      {/* The side column stays in view while the main column scrolls: the recording when there is one, else the assessment.
-          Below 80rem the two stack, side column first. */}
+      {/* The transcript first, the assessment under it. A recorded interview's player is beside them and stays in view while
+          they scroll; without a recording, the stages, notes and details take that column. Below 80rem it is one column:
+          the player first, the stages, notes and details last. */}
       <RecordingReview recording={recording} lang={job.language}>
-      <div className={recording && !recording.audioOnly ? "ui-main-aside ui-main-aside-media" : "ui-main-aside"}>
-        <div className="ui-sticky min-w-0 min-[80rem]:col-start-2 min-[80rem]:row-start-1">{recording ? <RecordingPlayer /> : assessment}</div>
-        <div className="flex min-w-0 flex-col gap-8 min-[80rem]:col-start-1 min-[80rem]:row-start-1">
-      {recording && assessment}
-
-      {here && (earlier.length > 0 || later.length > 0) && (
-        <Sheet>
-          {earlier.length > 0 && (
-            <Disclosure summary={<span id="earlier-stages">Earlier stages</span>} meta={String(earlier.length)}>
-              <ul className="ui-divide">
-                {earlier.map((st) => (
-                  <li key={st.n} className="py-3">
-                    <p className="text-callout">Stage {st.n}: {st.title} <span className="text-caption text-ink-3">· {st.kind === "meeting" ? "Meeting" : "AI interview"}</span></p>
-                    {st.decision !== undefined ? (
-                      <p className="text-body text-ink-2">
-                        {STAGE_DECISION_WORD[st.decision]}.{" "}
-                        <a className="underline underline-offset-2 hover:text-ink" href={`/dashboard/candidates/${st.candidateId}`}>Open Stage {st.n}</a>
-                      </p>
-                    ) : (
-                      <p className="text-body text-ink-2">
-                        Decision and ratings show after you rate this stage.
-                        <span className="text-caption block text-ink-3">This keeps Stage {st.n} from colouring your scores for Stage {here.n}.</span>
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
-          )}
-          {later.length > 0 && (
-            <ul className="text-body space-y-2 py-3 text-ink-2">
-              {later.map((st) => (
-                <li key={st.n}>
-                  Stage {st.n}: {st.title} · {st.state === "cancelled" || app!.status === "rejected" ? "will not happen" : st.n === here.n + 1 && here.decision === "proceed" ? "advanced to" : nothingYet ? `not unlocked. It opens after Stage ${here.n} is finished and you advance ${candidate.name}.` : `not unlocked. It unlocks when you advance ${candidate.name}.`}
-                  {st.n === here.n + 1 && here.decision === "proceed" && st.linkState === "unsent" && st.candidateId && nextForSheet && (
-                    <> <SendLinkButton name={candidate.name} next={nextForSheet} canInvite={canInvite} /></>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Sheet>
-      )}
-
-      {nothingYet ? null : blind ? (
-      <Sheet labelledBy="transcript">
-        <h2 id="transcript" className="text-title3 mb-3 scroll-mt-4">Transcript</h2>
-        {history.length === 0 ? <p className="text-body text-ink-3">Nothing was said yet.</p> : transcriptView}
-      </Sheet>
-      ) : (
-      <Sheet>
-        {/* Open beside a recording: its times play the recording. */}
-        <Disclosure summary={<Title id="transcript">Transcript</Title>} meta={history.length ? `${history.length} turns` : undefined} defaultOpen={recording !== null}>
-        {history.length === 0 ? <p className="text-body text-ink-3">Nothing was said yet.</p> : transcriptView}
-        </Disclosure>
-      </Sheet>
-      )}
-
-      <Sheet>
-        {!meeting && !nothingYet && <IntegritySignals flags={flags} />}
-        {delivery && !meeting && <DeliveryMetricsSection metrics={delivery} />}
-        {skipped.length > 0 && (
-          <Disclosure summary={<Title id="not-asked">Questions not asked</Title>} meta={String(skipped.length)}>
-            <ul className="text-body space-y-3">
-              {skipped.map((s, i) => (
-                <li key={i}>
-                  <span className="font-medium">{s.question}</span>
-                  {s.mustAsk && <span className="text-caption ml-2 text-ink-2">Must-ask</span>}
-                  <span className="text-caption block text-ink-2">{SKIP_WHY[s.reason as keyof typeof SKIP_WHY] ?? SKIP_WHY_FALLBACK} {roundTitle.get(s.roundId) ?? ""}</span>
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        )}
-        {!blind && !nothingYet && (
-          <Disclosure summary={<Title id="note-title">Notes</Title>} meta={candidate.note ? "Saved" : undefined} defaultOpen={notedAt > 0}>
-            <form action={saveNote.bind(null, id)} className="space-y-3">
-              <Field as="textarea" id="note" name="note" label="Note" rows={5} maxLength={5000} defaultValue={candidate.note ?? ""} help="Your reasoning, follow-ups, things to check." />
-              <Button>Save note</Button>
-              {notedAt > 0 && (
-                <FocusNotice key={notedAt} className="text-body font-medium text-ok">
-                  Note saved at <LocalTime ms={notedAt} />.
-                </FocusNotice>
-              )}
-            </form>
-          </Disclosure>
-        )}
-        {!blind && (
-          <Disclosure summary={<Title id="activity">Activity</Title>} meta={String(trail.length)}>
-            <ul className="text-body space-y-3">
-              {groupActivity(trail).map(({ entry: a, count }) => {
-                const target = a.action === "reviewer_score_set" || a.action === "second_rating_saved" ? names.get(competencyOf(a.detail) ?? "") : undefined;
-                const detail = auditDetail(a.action, a.detail);
-                return (
-                  <li key={a.id}>
-                    <span className="font-medium">{auditLabel(a.action)}{target ? `: ${target}` : ""}</span>
-                    {count > 1 && <span className="num text-ink-2"> ×{count}</span>}
-                    {detail && <span className="text-ink-2"> · {detail}</span>}
-                    <div className="text-caption text-ink-3">{auditActor(a.actor).text} · <span className="num">{formatDate(a.createdAt)}</span></div>
-                  </li>
-                );
-              })}
-            </ul>
-          </Disclosure>
-        )}
-        <Disclosure summary={<Title id="details">Details</Title>}>
-          <dl className="text-body grid gap-x-6 gap-y-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
-            <dt className="text-ink-3">Interview</dt>
-            <dd>{meeting && candidate.meetingProvider ? `Human-led interview on ${MEETING_LABELS[candidate.meetingProvider]}` : candidate.mode === "text" ? "Text mode" : "Voice mode"}</dd>
-            {!meeting && (
-              <>
-                <dt className="text-ink-3">Rounds answered</dt>
-                <dd className="num">{roundsCovered} of {review.roundCount}</dd>
-              </>
-            )}
-            {candidate.timeFactor > 100 && (
-              <>
-                <dt className="text-ink-3">Adjustments</dt>
-                <dd>
-                  {`Extra time ${candidate.timeFactor - 100}%`}
-                  <span className="text-caption block text-ink-3">Set when the candidate was invited. They change how the interview runs, not the assessment.</span>
-                </dd>
-              </>
-            )}
-          </dl>
-          {otherNotes.length > 0 && (
-            <ul className="text-body mt-4 space-y-2 text-ink-2">
-              {otherNotes.map((n) => (
-                <li key={n.key}>{n.title ? `${n.title} ` : ""}{n.body}</li>
-              ))}
-            </ul>
-          )}
-        </Disclosure>
-        <Disclosure summary={<Title id="data">Data and deletion</Title>}>
-          <p className="text-body text-ink-2">
-            {candidate.purgeAfter
-              ? `The transcript, scores, flags, notes, personal details and adjustment settings are scheduled for automatic deletion on ${formatDay(candidate.purgeAfter)}. The invite record, the decision and audit entries (under a pseudonym) are kept.`
-              : "No deletion date set yet."}{" "}
-            {/* The approved texts stay as they are; a recorded interview adds one sentence. */}
-            {recorded
-              ? "This interview was recorded (the candidate's camera when they had one, their voice and the interviewer's voice). The recording is deleted with the transcript."
-              : "This tool stores no video or audio."}
-          </p>
-          <p className="mt-3">
-            {/* A plain anchor: the export is a file, not a page to prefetch. */}
-            <a className="ui-btn ui-btn-sm" href={`/api/candidates/${id}/export`} download>Download this candidate&apos;s data</a>
-          </p>
-          <Help>A JSON file with the transcript, assessment, signals and your review, for when a candidate asks for a copy.</Help>
-          {canReopen && (
-            <div className="mt-4">
-              <p className="text-body text-ink-2">Interview cut short by a technical problem? Reopen it and send the candidate a new link. Their answers so far are kept.</p>
-              <div className="mt-2"><ReopenInterview candidateId={id} /></div>
+        <div className={!recording && nothingYet ? "flex flex-col gap-8" : recording && !recording.audioOnly ? "ui-main-aside ui-main-aside-media" : "ui-main-aside"}>
+          {recording && (
+            <div className="ui-sticky min-w-0 min-[80rem]:col-start-2 min-[80rem]:row-start-1">
+              <RecordingPlayer />
             </div>
           )}
-          <form action={deleteCandidate.bind(null, id)} className="mt-4">
-            <ConfirmAction
-              label="Delete candidate data"
-              confirmLabel="Delete transcript, scores and details"
-              question="Delete this candidate's data?"
-              consequence={
-                multi && !view.canSecondRate
-                  ? `This deletes the transcripts, scores, flags, notes, personal details and adjustment settings from every stage of this candidate's application. It cancels calendar invitations for the stages. It keeps a record that the invite existed (when it was created, its status and link expiry, and the stage sessions that were created with the status of each), the type of each interview, the decisions and cancellations with their dates and who made them, and audit entries under a pseudonym. It does not keep the stage titles or plan, or the dates and times of the stages. This cannot be undone.${hasMeeting ? ` ${stageMeetingPlatformLine({ agency: cfg?.agencyName || "the agency", days: 0, contact: null })}` : ""}`
-                  : `This deletes the transcript, scores, flags, notes, personal details and adjustment settings. It keeps a record that the invite existed (status and dates), the type of interview, the decision and who made it, and audit entries under a pseudonym. This cannot be undone.${recorded ? " The interview recording is deleted with the transcript." : ""}`
-              }
-            />
-          </form>
-        </Disclosure>
-      </Sheet>
+          <div className="flex min-w-0 flex-col gap-8 min-[80rem]:col-start-1 min-[80rem]:row-start-1">
+            {!nothingYet && (
+              <Sheet labelledBy="transcript">
+                <h2 id="transcript" className="text-title3 mb-3 scroll-mt-4">Transcript</h2>
+                {history.length === 0 ? (
+                  <p className="text-body text-ink-3">Nothing was said yet.</p>
+                ) : (
+                  <Transcript
+                    interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
+                    candidateName={candidate.name}
+                    lang={job.language}
+                    defaultSource={candidate.mode === "text" ? "text" : "voice"}
+                    evidence={evidence}
+                    lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
+                  />
+                )}
+              </Sheet>
+            )}
+            {assessment}
+            {(recording || nothingYet) && secondary}
+          </div>
+          {!recording && !nothingYet && <div className="flex min-w-0 flex-col gap-8 min-[80rem]:col-start-2 min-[80rem]:row-start-1">{secondary}</div>}
         </div>
-      </div>
       </RecordingReview>
 
       {/* Last in the page so the sticky bar stays pinned to the foot of the screen the whole way down. Only a click here writes a decision. */}
@@ -525,3 +548,4 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
     </PageShell>
   );
 }
+

@@ -16,7 +16,6 @@ import { generateGuide } from "@/lib/guide/generate";
 import { allCompetencies, guideIssues, guideSchema } from "@/lib/guide/schema";
 import { newId } from "@/lib/ids";
 import { TIME_FACTORS, createInvite, generateToken, hashToken } from "@/lib/invite";
-import { generateAndStoreReport } from "@/lib/report/generate";
 import { deleteCandidateData, purgeExpired, recomputeRetention } from "@/lib/retention";
 import { firstRatingRefusal, saveRating } from "@/lib/review/ledger";
 import { activeCalendar, activeEvents, invitationText, sendInvitation, updateInvitations } from "@/lib/meetings/calendar";
@@ -358,26 +357,6 @@ export async function trySetReviewerScore(candidateId: string, competencyId: str
   await audit(db, { actor: who.email, action: "reviewer_score_set", candidateId, jobId: row.jobId, detail: competencyId });
   revalidatePath(`/dashboard/candidates/${candidateId}`);
   return { ok: true };
-}
-
-/** A scorecard requested less than this long ago, and not finished, is taken as still being written. */
-const REPORT_IN_PROGRESS_MS = 3 * 60 * 1000;
-
-/**
- * Starts a new scorecard. While one is pending and was requested under three minutes ago the click is refused
- * (each run calls the model; a double click or a script would otherwise pay for it twice). After three minutes a
- * pending request counts as lost, the same limit retryReports uses, and a new run is allowed.
- * Returns undefined when it ran, so it still works as a plain form action.
- */
-export async function regenerateReport(candidateId: string): Promise<{ ok: false; error: string } | undefined> {
-  const who = await requireRecruiter();
-  const db = await getDb();
-  const [row] = await db.select({ reportStatus: candidates.reportStatus, reportRequestedAt: candidates.reportRequestedAt }).from(candidates).where(eq(candidates.id, candidateId));
-  if (row?.reportStatus === "pending" && row.reportRequestedAt && Date.now() - row.reportRequestedAt.getTime() < REPORT_IN_PROGRESS_MS) {
-    return { ok: false, error: "A scorecard is already being written. Try again in a few minutes." };
-  }
-  await generateAndStoreReport(candidateId, who.email);
-  revalidatePath(`/dashboard/candidates/${candidateId}`);
 }
 
 export async function deleteCandidate(candidateId: string) {

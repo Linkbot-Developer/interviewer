@@ -21,8 +21,11 @@ export type ReviewView = AssessmentView & {
 /**
  * The only way a page may get AI numbers for one candidate. Returns null for an unknown or erased
  * candidate. Records the first time this viewer is shown numbers (see ratings.sawAiAt).
+ * `withAi: false` is the review page with the AI assessment closed: `aiVisible` still says whether this viewer may open it,
+ * but nothing the AI wrote is returned (no overall view, no AI scores, no quotes) and no view is recorded.
  */
-export async function getReviewView(db: Db, candidateId: string, viewer: Viewer, now = new Date()): Promise<ReviewView | null> {
+export async function getReviewView(db: Db, candidateId: string, viewer: Viewer, opts: { withAi?: boolean; now?: Date } = {}): Promise<ReviewView | null> {
+  const { withAi = true, now = new Date() } = opts;
   const [candidate] = await db.select().from(candidates).where(eq(candidates.id, candidateId));
   if (!candidate || candidate.deletedAt) return null;
   const [jobRow] = await db.select().from(jobs).where(eq(jobs.id, candidate.jobId));
@@ -33,8 +36,10 @@ export async function getReviewView(db: Db, candidateId: string, viewer: Viewer,
   const report = reportRow?.report ?? null;
   const all = await loadRatings(db, candidateId);
   // assessmentView and latestOwnRatings both keep only this viewer's rows, so a second rater is blind to the first rater by construction.
-  const view = assessmentView(job, candidate, report, all, viewer);
-  if (view.aiVisible && report) await recordAiView(db, candidateId, viewer, now);
+  const shown = assessmentView(job, candidate, report, all, viewer);
+  const { overall: _overall, ...closed } = shown;
+  const view: AssessmentView = withAi ? shown : { ...closed, competencies: closed.competencies.map(({ id, name }) => ({ id, name, quotes: [] })) };
+  if (withAi && view.aiVisible && report) await recordAiView(db, candidateId, viewer, now);
   const firstRaters = all.filter((r) => r.role === "first");
   const canSecondRate = candidate.secondRating === "requested" && candidate.status === "completed" && !firstRaters.some((r) => sameRater(ratingBy(r), viewer));
   // A second rater reads the transcript, not the quotes: the AI chose them, and reading them would anchor the second rating.

@@ -185,10 +185,16 @@ describe("full width (wave 6): the recruiter shell has no maximum width", () => 
   });
 
   it("the gutter steps 1.5, 2 and 3 rem at 40rem and 64rem; the sticky action bar has no cap either", () => {
-    expect(css).toMatch(/\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-5\);/);
-    expect(css).toMatch(/@media \(min-width: 40rem\)\s*\{\s*\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-6\)/);
-    expect(css).toMatch(/@media \(min-width: 64rem\)\s*\{\s*\.ui-gutter\s*\{\s*padding-inline:\s*var\(--space-7\)/);
+    expect(css).toMatch(/\.ui-gutter\s*\{\s*--gutter:\s*var\(--space-5\);\s*padding-inline:\s*var\(--gutter\);/);
+    expect(css).toMatch(/@media \(min-width: 40rem\)\s*\{\s*\.ui-gutter\s*\{\s*--gutter:\s*var\(--space-6\)/);
+    expect(css).toMatch(/@media \(min-width: 64rem\)\s*\{\s*\.ui-gutter\s*\{\s*--gutter:\s*var\(--space-7\)/);
     expect(rule(".ui-actionbar-inner")).not.toMatch(/max-width/);
+  });
+
+  it("in the app the action bar runs under the gutters to both window edges, with its content on the page columns", () => {
+    expect(rule(".ui-app .ui-actionbar")).toMatch(/margin-inline:\s*calc\(-1 \* var\(--gutter\)\)/);
+    expect(rule(".ui-app .ui-actionbar-inner")).toMatch(/padding-inline:\s*var\(--gutter\)/);
+    expect(readFileSync(path.resolve(import.meta.dirname, "../../src/app/dashboard/layout.tsx"), "utf8")).toContain("has-[.ui-actionbar]:pb-0");
   });
 
   it("the width helpers exist: prose and form measures, fill, cards, split, main-aside, sticky", () => {

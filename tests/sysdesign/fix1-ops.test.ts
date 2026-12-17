@@ -35,7 +35,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
-import { createInviteAction, regenerateInviteAction, regenerateReport, saveSettings } from "@/app/dashboard/actions";
+import { createInviteAction, regenerateInviteAction, saveSettings } from "@/app/dashboard/actions";
 import { adjustInvite } from "@/app/dashboard/invites/actions";
 import { POST as consentPost } from "@/app/api/meeting/consent/route";
 import { POST as startPost } from "@/app/api/interview/start/route";
@@ -175,7 +175,7 @@ describe("m3: a dead after() is logged; one step list serves both runs", () => {
     const names = MAINTENANCE_STEPS.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
     expect(MAINTENANCE_STEPS.filter((s) => s.scope === "candidate").map((s) => s.name)).toEqual(["sweep", "calendar", "orphans", "recording", "prune"]);
-    expect(MAINTENANCE_STEPS.filter((s) => s.scope === "recruiter").map((s) => s.name)).toEqual(["snapshots", "purge", "reports"]);
+    expect(MAINTENANCE_STEPS.filter((s) => s.scope === "recruiter").map((s) => s.name)).toEqual(["snapshots", "purge"]);
   });
 
   async function orphan() {
@@ -203,38 +203,6 @@ describe("m3: a dead after() is logged; one step list serves both runs", () => {
     const id = await orphan();
     expect(await maybeRunMaintenance(db, "recruiter")).toBe(true);
     expect(await turnsOf(id)).toHaveLength(1);
-  });
-});
-
-describe("B3a: regenerateReport", () => {
-  async function completed(report: Partial<typeof candidates.$inferInsert>) {
-    const { candidate } = await invite();
-    await db.update(candidates).set({ status: "completed", completedAt: new Date(), reportAttempts: 1, ...report }).where(eq(candidates.id, candidate.id));
-    return candidate.id;
-  }
-
-  it("refuses while a scorecard is pending and was requested under 3 minutes ago", async () => {
-    await signIn();
-    const id = await completed({ reportStatus: "pending", reportRequestedAt: new Date(Date.now() - 60_000) });
-    expect(await regenerateReport(id)).toEqual({ ok: false, error: "A scorecard is already being written. Try again in a few minutes." });
-    expect(await row(id)).toMatchObject({ reportStatus: "pending", reportAttempts: 1 });
-  });
-
-  it("goes ahead when the pending request is older than 3 minutes (a lost run), or the last one failed or is ready", async () => {
-    await signIn();
-    for (const report of [
-      { reportStatus: "pending" as const, reportRequestedAt: new Date(Date.now() - 4 * 60_000) },
-      { reportStatus: "failed" as const, reportRequestedAt: new Date(Date.now() - 1_000) },
-      { reportStatus: "ready" as const, reportRequestedAt: new Date(Date.now() - 1_000) },
-    ]) {
-      const id = await completed(report);
-      expect(await regenerateReport(id)).toBeUndefined();
-      expect((await row(id)).reportAttempts).toBeGreaterThan(1); // the generator ran
-    }
-  });
-
-  it("still sends a signed-out caller to the login page", async () => {
-    await expect(regenerateReport("whatever")).rejects.toThrow("REDIRECT:/login");
   });
 });
 

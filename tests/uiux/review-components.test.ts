@@ -11,7 +11,9 @@ import { AssessmentPanel } from "@/components/review/assessment";
 import { DecisionControls } from "@/components/review/decision-panel";
 import { Transcript } from "@/components/transcript";
 
-vi.mock("@/app/dashboard/actions", () => ({ setDecision: vi.fn(), regenerateReport: vi.fn() }));
+vi.mock("@/app/dashboard/actions", () => ({ setDecision: vi.fn() }));
+vi.mock("@/app/dashboard/candidates/[id]/actions", () => ({ requestAssessment: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 /** The words a person reads, without the markup. */
@@ -85,6 +87,8 @@ describe("AssessmentPanel", () => {
   const action = async () => ({ ok: true });
   const quote = { text: "I reconciled 40 ledgers every month", verified: true, turnSeq: 4, round: "Experience", time: "03:10" };
   const row = (id: string, name: string, ai?: { score: number | null; rationale: string }) => ({ id, name, weight: 2, roundTitle: "Experience", quotes: [{ ...quote, text: `${quote.text} (${id})` }], yourScore: null, action, ...(ai ? { ai } : {}) });
+  /** A row as the page builds it while the AI assessment is closed: no AI score, no quotes. */
+  const closedRow = (id: string, name: string) => ({ id, name, weight: 2, roundTitle: "Experience", quotes: [], quotesWithheld: true, yourScore: null, action });
   const overall = { band: "solid" as const, weightedScore: 3.62, coverage: 1, summary: "Clear on reconciliation, thin on stakeholders.", strengths: ["Concrete month-end examples"], gaps: ["Little on stakeholder updates"] };
   const base = { aiVisible: false, hasReport: true, heuristic: false, unrated: ["ps", "co"], quotesWithheld: false, preparedAt: new Date("2026-12-17T10:00:00Z") };
   type Props = Parameters<typeof AssessmentPanel>[0];
@@ -93,15 +97,18 @@ describe("AssessmentPanel", () => {
       h(AssessmentPanel, {
         candidateId: "c1",
         blind: false,
+        open: false,
         report: { state: "ready" },
-        rows: [row("ps", "Problem solving"), row("co", "Communication")],
+        rows: [closedRow("ps", "Problem solving"), closedRow("co", "Communication")],
         ...props,
         view: { ...base, ...props.view },
       }),
     );
+  const BANDS = ["Strong fit", "Good fit", "Possible fit", "Weak fit", "Weighted score"];
 
-  it("Assisted: the AI's fit, summary, strengths and concerns on top, then each competency once with its AI score beside the reviewer's control", () => {
+  it("opened: the AI's fit, summary, strengths and concerns on top, then each competency once with its AI score beside the reviewer's control", () => {
     const out = render({
+      open: true,
       view: { aiVisible: true, overall, unrated: ["co"] },
       rows: [row("ps", "Problem solving", { score: 4, rationale: "Walked through a measured fix." }), row("co", "Communication", { score: 3, rationale: "Explained it plainly." })],
     });
@@ -115,58 +122,79 @@ describe("AssessmentPanel", () => {
     expect(words).toContain("4 of 5");
     expect(words).toContain("You make the decision.");
     expect(words).toContain("You scored 1 of 2");
+    expect(words).toContain("Regenerate");
+    expect(words).toContain("Hide AI assessment");
     // Each competency and each quote once: no second list of competencies or quotes elsewhere in the panel.
     expect(out.match(/<h4[^>]*>Problem solving<\/h4>/g)).toHaveLength(1);
     expect(out.match(/I reconciled 40 ledgers every month \(ps\)/g)).toHaveLength(1);
     expect(out.indexOf("Good fit")).toBeLessThan(out.indexOf("Problem solving"));
   });
 
-  it("Rate first before every competency is scored: the AI's view is closed and says how many are scored, the quotes and controls are there", () => {
-    const out = render({ view: { unrated: ["co"] } });
+  it("closed by default: one Show AI assessment button and nothing the AI wrote, with the reviewer's score controls", () => {
+    const out = render({ view: { aiVisible: true, overall } });
     const words = text(out);
-    expect(words).toContain("The AI's assessment opens when you have scored every competency");
-    expect(words).toContain("1 of 2 scored");
-    for (const label of ["Strong fit", "Good fit", "Possible fit", "Weak fit", "Weighted score"]) expect(words).not.toContain(label);
+    expect(words).toContain("Show AI assessment");
+    expect(words).toContain("Prepared");
+    for (const label of BANDS) expect(words).not.toContain(label);
+    expect(words).not.toContain(overall.summary);
+    expect(words).not.toContain("Regenerate");
     expect((out.match(/name="score"/g) ?? []).length).toBe(10);
-    expect(out).toContain("I reconciled 40 ledgers every month");
   });
 
-  it("names the fit for every band and says when only part of the rubric was scored", () => {
-    for (const [band, label] of [["strong", "Strong fit"], ["solid", "Good fit"], ["mixed", "Possible fit"], ["limited", "Weak fit"], ["insufficient", "Not enough evidence"]] as const) {
-      expect(text(render({ view: { aiVisible: true, overall: { ...overall, band } } }))).toContain(`AI assessment: ${label}`);
-    }
-    const partial = text(render({ view: { aiVisible: true, overall: { ...overall, coverage: 0.6 } } }));
-    expect(partial).toContain("from competencies worth 60% of the rubric weight");
+  it("never generated: says so, offers the button, and the competencies can be scored already", () => {
+    const words = text(render({ view: { aiVisible: true, hasReport: false, preparedAt: null }, report: { state: "none" } }));
+    expect(words).toContain("Not generated yet.");
+    expect(words).toContain("Show AI assessment");
+    expect(words).toContain("You scored 0 of 2");
   });
 
-  it("while the report is being written: says so, and shows no rows to score yet", () => {
-    const out = render({ view: { hasReport: false }, report: { state: "pending" } });
-    expect(text(out)).toContain("The AI assessment is being prepared.");
-    expect(out).toContain("Generate assessment");
-    expect(out).not.toContain('name="score"');
+  it("while it is being written: says so and keeps the button, which waits for that run instead of starting another", () => {
+    const out = render({ view: { aiVisible: true, hasReport: false, preparedAt: null }, report: { state: "pending" } });
+    expect(text(out)).toContain("Being prepared now.");
+    expect(text(out)).toContain("Show AI assessment");
+    expect((out.match(/name="score"/g) ?? []).length).toBe(10);
   });
 
   it("when generation failed: the reason in words and Try again, keeping the last good assessment if there is one", () => {
-    const none = text(render({ view: { hasReport: false }, report: { state: "failed", reason: "The AI model could not be reached." } }));
+    const none = text(render({ view: { aiVisible: true, hasReport: false, preparedAt: null }, report: { state: "failed", reason: "The AI model could not be reached." } }));
     expect(none).toContain("The AI assessment could not be generated.");
     expect(none).toContain("The AI model could not be reached.");
     expect(none).toContain("Try again");
-    expect(none).not.toContain("being prepared");
-    const kept = text(render({ view: { aiVisible: true, overall }, report: { state: "failed", reason: "The AI model could not be reached." } }));
+    expect(none).not.toContain("Not generated yet");
+    const kept = text(render({ open: true, view: { aiVisible: true, overall }, report: { state: "failed", reason: "The AI model could not be reached." } }));
     expect(kept).toContain("Below is the last assessment that was generated.");
     expect(kept).toContain("Good fit");
   });
 
-  it("demo scoring is flagged inside the assessment", () => {
-    expect(text(render({ view: { heuristic: true } }))).toContain("Demo scoring.");
+  it("Rate first before every competency is scored: no button, the count of scored competencies, the controls are there", () => {
+    const out = render({ view: { unrated: ["co"] } });
+    const words = text(out);
+    expect(words).toContain("The AI's assessment opens when you have scored every competency");
+    expect(words).toContain("1 of 2 scored");
+    expect(words).not.toContain("Show AI assessment");
+    for (const label of BANDS) expect(words).not.toContain(label);
+    expect((out.match(/name="score"/g) ?? []).length).toBe(10);
   });
 
-  it("a blind second rater: no AI view, no quotes, no regenerate", () => {
-    const out = render({ blind: true, view: { quotesWithheld: true }, rows: [{ ...row("ps", "Problem solving"), quotes: [], quotesWithheld: true }] });
+  it("opened, names the fit for every band and says when only part of the rubric was scored", () => {
+    for (const [band, label] of [["strong", "Strong fit"], ["solid", "Good fit"], ["mixed", "Possible fit"], ["limited", "Weak fit"], ["insufficient", "Not enough evidence"]] as const) {
+      expect(text(render({ open: true, view: { aiVisible: true, overall: { ...overall, band } } }))).toContain(`AI assessment: ${label}`);
+    }
+    const partial = text(render({ open: true, view: { aiVisible: true, overall: { ...overall, coverage: 0.6 } } }));
+    expect(partial).toContain("from competencies worth 60% of the rubric weight");
+  });
+
+  it("opened, demo scoring is flagged inside the assessment", () => {
+    expect(text(render({ open: true, view: { aiVisible: true, overall, heuristic: true } }))).toContain("Demo scoring.");
+  });
+
+  it("a blind second rater: no AI view, no button, no quotes", () => {
+    const out = render({ blind: true, open: true, view: { quotesWithheld: true }, rows: [{ ...row("ps", "Problem solving"), quotes: [], quotesWithheld: true }] });
     const words = text(out);
     expect(words).toContain("Assessment, second rating");
     expect(words).toContain("The AI's assessment stays hidden until you finish.");
     expect(words).not.toContain("AI draft");
+    expect(words).not.toContain("Show AI assessment");
     expect(words).not.toContain("Regenerate");
     expect(words).not.toContain("No quotes were found");
   });
@@ -264,6 +292,12 @@ describe("page wiring (source)", () => {
     expect(page).toContain("...(v?.ai ? { ai: v.ai } : {})");
     expect(page).not.toContain("<ScoreRow");
     expect(page).not.toContain("AI-prepared summary");
+  });
+  it("puts the transcript first and the assessment under it, and loads the AI's assessment only when it is opened", () => {
+    expect(page.indexOf('<h2 id="transcript"')).toBeGreaterThan(-1);
+    expect(page.indexOf('<h2 id="transcript"')).toBeLessThan(page.indexOf("{assessment}"));
+    expect(page).toContain("getReviewView(db, id, viewer, { withAi: aiOpen })");
+    expect(page).toContain('const aiOpen = sp.ai === "1"');
   });
   it("keeps the report header string and writes no decision itself", () => {
     expect(page).toContain("REPORT_HEADER");

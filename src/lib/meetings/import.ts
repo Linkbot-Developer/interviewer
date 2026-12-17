@@ -1,11 +1,9 @@
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import { after } from "next/server";
 import type { Db } from "@/lib/db";
 import { candidates, reports, settings, turns, type Candidate } from "@/lib/db/schema";
 import { audit } from "@/lib/audit";
 import { logError } from "@/lib/log";
 import { effectiveMeetingNoticeVersion } from "@/lib/processors";
-import { generateAndStoreReport } from "@/lib/report/generate";
 import { noticeVersionFor } from "@/lib/stages/notice";
 import { applicationActive, importStageBlock, isMultiStage, predecessorProceeded } from "@/lib/stages/links";
 import { recomputeRetention } from "@/lib/retention";
@@ -35,9 +33,9 @@ export function importBlocked(c: Candidate, enabled: MeetingProvider[], expected
 export type ImportOutcome = { ok: true; candidateTurns: number; interviewerTurns: number } | { ok: false; error: string };
 
 /**
- * Replaces the candidate's transcript with an imported one and queues the
- * usual transcript-only scorecard. Only the chosen speaker's words are treated
- * as the candidate's; every other speaker is the interviewer.
+ * Replaces the candidate's transcript with an imported one and removes the old
+ * assessment; a reviewer asks for a new one from the review page. Only the chosen
+ * speaker's words are treated as the candidate's; every other speaker is the interviewer.
  */
 export async function importTranscript(
   db: Db,
@@ -71,10 +69,10 @@ export async function importTranscript(
       transcriptImportedAt: now,
       transcriptSource: input.source,
       ...(multi ? {} : { purgeAfter: new Date(now.getTime() + retentionDays * 24 * 60 * 60 * 1000) }),
-      reportStatus: "pending",
+      reportStatus: "none",
       reportError: null,
       reportAttempts: 0,
-      reportRequestedAt: now,
+      reportRequestedAt: null,
     })
     // The stage must still be live: not cancelled, application active, predecessor advanced (the same fragments as the link predicate).
     .where(and(eq(candidates.id, candidate.id), isNull(candidates.deletedAt), isNull(candidates.cancelledAt), applicationActive, predecessorProceeded, isNull(candidates.consentDeclinedAt), isNotNull(candidates.consentAt), isNull(candidates.decision)))
@@ -93,12 +91,5 @@ export async function importTranscript(
     return { ok: false, error: "The candidate withdrew, or their data was deleted, during the import. Nothing was kept." };
   }
   await audit(db, { actor: input.actor, action: "transcript_imported", candidateId: candidate.id, jobId: candidate.jobId, detail: `${input.source}: ${candidateTurns} candidate turn(s), ${interviewerTurns} interviewer turn(s)` });
-
-  const run = () => generateAndStoreReport(candidate.id, input.actor).catch((error) => logError("report.queue", error));
-  try {
-    after(run);
-  } catch {
-    void run();
-  }
   return { ok: true, candidateTurns, interviewerTurns };
 }

@@ -16,7 +16,7 @@ export type ScoreRowProps = {
   weight: number;
   roundTitle: string;
   quotes: EvidenceQuoteProps[];
-  /** True for a blind second rater: the quotes are left out on purpose, so say that instead of "none found". */
+  /** True when the quotes are left out on purpose (a blind second rater, or the AI assessment is closed), so no "none found" line. */
   quotesWithheld?: boolean;
   /** The AI's score and rationale. Passed only when the review loader shows this viewer the AI's assessment. score null: too little evidence. */
   ai?: { score: number | null; rationale: string };

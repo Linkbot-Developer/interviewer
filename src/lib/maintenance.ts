@@ -1,45 +1,17 @@
-import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { pruneSessions } from "./auth";
 import type { Db } from "./db";
-import { candidates } from "./db/schema";
 import { sweepErasedOrphans } from "./erasure-sweep";
 import { sweepStale } from "./interview/session";
 import { logError, logInfo } from "./log";
 import { pruneRateLimits } from "./rate-limit";
-import { generateAndStoreReport } from "./report/generate";
 import { purgeExpired } from "./retention";
 import { writeSnapshots } from "./review/agreement-report";
-
-const MAX_REPORT_ATTEMPTS = 4;
-const RETRY_AFTER_MS = 3 * 60 * 1000;
-
-/** Re-runs reports that failed, or that were queued when a server process died. */
-export async function retryReports(db: Db, now = new Date()): Promise<number> {
-  const stuckBefore = new Date(now.getTime() - RETRY_AFTER_MS);
-  const due = await db
-    .select({ id: candidates.id })
-    .from(candidates)
-    .where(
-      and(
-        eq(candidates.status, "completed"),
-        isNull(candidates.deletedAt),
-        lt(candidates.reportAttempts, MAX_REPORT_ATTEMPTS),
-        or(
-          and(eq(candidates.reportStatus, "failed"), lt(candidates.reportRequestedAt, stuckBefore)),
-          and(eq(candidates.reportStatus, "pending"), lt(candidates.reportRequestedAt, stuckBefore)),
-        ),
-      ),
-    )
-    .limit(10);
-  for (const c of due) await generateAndStoreReport(c.id, "system", db);
-  return due.length;
-}
 
 export type MaintenanceScope = "candidate" | "recruiter";
 
 export type MaintenanceStep = {
   name: string;
-  /** candidate: cheap, run from candidate traffic; recruiter: slow (retention purge, model calls), run from signed-in traffic. The daily run does both. */
+  /** candidate: cheap, run from candidate traffic; recruiter: slow (retention purge), run from signed-in traffic. The daily run does both. */
   scope: MaintenanceScope;
   /** Returns a count where it makes sense (closed, purged, retried, removed); 0 otherwise. */
   run: (db: Db, ctx: { now: Date; actor: string }) => Promise<number>;
@@ -55,7 +27,6 @@ export const MAINTENANCE_STEPS: MaintenanceStep[] = [
   // Before purge: erasure deletes the ratings, so a closed month's agreement aggregate is stored first.
   { name: "snapshots", scope: "recruiter", run: async (db, { now }) => (await writeSnapshots(db, now), 0) },
   { name: "purge", scope: "recruiter", run: (db, { now, actor }) => purgeExpired(db, actor, now) },
-  { name: "reports", scope: "recruiter", run: (db, { now }) => retryReports(db, now) },
   // Calendar invitations of deleted candidates whose cancellation failed earlier.
   { name: "calendar", scope: "candidate", run: async (db) => (await (await import("./meetings/calendar")).retryCancellations(db)) as number },
   // Rows an erasure left behind (late writes by an interview that was still open when the candidate was deleted).
@@ -89,20 +60,20 @@ export const MAINTENANCE_STEPS: MaintenanceStep[] = [
 /**
  * Everything that must happen on a schedule whether or not anyone is signed in:
  * close abandoned interviews, store agreement snapshots of closed months, delete data past its
- * retention date, retry reports, and clear expired limiter and session rows.
+ * retention date, and clear expired limiter and session rows. It never calls the AI model: an assessment is written only
+ * when a reviewer asks for it.
  */
 export async function runMaintenance(db: Db, actor = "system", now = new Date()) {
-  const result = { closed: 0, purged: 0, reportsRetried: 0 };
+  const result = { closed: 0, purged: 0 };
   for (const { name, run } of MAINTENANCE_STEPS) {
     try {
       const count = await run(db, { now, actor });
       if (name === "sweep") result.closed = count;
       else if (name === "purge") result.purged = count;
-      else if (name === "reports") result.reportsRetried = count;
     } catch (error) {
       logError(`maintenance.${name}`, error);
     }
   }
-  if (result.closed || result.purged || result.reportsRetried) logInfo("maintenance", "run finished", result);
+  if (result.closed || result.purged) logInfo("maintenance", "run finished", result);
   return result;
 }

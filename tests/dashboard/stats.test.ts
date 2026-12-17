@@ -53,7 +53,7 @@ describe("the small sums", () => {
     expect(median([])).toBeNull();
   });
 
-  it("counts a completion rate over settled links only, and has none while nothing is settled", () => {
+  it("counts a completion rate over settled interviews only, and has none while nothing is settled", () => {
     expect(completionRate(3, 1)).toBe(0.75);
     expect(completionRate(0, 0)).toBeNull();
   });
@@ -72,8 +72,8 @@ describe("loadPipeline", () => {
     const db = await freshDb();
     await job(db, "j1", "Analyst", ago(20));
     const p = await loadPipeline(db, now, 7);
-    expect(p.current).toEqual({ invited: 0, finished: 0, decisions: 0, timeToFinish: null, timeToDecision: null });
-    expect(p.previous).toEqual({ invited: 0, finished: 0, decisions: 0, timeToFinish: null, timeToDecision: null });
+    expect(p.current).toEqual({ invited: 0, finished: 0, lapsed: 0, decisions: 0, timeToFinish: null, timeToDecision: null });
+    expect(p.previous).toEqual({ invited: 0, finished: 0, lapsed: 0, decisions: 0, timeToFinish: null, timeToDecision: null });
     expect(p.cohort).toEqual({ invited: 0, started: 0, finished: 0, unfinished: 0, open: 0, decided: 0, movedForward: 0 });
     expect(p.daily.map((d) => d.count)).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
@@ -101,13 +101,17 @@ describe("loadPipeline", () => {
     await interview(db, "j1", ago(2), { cancelledAt: ago(1) });
     // The period before: invited 10 days ago, finished 9 days ago, rejected 8 days ago.
     await interview(db, "j1", ago(10), { status: "completed", consentAt: ago(9), startedAt: ago(9), completedAt: ago(9), decision: "reject", decisionAt: ago(8) });
+    // Invited in the period before; one link ran out in this period, the other in the period before.
+    await interview(db, "j1", ago(12), { tokenExpiresAt: ago(5) });
+    await interview(db, "j1", ago(13), { tokenExpiresAt: ago(8) });
 
     const p = await loadPipeline(db, now, 7);
-    expect(p.current).toEqual({ invited: 6, finished: 2, decisions: 1, timeToFinish: 1.25 * DAY, timeToDecision: DAY });
-    expect(p.previous).toEqual({ invited: 1, finished: 1, decisions: 1, timeToFinish: DAY, timeToDecision: DAY });
+    // Lapsed this period: the link that ran out yesterday, the interview that went quiet (a day after 3 days ago), and
+    // the older link that ran out 5 days ago. The rejected application's link is neither.
+    expect(p.current).toEqual({ invited: 6, finished: 2, lapsed: 3, decisions: 1, timeToFinish: 1.25 * DAY, timeToDecision: DAY });
+    expect(p.previous).toEqual({ invited: 3, finished: 1, lapsed: 1, decisions: 1, timeToFinish: DAY, timeToDecision: DAY });
     expect(p.decisionsBy).toEqual({ shortlist: 1, proceed: 0, hold: 0, reject: 0 });
     expect(p.cohort).toEqual({ invited: 6, started: 3, finished: 2, unfinished: 2, open: 1, decided: 1, movedForward: 1 });
-    expect(p.previousCohort).toEqual({ finished: 1, unfinished: 0 });
     const perDay = new Map(p.daily.map((d) => [new Date(d.day).getDate(), d.count]));
     expect(perDay.get(ago(1).getDate())).toBe(1);
     expect(perDay.get(ago(1, 12).getDate())).toBe(1);
@@ -121,6 +125,7 @@ describe("loadPipeline", () => {
     await interview(db, "j1", ago(3), { kind: "meeting", meetingProvider: "google", consentAt: ago(2), tokenExpiresAt: ago(1) });
     const p = await loadPipeline(db, now, 7);
     expect(p.cohort).toMatchObject({ invited: 2, started: 1, unfinished: 1, open: 1 });
+    expect(p.current.lapsed).toBe(1);
   });
 });
 
@@ -200,10 +205,15 @@ describe("loadComingUp", () => {
       [both, ahead(3).getTime()],
     ]);
     expect(up.today).toBe(1);
+    expect(up.scheduledTotal).toBe(3);
+    const capped = await loadComingUp(db, now, 1);
+    expect(capped.scheduled.map((s) => s.candidateId)).toEqual([meeting]);
+    expect(capped.scheduledTotal).toBe(3);
+    expect(capped.today).toBe(1);
   });
 
   it("is empty with nothing planned", async () => {
     const db = await freshDb();
-    expect(await loadComingUp(db, now)).toEqual({ scheduled: [], today: 0, expiring: [], expiringTotal: 0 });
+    expect(await loadComingUp(db, now)).toEqual({ scheduled: [], scheduledTotal: 0, today: 0, expiring: [], expiringTotal: 0 });
   });
 });

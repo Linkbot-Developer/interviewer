@@ -87,6 +87,8 @@ const voided = sql`(${c.status} = 'invited' AND ${c.applicationId} IS NOT NULL A
 /** Not finished for good: the link ran out unused, the candidate declined, or the interview went quiet after it started. */
 const unfinished = (now: number) =>
   sql`(NOT ${voided} AND ((${c.status} = 'invited' AND (${c.consentDeclinedAt} IS NOT NULL OR (${c.consentAt} IS NULL AND ${expiresAt} <= ${now}))) OR (${c.status} = 'started' AND coalesce(${c.lastSeenAt}, ${c.startedAt}, ${invitedAt}) <= ${now - QUIET_MS})))`;
+/** When an unfinished interview became unfinished: it went quiet, the candidate declined, or the link ran out. */
+const lapsedAt = sql`(CASE WHEN ${c.status} = 'started' THEN coalesce(${c.lastSeenAt}, ${c.startedAt}, ${invitedAt}) + ${QUIET_MS} WHEN ${c.consentDeclinedAt} IS NOT NULL THEN ${c.consentDeclinedAt} ELSE ${expiresAt} END)`;
 /** A link nobody has used yet that still works now. */
 const unusedLive = (now: number) => sql`(${c.status} = 'invited' AND ${c.consentAt} IS NULL AND ${c.consentDeclinedAt} IS NULL AND NOT ${voided} AND ${expiresAt} > ${now})`;
 /** Finished, no decision yet, and not cut off by a lost connection: the same rule as the review queue. */
@@ -96,8 +98,12 @@ const n = (expr: ReturnType<typeof sql>) => sql<number>`count(*) filter (where $
 
 export type Decision = NonNullable<Candidate["decision"]>;
 
-/** Throughput of one period. Durations are medians in ms, null when nothing was finished or decided. */
-export type Throughput = { invited: number; finished: number; decisions: number; timeToFinish: number | null; timeToDecision: number | null };
+/**
+ * Throughput of one period: what happened in it, whenever the link went out. `lapsed` = interviews that became
+ * unfinished in the period, so finished and lapsed together are the interviews that settled in it. Durations are
+ * medians in ms, null when nothing was finished or decided.
+ */
+export type Throughput = { invited: number; finished: number; lapsed: number; decisions: number; timeToFinish: number | null; timeToDecision: number | null };
 
 /** How far the interviews whose links went out in the period have got. `open` = neither finished nor settled yet. */
 export type Cohort = { invited: number; started: number; finished: number; unfinished: number; open: number; decided: number; movedForward: number };
@@ -109,8 +115,6 @@ export type Pipeline = {
   /** Decisions made in the current period, by kind. */
   decisionsBy: Record<Decision, number>;
   cohort: Cohort;
-  /** The cohort of the previous period, for the completion-rate comparison. */
-  previousCohort: Pick<Cohort, "finished" | "unfinished">;
   /** Interviews finished per day of the current period. */
   daily: { day: number; count: number }[];
 };
@@ -127,6 +131,8 @@ export async function loadPipeline(db: Db, now: Date, days: PeriodDays): Promise
       invitedPrev: n(inPrev(invitedAt)),
       finished: n(sql`${finished} AND ${inCur(c.completedAt)}`),
       finishedPrev: n(sql`${finished} AND ${inPrev(c.completedAt)}`),
+      lapsed: n(sql`${unfinished(t)} AND ${inCur(lapsedAt)}`),
+      lapsedPrev: n(sql`${unfinished(t)} AND ${inPrev(lapsedAt)}`),
       shortlist: n(sql`${c.decision} = 'shortlist' AND ${inCur(c.decisionAt)}`),
       proceed: n(sql`${c.decision} = 'proceed' AND ${inCur(c.decisionAt)}`),
       hold: n(sql`${c.decision} = 'hold' AND ${inCur(c.decisionAt)}`),
@@ -138,8 +144,6 @@ export async function loadPipeline(db: Db, now: Date, days: PeriodDays): Promise
       cVoided: n(sql`${inCur(invitedAt)} AND ${voided}`),
       cDecided: n(sql`${inCur(invitedAt)} AND ${c.decision} IS NOT NULL`),
       cForward: n(sql`${inCur(invitedAt)} AND ${c.decision} IN ('shortlist', 'proceed')`),
-      pFinished: n(sql`${inPrev(invitedAt)} AND ${finished}`),
-      pUnfinished: n(sql`${inPrev(invitedAt)} AND ${unfinished(t)}`),
     })
     .from(c)
     .where(counted);
@@ -152,7 +156,7 @@ export async function loadPipeline(db: Db, now: Date, days: PeriodDays): Promise
   const done = times.filter((r) => r.completedAt).map((r) => ({ invited: Number(r.invitedAt), at: r.completedAt!.getTime(), decided: r.decisionAt?.getTime() ?? null }));
   const finishedIn = (from: number, to: number) => done.filter((r) => r.at >= from && r.at < to);
   const decidedIn = (from: number, to: number) => done.filter((r) => r.decided !== null && r.decided >= from && r.decided < to);
-  const through = (from: number, to: number, base: { invited: number; finished: number; decisions: number }): Throughput => ({
+  const through = (from: number, to: number, base: Omit<Throughput, "timeToFinish" | "timeToDecision">): Throughput => ({
     ...base,
     timeToFinish: median(finishedIn(from, to).map((r) => r.at - r.invited)),
     timeToDecision: median(decidedIn(from, to).map((r) => r.decided! - r.at)),
@@ -163,8 +167,8 @@ export async function loadPipeline(db: Db, now: Date, days: PeriodDays): Promise
   const cohortUnfinished = Number(k.cUnfinished);
   return {
     window: w,
-    current: through(w.start, w.end + 1, { invited: cohortInvited, finished: Number(k.finished), decisions: Object.values(decisionsBy).reduce((a, b) => a + b, 0) }),
-    previous: through(w.prevStart, w.start, { invited: Number(k.invitedPrev), finished: Number(k.finishedPrev), decisions: Number(k.decisionsPrev) }),
+    current: through(w.start, w.end + 1, { invited: cohortInvited, finished: Number(k.finished), lapsed: Number(k.lapsed), decisions: Object.values(decisionsBy).reduce((a, b) => a + b, 0) }),
+    previous: through(w.prevStart, w.start, { invited: Number(k.invitedPrev), finished: Number(k.finishedPrev), lapsed: Number(k.lapsedPrev), decisions: Number(k.decisionsPrev) }),
     decisionsBy,
     cohort: {
       invited: cohortInvited,
@@ -175,7 +179,6 @@ export async function loadPipeline(db: Db, now: Date, days: PeriodDays): Promise
       decided: Number(k.cDecided),
       movedForward: Number(k.cForward),
     },
-    previousCohort: { finished: Number(k.pFinished), unfinished: Number(k.pUnfinished) },
     daily: dailyCounts(finishedIn(w.start, w.end + 1).map((r) => r.at), w),
   };
 }
@@ -241,8 +244,9 @@ export async function loadJobHealth(db: Db, now: Date): Promise<JobHealth[]> {
 export type ScheduledItem = { candidateId: string; name: string; jobId: string; jobTitle: string; startsAt: number };
 export type ExpiringItem = { candidateId: string; name: string; jobId: string; jobTitle: string; expiresAt: number };
 export type ComingUp = {
-  /** Interviews with a time in the next 7 days, soonest first: calendar invitations, and meetings with a planned time. */
+  /** Interviews with a time in the next 7 days, soonest first, at most `limit`: calendar invitations, and meetings with a planned time. */
   scheduled: ScheduledItem[];
+  scheduledTotal: number;
   /** How many of them start today. */
   today: number;
   /** Unused links that stop working within EXPIRING_DAYS, soonest first, at most `limit`. */
@@ -277,6 +281,7 @@ export async function loadComingUp(db: Db, now: Date, limit = 5): Promise<Coming
   const all = [...scheduled.values()].sort((a, b) => a.startsAt - b.startsAt);
   return {
     scheduled: all.slice(0, limit),
+    scheduledTotal: all.length,
     today: all.filter((s) => s.startsAt < tomorrow).length,
     expiring: expiring.map((r) => ({ candidateId: r.candidateId, name: r.name, jobId: r.jobId, jobTitle: r.jobTitle, expiresAt: Number(r.expiresAt) })),
     expiringTotal: Number(expiring[0]?.total ?? 0),

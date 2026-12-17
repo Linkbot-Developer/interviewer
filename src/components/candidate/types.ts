@@ -28,7 +28,15 @@ export type CandidateConfig = {
   recorded?: boolean;
   /** Set when the interview has a planned time: the link offers it as a calendar event. */
   calendar?: CalendarInfo;
+  /** How the recruiter set the time of an AI interview, when the candidate has something to do about it. */
+  timing?: CandidateTiming;
 };
+
+export type CandidateTiming =
+  /** Start whenever, before the link expires; the candidate can add a reminder at a time they choose. */
+  | { kind: "anytime"; expiresAt: string; calendarPath: string }
+  /** Pick a start from the offered slots (UTC ms); `picked` is the current choice, which can still change. */
+  | { kind: "pick"; slots: number[]; picked: string | null };
 
 export type CalendarInfo = {
   /** ISO instant the interview starts. */

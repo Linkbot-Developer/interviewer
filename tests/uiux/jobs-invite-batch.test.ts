@@ -85,26 +85,36 @@ describe("createBatch", () => {
   });
 });
 
-describe("planned time for an AI interview", () => {
-  const a = row("a", "  Aisha ", " a@example.com ", { startsAt: "2027-03-02T09:30" });
+describe("timing for an AI interview", () => {
+  const timing = { kind: "fixed" as const, at: "2027-03-02T09:30", windows: [{ from: "", to: "" }], expiresOn: "2027-03-09" };
+  const a = row("a", "  Aisha ", " a@example.com ", { timing });
 
-  it("sends nothing about time unless a time is asked for", () => {
-    expect(aiInviteInput(a, false, "Asia/Singapore")).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai" });
+  it("sends no timing for a staged job's row", () => {
+    expect(aiInviteInput(a, false)).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai" });
   });
 
-  it("sends the instant and the zone, and asks for no server-sent invitation", () => {
-    const out = aiInviteInput(a, true, "Asia/Singapore");
-    expect(out).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai", timeZone: "Asia/Singapore", startsAt: new Date("2027-03-02T09:30").toISOString() });
+  it("sends a set time and the expiry as instants, and asks for no server-sent invitation", () => {
+    expect(aiInviteInput(a, true)).toEqual({
+      name: "Aisha",
+      email: "a@example.com",
+      timeFactor: 100,
+      kind: "ai",
+      timing: { kind: "fixed", at: new Date("2027-03-02T09:30").toISOString() },
+      expiresAt: new Date("2027-03-09T23:59:59").toISOString(),
+    });
   });
 
-  it("falls back to the link-only invite for a row without a time", () => {
-    expect(aiInviteInput({ ...a, startsAt: "" }, true, "UTC")).not.toHaveProperty("startsAt");
+  it("sends pick windows as instants, and any time as itself", () => {
+    const pick = aiInviteInput({ ...a, timing: { ...timing, kind: "pick", windows: [{ from: "2027-03-03T09:00", to: "2027-03-03T12:00" }] } }, true);
+    expect(pick).toMatchObject({ timing: { kind: "pick", windows: [{ from: new Date("2027-03-03T09:00").toISOString(), to: new Date("2027-03-03T12:00").toISOString() }] } });
+    expect(aiInviteInput({ ...a, timing: { ...timing, kind: "anytime" } }, true)).toMatchObject({ timing: { kind: "anytime" } });
   });
 
-  it("blocks the button, naming the person, when a time is missing", () => {
-    const rows = [a, row("b", "Ben", "b@example.com")];
-    expect(batchBlocker(rows, { needsTime: true })).toBe("Pick a date and time for person 2, or untick Give each person a date and time.");
-    expect(batchBlocker(rows)).toBeNull();
-    expect(batchBlocker([a, { ...rows[1]!, startsAt: "2027-03-02T10:30" }], { needsTime: true })).toBeNull();
+  it("blocks the button, naming the person, when their timing is incomplete", () => {
+    const b = row("b", "Ben", "b@example.com");
+    expect(batchBlocker([a, b])).toBeNull();
+    expect(batchBlocker([a, { ...b, timing: { ...b.timing, kind: "fixed" } }])).toBe("Pick a date and time for person 2.");
+    expect(batchBlocker([a, { ...b, timing: { ...b.timing, kind: "pick" } }])).toBe("Give each window a start and an end for person 2.");
+    expect(batchBlocker([{ ...a, timing: { ...timing, expiresOn: "" } }])).toBe("Pick the date the link stops working for person 1.");
   });
 });

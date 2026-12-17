@@ -54,6 +54,8 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   transcriptRef: { treatment: "cleared" },
   meetingAt: { treatment: "cleared" },
   scheduledAt: { treatment: "cleared" },
+  timing: { treatment: "cleared" }, // back to the default, "anytime"
+  pickWindows: { treatment: "cleared" },
   consentDeclinedAt: { treatment: "cleared" },
   consentWithdrawnAt: { treatment: "cleared" },
   transcriptImportedAt: { treatment: "cleared" },

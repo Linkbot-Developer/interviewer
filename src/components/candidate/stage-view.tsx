@@ -7,7 +7,7 @@ import type { CandidateConfig } from "./types";
 import * as W from "./wording";
 
 /** The candidate's own time zone. The first render uses the agency's zone; the browser's zone replaces it after mount. */
-function useCandidateZone(agencyTz: string | undefined): string {
+export function useCandidateZone(agencyTz: string | undefined): string {
   const [zone, setZone] = useState(agencyTz ?? "UTC");
   useEffect(() => {
     setZone(usableZone(Intl.DateTimeFormat().resolvedOptions().timeZone, agencyTz ?? "UTC"));

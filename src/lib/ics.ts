@@ -26,7 +26,6 @@ function fold(line: string): string {
   let bytes = 0;
   for (const ch of line) {
     const n = Buffer.byteLength(ch);
-    // Continuation lines start with a space, which counts toward their 75.
     if (bytes + n > 75) {
       out.push(cur);
       cur = " ";
@@ -39,27 +38,34 @@ function fold(line: string): string {
   return out.join("\r\n");
 }
 
-export function icsFile(e: InterviewEvent, now = new Date()): string {
+/** A calendar of events. `name` titles a subscribed feed in the calendar app. */
+export function icsCalendar(events: InterviewEvent[], o: { now?: Date; name?: string } = {}): string {
+  const now = o.now ?? new Date();
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Linkbot//Interviewer//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    "BEGIN:VEVENT",
-    `UID:${e.uid}`,
-    `SEQUENCE:${e.sequence}`,
-    `DTSTAMP:${utc(now)}`,
-    `DTSTART:${utc(e.start)}`,
-    `DTEND:${utc(e.end)}`,
-    `SUMMARY:${text(e.title)}`,
-    `DESCRIPTION:${text(e.description)}`,
-    `URL:${e.url}`,
-    "END:VEVENT",
+    ...(o.name ? [`X-WR-CALNAME:${text(o.name)}`] : []),
+    ...events.flatMap((e) => [
+      "BEGIN:VEVENT",
+      `UID:${e.uid}`,
+      `SEQUENCE:${e.sequence}`,
+      `DTSTAMP:${utc(now)}`,
+      `DTSTART:${utc(e.start)}`,
+      `DTEND:${utc(e.end)}`,
+      `SUMMARY:${text(e.title)}`,
+      `DESCRIPTION:${text(e.description)}`,
+      `URL:${e.url}`,
+      "END:VEVENT",
+    ]),
     "END:VCALENDAR",
   ];
   return lines.map(fold).join("\r\n") + "\r\n";
 }
+
+export const icsFile = (e: InterviewEvent, now = new Date()) => icsCalendar([e], { now });
 
 export function googleCalendarUrl(e: InterviewEvent): string {
   const q = new URLSearchParams({ action: "TEMPLATE", text: e.title, dates: `${utc(e.start)}/${utc(e.end)}`, details: e.description });

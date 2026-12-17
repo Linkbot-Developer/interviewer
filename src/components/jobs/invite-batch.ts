@@ -1,13 +1,14 @@
 import type { InviteResult } from "@/app/dashboard/actions";
+import { defaultDraft, draftProblem, draftToInput, type TimingDraft } from "./timing-draft";
 
 // The AI invite form is a list of people. Each row becomes one call to the existing create-invite action,
 // one after another, and a row that fails does not stop the others.
 
-export type InviteRow = { id: string; name: string; email: string; timeFactor: number; /** Date and time of the interview as a datetime-local value, in the recruiter's zone; empty when none was given. */ startsAt: string };
+export type InviteRow = { id: string; name: string; email: string; timeFactor: number; /** When this person's interview happens, and until when the link works. */ timing: TimingDraft };
 export type Created = { row: InviteRow; result: Extract<InviteResult, { ok: true }> };
 export type Failed = { row: InviteRow; error: string };
 
-export const blankRow = (id: string): InviteRow => ({ id, name: "", email: "", timeFactor: 100, startsAt: "" });
+export const blankRow = (id: string, ttlDays = 7): InviteRow => ({ id, name: "", email: "", timeFactor: 100, timing: defaultDraft(ttlDays) });
 
 // Same bar as the server's schema: a name of two characters, and something that looks like an address.
 // The server stays the judge (z.email); this only decides whether the button is ready.
@@ -20,27 +21,24 @@ export function rowProblem(row: Pick<InviteRow, "name" | "email">): "name" | "em
 }
 
 /** Why the button is not ready: the first thing to fix, as a sentence. Null when every row is ready. */
-export function batchBlocker(rows: (Pick<InviteRow, "name" | "email"> & { startsAt?: string })[], opts: { needsTime?: boolean } = {}): string | null {
+export function batchBlocker(rows: (Pick<InviteRow, "name" | "email"> & { timing?: TimingDraft })[]): string | null {
   for (const [i, r] of rows.entries()) {
     const problem = rowProblem(r);
     if (problem === "name") return `Enter a name for person ${i + 1}.`;
     if (problem === "email") return `Enter a valid email for person ${i + 1}.`;
-    if (opts.needsTime && !r.startsAt) return `Pick a date and time for person ${i + 1}, or untick Give each person a date and time.`;
+    const timing = r.timing && draftProblem(r.timing);
+    if (timing) return `${timing.replace(/\.$/, "")} for person ${i + 1}.`;
   }
   return null;
 }
 
 /**
- * What one row sends to the create-invite action. With a time asked for and given, the time goes as an instant plus
- * the recruiter's zone (a datetime-local value is their local time); otherwise nothing about time is sent, so the
- * result is exactly the link-only invite.
+ * What one row sends to the create-invite action: the person, and with `withTiming` their timing and link expiry as
+ * instants (the form holds the recruiter's local time). A staged job's call carries no timing: stages have their own.
  */
-export function aiInviteInput(row: InviteRow, withTime: boolean, timeZone: string) {
+export function aiInviteInput(row: InviteRow, withTiming: boolean) {
   const base = { name: row.name.trim(), email: row.email.trim(), timeFactor: row.timeFactor, kind: "ai" as const };
-  if (!withTime || !row.startsAt) return base;
-  const when = new Date(row.startsAt);
-  if (Number.isNaN(when.getTime())) return base;
-  return { ...base, startsAt: when.toISOString(), timeZone };
+  return withTiming ? { ...base, ...draftToInput(row.timing) } : base;
 }
 
 /** No reply: the request may have reached the server, so the link may exist. Retrying blindly could invite the person twice. */

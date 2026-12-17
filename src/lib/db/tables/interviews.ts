@@ -107,6 +107,12 @@ export const candidates = sqliteTable(
     /** What the transcript is fetched by when it differs from the join link (Lark Minutes link, Zoom meeting UUID). */
     transcriptRef: text("transcript_ref"),
     meetingAt: timestampMs("meeting_at"),
+    /** When the AI interview takes place: the time the recruiter set or the candidate picked. The link offers it as a calendar event. */
+    scheduledAt: timestampMs("scheduled_at"),
+    /** "anytime": the candidate starts whenever they like before the link expires. "fixed": the recruiter set scheduledAt. "pick": the candidate picks scheduledAt inside pickWindows. */
+    timing: text("timing", { enum: ["anytime", "fixed", "pick"] }).notNull().default("anytime"),
+    /** For "pick": the windows the recruiter offered, UTC ms, sorted. */
+    pickWindows: text("pick_windows", { mode: "json" }).$type<{ from: number; to: number }[]>(),
     /** Set when the candidate declined transcript processing for a meeting interview. */
     consentDeclinedAt: timestampMs("consent_declined_at"),
     /** Set when a meeting stage's candidate withdrew consent after the import. Cleared when the whole application is erased. */

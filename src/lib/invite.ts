@@ -5,6 +5,7 @@ import type { Db } from "./db";
 import { candidates, type Candidate } from "./db/schema";
 import { newId } from "./ids";
 import type { InterviewState } from "./interview/state";
+import type { ParsedTiming } from "./timing";
 
 // Candidate links carry a 256-bit random token. Only its SHA-256 hash is stored.
 // A link is single-use: the first successful start consumes it and binds the
@@ -29,9 +30,10 @@ export function inviteStatus(c: Pick<Candidate, "status" | "tokenExpiresAt">, no
 
 export async function createInvite(
   db: Db,
-  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** When an AI interview is planned to take place; the link offers it as a calendar event. */ scheduledAt?: Date | null; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
+  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** When an AI interview is planned to take place; the link offers it as a calendar event. */ scheduledAt?: Date | null; /** How the time is set (lib/timing.ts); overrides `scheduledAt`. */ timing?: ParsedTiming; /** When the link stops working, instead of `ttlDays` from now. */ expiresAt?: Date; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
 ): Promise<{ candidate: Candidate; token: string; /** Live invites on the same job with the same email (any case). A warning only: the invite is still created. */ duplicateOf: string[] }> {
   const now = input.now ?? new Date();
+  const expires = input.expiresAt ?? new Date(now.getTime() + input.ttlDays * 24 * 60 * 60 * 1000);
   const emailKey = input.email.trim().toLowerCase();
   const duplicates = await db
     .select({ id: candidates.id })
@@ -46,15 +48,17 @@ export async function createInvite(
       name: input.name,
       email: input.email,
       tokenHash: hashToken(token),
-      tokenExpiresAt: new Date(now.getTime() + input.ttlDays * 24 * 60 * 60 * 1000),
+      tokenExpiresAt: expires,
       // An invite that is never used is still personal data: it gets a deletion date from the start.
-      purgeAfter: input.retentionDays === undefined ? null : new Date(now.getTime() + (input.ttlDays + input.retentionDays) * 24 * 60 * 60 * 1000),
+      purgeAfter: input.retentionDays === undefined ? null : new Date(expires.getTime() + input.retentionDays * 24 * 60 * 60 * 1000),
       timeFactor: input.timeFactor ?? 100,
       kind: input.meeting ? "meeting" : "ai",
       meetingProvider: input.meeting?.provider ?? null,
       meetingRef: input.meeting?.ref ?? null,
       meetingAt: input.meeting?.at ?? null,
-      scheduledAt: input.meeting ? null : (input.scheduledAt ?? null),
+      scheduledAt: input.meeting ? null : (input.timing?.scheduledAt ?? input.scheduledAt ?? null),
+      timing: input.meeting ? "anytime" : (input.timing?.timing ?? (input.scheduledAt ? "fixed" : "anytime")),
+      pickWindows: input.meeting ? null : (input.timing?.pickWindows ?? null),
       createdAt: now,
     })
     .returning();

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createInviteAction, type InviteResult } from "@/app/dashboard/actions";
 import { Button } from "@/components/ui/button";
@@ -8,10 +7,11 @@ import { Field, FieldError, Help } from "@/components/ui/field";
 import { Disclosure } from "@/components/ui/sheet";
 import { StatusChip } from "@/components/ui/status-chip";
 import { AdjustmentFields, timeFactorLabel } from "./adjustment-fields";
-import { AvailabilityNote } from "./availability-note";
-import { CalendarPersonLine } from "./calendar-person-line";
 import type { CreatedLinkData } from "./created-link";
 import { aiInviteInput, batchBlocker, blankRow, createBatch, type InviteRow } from "./invite-batch";
+import { TimingFields } from "./timing-fields";
+
+const TIMING_SHORT = { anytime: "Any time", fixed: "Set time", pick: "Candidate picks" } as const;
 
 /**
  * Invite several people to an AI interview in one go. Each row is one person with their own adjustment
@@ -24,15 +24,9 @@ export function AiInviteRows({
   onCreated,
   create,
   withAdjustments = true,
-  calendarLabel = null,
-  calendarPerson = null,
 }: {
   /** False when the call that creates the link cannot carry extra time. */
   withAdjustments?: boolean;
-  /** Connected calendar, if any. Offers an invitation per person; ignored when `create` replaces the call. */
-  calendarLabel?: string | null;
-  /** Present when the calendar is Lark: who is signed in to it on this device (null name: nobody), and where to sign in. */
-  calendarPerson?: { name: string | null; connectHref: string } | null;
   jobId: string;
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
   /** Replaces the call that creates one link (a staged job creates the stage 1 link through inviteApplicant). Today's call when omitted. */
@@ -45,9 +39,7 @@ export function AiInviteRows({
   const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
   const [said, setSaid] = useState("");
   const [pending, setPending] = useState(false);
-  const canInvite = Boolean(calendarLabel) && !create;
-  const [sendCal, setSendCal] = useState(false);
-  const withTime = canInvite && sendCal;
+  const withTiming = !create;
 
   // Focus follows add, remove and a finished batch; the message in the status line says why.
   const focusId = useRef<string | null>(null);
@@ -57,7 +49,7 @@ export function AiInviteRows({
     focusId.current = null;
   });
 
-  const blocker = batchBlocker(rows, { needsTime: withTime });
+  const blocker = batchBlocker(rows);
   const patch = (id: string, p: Partial<InviteRow>) => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
     setErrors((e) => {
@@ -89,7 +81,7 @@ export function AiInviteRows({
     const { created, failed } = await createBatch(
       rows,
       create ??
-        ((r) => createInviteAction(jobId, aiInviteInput(r, withTime, Intl.DateTimeFormat().resolvedOptions().timeZone))),
+        ((r) => createInviteAction(jobId, aiInviteInput(r, withTiming))),
       (n, total) => setProgress({ n, total }),
     );
     setProgress(null);
@@ -145,25 +137,13 @@ export function AiInviteRows({
                   required
                 />
               </div>
-              {withTime && (
-                <Field
-                  id={`inv-when-${row.id}`}
-                  type="datetime-local"
-                  label={<>Date and time{mark}</>}
-                  value={row.startsAt}
-                  onChange={(e) => patch(row.id, { startsAt: e.target.value })}
-                  required
-                />
-              )}
-              {withTime && calendarPerson && calendarLabel && (
-                <AvailabilityNote
-                  id={`inv-free-${row.id}`}
-                  jobId={jobId}
-                  startsAt={row.startsAt}
-                  timeFactor={row.timeFactor}
-                  calendarLabel={calendarLabel}
-                  onPick={(local) => patch(row.id, { startsAt: local })}
-                />
+              {withTiming && (
+                <Disclosure
+                  summary={<>When {first} interviews</>}
+                  meta={<span className="text-sm text-ink-3">{TIMING_SHORT[row.timing.kind]}</span>}
+                >
+                  <TimingFields idPrefix={`inv-${row.id}`} value={row.timing} onChange={(timing) => patch(row.id, { timing })} label={many ? `person ${n}` : undefined} />
+                </Disclosure>
               )}
               {withAdjustments && (
               <Disclosure
@@ -192,22 +172,6 @@ export function AiInviteRows({
         Add another person
       </Button>
       {rows.length >= 20 && <Help id="invite-max">Create these links first, then add more people.</Help>}
-
-      {!calendarLabel && !create && (
-        <Help>
-          To send calendar invitations with the links, <Link href="/dashboard/settings" className="underline">connect a calendar in Settings</Link>.
-        </Help>
-      )}
-      {canInvite && (
-        <div className="space-y-1">
-          <label className="flex min-h-6 items-center gap-2 text-body">
-            <input type="checkbox" checked={sendCal} onChange={(e) => setSendCal(e.target.checked)} className="size-4" aria-describedby="invite-cal-help" />
-            Send a calendar invitation through {calendarLabel}
-          </label>
-          <Help id="invite-cal-help">Each person gets an invitation for their own date and time, with their private link inside. Without it, you send the link yourself.</Help>
-          {sendCal && calendarPerson && calendarLabel && <CalendarPersonLine person={calendarPerson} calendarLabel={calendarLabel} />}
-        </div>
-      )}
 
       <div className="ui-dialog-sticky">
         <Button variant="primary" loading={pending} disabled={Boolean(blocker)} describedBy={blocker ? "invite-why" : undefined} className="w-full sm:w-auto">

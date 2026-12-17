@@ -33,3 +33,19 @@ export const sessions = sqliteTable(
   },
   (t) => [index("sessions_user").on(t.userId)],
 );
+
+/**
+ * A recruiter's private calendar subscription: the URL /feed/<token> lists scheduled interviews in any calendar app.
+ * One active link per owner email; only the token's hash is stored.
+ */
+export const calendarFeeds = sqliteTable(
+  "calendar_feeds",
+  {
+    id: text("id").primaryKey(),
+    ownerEmail: text("owner_email").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: timestampMs("created_at").notNull(),
+    revokedAt: timestampMs("revoked_at"),
+  },
+  (t) => [uniqueIndex("calendar_feeds_token_hash").on(t.tokenHash), index("calendar_feeds_owner").on(t.ownerEmail)],
+);

@@ -9,13 +9,13 @@ function parts(ms: number, timeZone: string, options: Intl.DateTimeFormatOptions
 }
 
 /** "14:00" */
-function clock(ms: number, timeZone: string): string {
+export function clock(ms: number, timeZone: string): string {
   const p = parts(ms, timeZone, { hour: "2-digit", minute: "2-digit" });
   return `${p.hour}:${p.minute}`;
 }
 
 /** "Friday 18 December" */
-function dayWords(ms: number, timeZone: string): string {
+export function dayWords(ms: number, timeZone: string): string {
   const p = parts(ms, timeZone, { weekday: "long", day: "numeric", month: "long" });
   return `${p.weekday} ${p.day} ${p.month}`;
 }
@@ -26,7 +26,7 @@ export function whenWords(ms: number, timeZone: string): string {
 }
 
 /** "Jakarta" from "Asia/Jakarta". */
-function zoneCity(timeZone: string): string {
+export function zoneCity(timeZone: string): string {
   return (timeZone.split("/").pop() ?? timeZone).replace(/_/g, " ");
 }
 

@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { googleCalendarUrl } from "@/lib/ics";
+import { interviewEventForToken, liveLink } from "@/lib/interview-event";
+import { slots } from "@/lib/timing";
 import { eq } from "drizzle-orm";
 import { CandidateFlow } from "@/components/candidate/flow";
 import type { CandidateConfig, Stage } from "@/components/candidate/types";
@@ -12,7 +15,7 @@ import { recordingProcessor, sessionRecords } from "@/lib/recording/availability
 import { languageLabel } from "@/lib/branding";
 import { getDb } from "@/lib/db";
 import { jobs, settings } from "@/lib/db/schema";
-import { capabilities } from "@/lib/env";
+import { appUrl, capabilities } from "@/lib/env";
 import { effectiveMeetingNoticeVersion, effectiveNoticeVersion, processors } from "@/lib/processors";
 import { touch } from "@/lib/interview/session";
 import { MEETING_LABELS } from "@/lib/meetings/import";
@@ -102,6 +105,20 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
     };
     // Only the AI model reads an imported transcript; speech services play no part.
     config.processors = [{ name: label, receives: "the meeting itself and its transcript, under the agency's own account", when: "always" }, ...config.processors.filter((p) => p.when === "always" && !/speech|ElevenLabs|Simli|avatar/i.test(p.name))];
+  }
+
+  if (known && (stage.kind === "lobby" || stage.kind === "meeting")) {
+    const h = await headers();
+    const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+    const event = await interviewEventForToken(db, token, appUrl() ?? `${h.get("x-forwarded-proto") ?? (/^(localhost|127\.)/.test(host) ? "http" : "https")}://${host}`);
+    if (event) config.calendar = { startsAt: event.start.toISOString(), googleUrl: googleCalendarUrl(event), icsUrl: `/i/${token}/calendar` };
+    const link = stage.kind === "lobby" && found.kind === "ai" ? await liveLink(db, token) : undefined;
+    if (link?.c.timing === "pick") {
+      const end = link.c.tokenExpiresAt.getTime() - link.minutes * 60_000;
+      config.timing = { kind: "pick", slots: slots(link.c.pickWindows ?? [], link.minutes, Date.now()).filter((t) => t <= end).slice(0, 300), picked: link.c.scheduledAt?.toISOString() ?? null };
+    } else if (link?.c.timing === "anytime" && !event) {
+      config.timing = { kind: "anytime", expiresAt: link.c.tokenExpiresAt.toISOString(), calendarPath: `/i/${token}/calendar` };
+    }
   }
 
   return (

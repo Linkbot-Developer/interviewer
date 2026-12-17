@@ -1,0 +1,1 @@
+ALTER TABLE `candidates` ADD `scheduled_at` integer;

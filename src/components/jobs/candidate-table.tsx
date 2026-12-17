@@ -163,7 +163,7 @@ export function CandidateTable({ rows, preview = 10 }: { rows: CandidateRowView[
                           </LinkButton>
                         )}
                         {r.reopen && <ReopenInterview candidateId={r.id} />}
-                        {r.edit && r.email && <EditInvite candidateId={r.id} name={r.name} email={r.email} timeFactor={r.edit.canAdjust ? r.timeFactor : undefined} />}
+                        {r.edit && r.email && <EditInvite candidateId={r.id} name={r.name} email={r.email} timeFactor={r.edit.canAdjust ? r.timeFactor : undefined} timing={r.timing} />}
                       </div>
                     </td>
                   </tr>

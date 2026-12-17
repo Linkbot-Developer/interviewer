@@ -45,11 +45,11 @@ describe("the availability note", () => {
     expect(new Date(toLocalInputValue(d)).getTime()).toBe(d.getTime());
   });
 
-  it("is advice only: the invite form never disables sending because of it", () => {
-    const src = read("src/components/jobs/ai-invite-rows.tsx");
-    expect(src).toContain("<AvailabilityNote");
-    expect(src).toMatch(/withTime && calendarPerson && calendarLabel && \(\s*<AvailabilityNote/);
-    expect(src.slice(src.indexOf("const blocker"), src.indexOf("const patch"))).not.toMatch(/availab|busy/i);
+  it("is advice only, on the meeting form where the interviewer attends: it never disables sending", () => {
+    const src = read("src/components/jobs/human-invite-form.tsx");
+    expect(src).toMatch(/calendarPerson && calendarLabel && <AvailabilityNote/);
+    expect(src).toMatch(/<Button variant="primary" loading=\{pending\} className/);
+    expect(read("src/components/jobs/ai-invite-rows.tsx")).not.toContain("AvailabilityNote");
   });
 });
 

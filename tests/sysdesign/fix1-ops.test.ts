@@ -37,6 +37,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
 import { createInviteAction, regenerateInviteAction, saveSettings } from "@/app/dashboard/actions";
 import { adjustInvite } from "@/app/dashboard/invites/actions";
+import { updateInviteTimingAction } from "@/app/dashboard/timing-actions";
 import { POST as consentPost } from "@/app/api/meeting/consent/route";
 import { POST as startPost } from "@/app/api/interview/start/route";
 import { authenticate, startSession } from "@/lib/auth";
@@ -281,16 +282,17 @@ describe("M5 privacy: lowering retention lowers existing deletion dates", () => 
 });
 
 describe("m2 at the call sites: the actions pass the signed-in person to the calendar", () => {
-  it("createInviteAction (with an invitation) and regenerateInviteAction write calendar_invite_* rows under the recruiter's email, never 'recruiter'", async () => {
+  it("createInviteAction (a meeting with an invitation) and regenerateInviteAction write calendar_invite_* rows under the recruiter's email, never 'recruiter'", async () => {
     await signIn();
-    await db.update(settings).set({ calendarProvider: "google" }).where(eq(settings.id, 1));
+    // Only a meeting invite goes through the connected calendar; an AI interview's time is an Add to calendar event on the link.
+    await db.update(settings).set({ calendarProvider: "google", transcriptProviders: ["google"] }).where(eq(settings.id, 1));
     // a calendar counts as connected when its adapter reports nothing missing and an organizer email exists (RECRUITER_EMAIL)
     vi.spyOn(CALENDARS.google, "missing").mockReturnValue([]);
     vi.spyOn(CALENDARS.google, "schedule").mockResolvedValue({ provider: "google", eventId: "ev1", calendarId: "cal1" });
     const update = vi.spyOn(CALENDARS.google, "update").mockResolvedValue(undefined);
     try {
       const to = email();
-      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, sendInvitation: true, startsAt: new Date(Date.now() + DAY).toISOString(), timeZone: "UTC" });
+      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, kind: "meeting", meetingProvider: "google", sendInvitation: true, startsAt: new Date(Date.now() + DAY).toISOString(), timeZone: "UTC" });
       expect(created).toMatchObject({ ok: true, calendar: { ok: true } });
       const [candidate] = await db.select().from(candidates).where(eq(candidates.email, to));
       const id = candidate!.id;
@@ -305,8 +307,66 @@ describe("m2 at the call sites: the actions pass the signed-in person to the cal
         ["calendar_invite_updated", ENV_EMAIL],
       ]);
     } finally {
+      await db.update(settings).set({ calendarProvider: null, transcriptProviders: [] }).where(eq(settings.id, 1));
+    }
+  });
+
+  it("an AI invite with a time stores it for the link's calendar event and sends nothing through the connected calendar", async () => {
+    await signIn();
+    await db.update(settings).set({ calendarProvider: "google" }).where(eq(settings.id, 1));
+    vi.spyOn(CALENDARS.google, "missing").mockReturnValue([]);
+    const schedule = vi.spyOn(CALENDARS.google, "schedule");
+    try {
+      const to = email();
+      const at = new Date(Date.now() + DAY);
+      const created = await createInviteAction("job1", { name: "Sam Lee", email: to, startsAt: at.toISOString(), timeZone: "UTC" });
+      expect(created).toMatchObject({ ok: true });
+      expect(created).not.toHaveProperty("calendar.ok");
+      expect(schedule).not.toHaveBeenCalled();
+      const [candidate] = await db.select().from(candidates).where(eq(candidates.email, to));
+      expect(candidate!.scheduledAt?.getTime()).toBe(at.getTime());
+    } finally {
       await db.update(settings).set({ calendarProvider: null }).where(eq(settings.id, 1));
     }
+  });
+
+  it("an AI invite stores the recruiter's timing and expiry, and refuses windows past the expiry", async () => {
+    await signIn();
+    const to = email();
+    const from = Math.ceil((Date.now() + DAY) / 1_800_000) * 1_800_000;
+    const expiresAt = new Date(from + 2 * DAY);
+    const windows = [{ from: new Date(from).toISOString(), to: new Date(from + 3 * 3_600_000).toISOString() }];
+    expect(await createInviteAction("job1", { name: "Sam Lee", email: to, timing: { kind: "pick", windows }, expiresAt: expiresAt.toISOString() })).toMatchObject({ ok: true, expiresAt: expiresAt.getTime() });
+    const [c] = await db.select().from(candidates).where(eq(candidates.email, to));
+    expect(c).toMatchObject({ timing: "pick", scheduledAt: null, pickWindows: [{ from, to: from + 3 * 3_600_000 }] });
+    expect(c!.tokenExpiresAt.getTime()).toBe(expiresAt.getTime());
+    const late = await createInviteAction("job1", { name: "Sam Lee", email: email(), timing: { kind: "pick", windows }, expiresAt: new Date(from + 3_600_000).toISOString() });
+    expect(late).toMatchObject({ ok: false });
+    expect(await createInviteAction("job1", { name: "Sam Lee", email: email(), timing: { kind: "fixed", at: "tomorrow" } as never })).toMatchObject({ ok: false });
+  });
+
+  it("updateInviteTimingAction changes an unstarted invite's timing and expiry, keeps a picked time that still fits, and refuses a started one", async () => {
+    await signIn();
+    const from = Math.ceil((Date.now() + DAY) / 1_800_000) * 1_800_000;
+    const win = (h: number) => [{ from: new Date(from).toISOString(), to: new Date(from + h * 3_600_000).toISOString() }];
+    const expiresAt = new Date(from + 5 * DAY).toISOString();
+    const { candidate } = await createInvite(db, { jobId: "job1", name: "Ana Diaz", email: email(), ttlDays: 7, timing: { timing: "pick", scheduledAt: new Date(from + 3_600_000), pickWindows: [{ from, to: from + 3 * 3_600_000 }] } });
+
+    expect(await updateInviteTimingAction(candidate.id, { timing: { kind: "pick", windows: win(4) }, expiresAt })).toEqual({ ok: true });
+    let [c] = await db.select().from(candidates).where(eq(candidates.id, candidate.id));
+    expect(c!.scheduledAt?.getTime()).toBe(from + 3_600_000);
+    expect(c!.tokenExpiresAt.toISOString()).toBe(expiresAt);
+
+    expect(await updateInviteTimingAction(candidate.id, { timing: { kind: "pick", windows: win(1) }, expiresAt })).toEqual({ ok: true });
+    [c] = await db.select().from(candidates).where(eq(candidates.id, candidate.id));
+    expect(c!.scheduledAt).toBeNull();
+
+    expect(await updateInviteTimingAction(candidate.id, { timing: { kind: "anytime" }, expiresAt: new Date(Date.now() + 200 * DAY).toISOString() })).toMatchObject({ ok: false });
+    expect(await updateInviteTimingAction(candidate.id, { timing: { kind: "pick", windows: "x" } as never, expiresAt })).toMatchObject({ ok: false });
+    await db.update(candidates).set({ status: "started" }).where(eq(candidates.id, candidate.id));
+    expect(await updateInviteTimingAction(candidate.id, { timing: { kind: "anytime" }, expiresAt })).toEqual({ ok: false, error: "The interview has started, so its timing can no longer change." });
+    const audits = await db.select().from(auditLog).where(and(eq(auditLog.candidateId, candidate.id), eq(auditLog.action, "invite_timing_updated")));
+    expect(audits).toHaveLength(2);
   });
 });
 

@@ -16,6 +16,7 @@ import { generateGuide } from "@/lib/guide/generate";
 import { allCompetencies, guideIssues, guideSchema } from "@/lib/guide/schema";
 import { newId } from "@/lib/ids";
 import { TIME_FACTORS, createInvite, generateToken, hashToken } from "@/lib/invite";
+import { MAX_EXPIRY_DAYS, parseTiming, timingInputSchema, type TimingInput } from "@/lib/timing";
 import { deleteCandidateData, purgeExpired, recomputeRetention } from "@/lib/retention";
 import { firstRatingRefusal, saveRating } from "@/lib/review/ledger";
 import { activeCalendar, activeEvents, invitationText, sendInvitation, updateInvitations } from "@/lib/meetings/calendar";
@@ -118,10 +119,14 @@ const inviteInput = z.object({
   kind: z.enum(["ai", "meeting"]).default("ai"),
   meetingProvider: z.enum(["lark", "microsoft", "google", "zoom"]).optional(),
   meetingRef: z.string().trim().max(2000).optional(),
-  /** When the interview takes place, as an ISO instant; with a calendar configured, an invitation is sent. */
+  /** When the interview takes place, as an ISO instant. An AI interview's link offers it as a calendar event; a meeting can also get an invitation from the connected calendar. */
   startsAt: z.iso.datetime({ offset: true }).optional(),
   timeZone: z.string().trim().max(64).optional(),
   sendInvitation: z.boolean().default(false),
+  /** When an AI interview happens; any time before the link expires when omitted. */
+  timing: timingInputSchema.optional(),
+  /** When the link stops working, as an ISO instant; the default lifetime when omitted. */
+  expiresAt: z.iso.datetime({ offset: true }).optional(),
 });
 
 export type InviteResult =
@@ -138,7 +143,7 @@ const validZone = (tz: string | undefined) => {
   }
 };
 
-export async function createInviteAction(jobId: string, input: { name: string; email: string; timeFactor?: number; kind?: "ai" | "meeting"; meetingProvider?: MeetingProvider; meetingRef?: string; startsAt?: string; timeZone?: string; sendInvitation?: boolean }): Promise<InviteResult> {
+export async function createInviteAction(jobId: string, input: { name: string; email: string; timeFactor?: number; kind?: "ai" | "meeting"; meetingProvider?: MeetingProvider; meetingRef?: string; startsAt?: string; timeZone?: string; sendInvitation?: boolean; timing?: TimingInput; expiresAt?: string }): Promise<InviteResult> {
   const who = await requireRecruiter();
   const parsed = inviteInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the details." };
@@ -163,19 +168,24 @@ export async function createInviteAction(jobId: string, input: { name: string; e
     if (!(cfg?.transcriptProviders ?? []).includes(d.meetingProvider)) return { ok: false, error: `Transcript import for ${MEETING_LABELS[d.meetingProvider]} is switched off in Settings.` };
     meeting = { provider: d.meetingProvider, ref: d.meetingRef || null, at: startsAt };
   }
-  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, timeFactor: d.timeFactor, meeting, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
+  const now = new Date();
+  const expiresAt = d.expiresAt ? new Date(d.expiresAt) : undefined;
+  if (expiresAt && expiresAt.getTime() <= now.getTime()) return { ok: false, error: "The link's expiry must be in the future." };
+  if (expiresAt && expiresAt.getTime() > now.getTime() + MAX_EXPIRY_DAYS * DAY) return { ok: false, error: `The link can stay open for at most ${MAX_EXPIRY_DAYS} days.` };
+  const timing = meeting ? undefined : parseTiming(d.timing, { now, expiresAt: expiresAt ?? new Date(now.getTime() + inviteTtlDays() * DAY), minutes: Math.round((job.lengthMinutes * d.timeFactor) / 100) });
+  if (timing && "error" in timing) return { ok: false, error: timing.error };
+  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, timeFactor: d.timeFactor, meeting, scheduledAt: startsAt, timing, expiresAt, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
   // Action code only: extra time is an adjustment and stays out of the audit text.
   await audit(db, { actor: who.email, action: "invite_created", candidateId: candidate.id, jobId });
   const link = `${base}/i/${token}`;
   let calendar: { ok: boolean; message: string } | undefined;
   const provider = activeCalendar(cfg?.calendarProvider);
-  if (d.sendInvitation && startsAt) {
+  if (meeting && d.sendInvitation && startsAt) {
     if (!provider) {
       calendar = { ok: false, message: "No calendar is connected (see Settings). Send the link yourself." };
     } else {
-      // A stage session's invitation says the stage's length; any other session's says the job's, as before.
-      const minutes = meeting ? job.lengthMinutes : Math.round(((await loadSessionJob(db, job, candidate)).lengthMinutes * candidate.timeFactor) / 100);
-      const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: meeting ? { kind: "meeting", providerLabel: MEETING_LABELS[meeting.provider], meetingUrl: /^https:\/\/\S+$/.test(meeting.ref ?? "") ? meeting.ref : null } : { kind: "ai" } });
+      const minutes = job.lengthMinutes;
+      const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link, minutes, invite: { kind: "meeting", providerLabel: MEETING_LABELS[meeting.provider], meetingUrl: /^https:\/\/\S+$/.test(meeting.ref ?? "") ? meeting.ref : null } });
       const sent = await sendInvitation(db, { provider, candidate, text, when: { start: startsAt, end: new Date(startsAt.getTime() + (minutes + 5) * 60 * 1000), timeZone: validZone(d.timeZone) }, actor: who.email, organizer: await currentOrganizer(provider) });
       calendar = sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error };
     }

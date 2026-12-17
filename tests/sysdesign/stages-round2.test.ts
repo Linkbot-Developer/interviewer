@@ -299,7 +299,9 @@ describe("consumers ask for the session's own stage", () => {
     expect(src("src/app/dashboard/review/actions.ts")).toContain("loadSessionGuide(db, job, row)");
     const a = src("src/app/dashboard/actions.ts");
     expect(a).toContain("loadSessionGuide(db, job, row)");
-    expect(a.match(/loadSessionJob\(db, job/g)?.length).toBeGreaterThanOrEqual(2);
+    // A renewed link's invitation (actions) and the link's own calendar event (interview-event) both say the stage's length.
+    expect(a).toContain("loadSessionJob(db, job, row)");
+    expect(src("src/lib/interview-event.ts")).toContain("loadSessionJob(db, job, c)");
   });
 });
 

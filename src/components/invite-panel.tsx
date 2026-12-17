@@ -120,7 +120,7 @@ export function InvitePanel({
           />
         )}
 
-        {!staged && (kind === "ai" ? <AiInviteRows jobId={jobId} onCreated={onCreated} calendarLabel={calendarLabel} calendarPerson={calendarPerson} /> : <HumanInviteForm jobId={jobId} calendarLabel={calendarLabel} meetingProviders={meetingProviders} onCreated={onCreated} />)}
+        {!staged && (kind === "ai" ? <AiInviteRows jobId={jobId} onCreated={onCreated} /> : <HumanInviteForm jobId={jobId} calendarLabel={calendarLabel} calendarPerson={calendarPerson} meetingProviders={meetingProviders} onCreated={onCreated} />)}
       </div>
       <p role="status" className="sr-only">
         {said}

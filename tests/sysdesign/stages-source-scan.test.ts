@@ -52,6 +52,7 @@ const WRITERS: Record<string, { files: Record<string, string>; pattern: RegExp }
       "src/lib/interview/session.ts": "finalize: single-session rule only (multi-stage skips it and calls recomputeRetention)",
       "src/lib/meetings/import.ts": "import: single-session rule only (multi-stage skips it and calls recomputeRetention)",
       "src/app/dashboard/actions.ts": "regenerate / reopen: single-session rule only; the retention-change path writes the one new date",
+      "src/app/dashboard/timing-actions.ts": "updateInviteTimingAction: single-session rule only (it refuses a staged invite); the date moves with the new link expiry",
     },
   },
   // A patch built elsewhere (`const patch = { decision: ... }; db.update(candidates).set(patch)`), a call, or a spread cannot be

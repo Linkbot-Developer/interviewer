@@ -11,6 +11,17 @@ import { activeCalendar, CALENDAR_LABELS } from "@/lib/meetings/calendar";
 import { getLarkPerson } from "@/lib/meetings/lark-identity";
 import { inspectUpcoming, upcomingInterviews, type Live, type UpcomingRow } from "@/lib/meetings/upcoming";
 import type { Rsvp } from "@/lib/meetings/types";
+import { awaitingPick, scheduledInterviews, type AgendaRow } from "@/lib/agenda";
+import { activeFeed } from "@/lib/calendar-feed";
+import { FeedControls } from "./feed-controls";
+import { LocalWhen } from "./local-when";
+
+const SOURCE_WORDS: Record<AgendaRow["source"], string> = {
+  fixed: "AI interview at the time you set.",
+  picked: "AI interview at the time the candidate picked.",
+  meeting: "Meeting with an interviewer.",
+  stage: "Stage window opens.",
+};
 
 export const metadata = { title: "Interviews coming up" };
 export const dynamic = "force-dynamic";
@@ -77,13 +88,14 @@ function InterviewItem({ row, live, mine, fallbackLabel }: { row: UpcomingRow; l
 }
 
 export default async function InterviewsPage({ searchParams }: { searchParams: Promise<{ show?: string; lark?: string }> }) {
-  await requireRecruiter();
+  const who = await requireRecruiter();
   const sp = await searchParams;
   const db = await getDb();
   const cfg = await loadSettings(db, "calendarProvider");
   const provider = activeCalendar(cfg?.calendarProvider);
   const person = provider === "lark" ? await getLarkPerson() : null;
   const myRef = person ? `lark:${person.id}` : null;
+  const [agenda, waiting, feed] = await Promise.all([scheduledInterviews(db), awaitingPick(db), activeFeed(db, who.email)]);
   const all = await upcomingInterviews(db);
   const mineOnly = Boolean(person) && sp.show !== "all";
   const rows = mineOnly ? all.filter((r) => r.organizerRef === myRef) : all;
@@ -96,7 +108,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
       <PageHeader
         title="Interviews coming up"
         back={{ href: "/dashboard", label: "Review" }}
-        subtitle="Scheduled by calendar invitation. Answers and moves are read from the calendar when this page opens, so a change made there shows here the next time you look."
+        subtitle="Every interview with a time, across all jobs: set by you, picked by the candidate, a meeting or a stage window. Any-time interviews have no time, so they are not listed."
       />
       {notice && (
         <p role="status" className="mb-4 text-body text-ink-2">
@@ -104,7 +116,55 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
         </p>
       )}
       <Sheet>
-        <Section title={mineOnly ? `Yours, ${person!.name}` : "Everyone"} titleId="coming-up">
+        <Section title="Scheduled" titleId="agenda">
+          {agenda.length === 0 ? (
+            <EmptyState title="No interviews have a time yet.">Give an invite a set time, or let the candidate pick one, and it shows up here.</EmptyState>
+          ) : (
+            <ul className="divide-y divide-rule">
+              {agenda.map((r) => (
+                <li key={r.candidateId} className="py-4">
+                  <p className="text-body font-medium">
+                    <LocalWhen start={r.start.getTime()} end={r.end.getTime()} />
+                  </p>
+                  <p className="mt-1 text-body">
+                    <Link href={`/dashboard/candidates/${r.candidateId}`} className="underline">
+                      {r.candidateName}
+                    </Link>
+                    <span className="text-ink-2">, </span>
+                    <Link href={`/dashboard/jobs/${r.jobId}`} className="text-ink-2 underline">
+                      {r.jobTitle}
+                    </Link>
+                  </p>
+                  <p className="mt-1 text-sm text-ink-2">{SOURCE_WORDS[r.source]}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+        {waiting.length > 0 && (
+          <Section title="Waiting for the candidate to pick a time" titleId="awaiting-pick">
+            <ul className="divide-y divide-rule">
+              {waiting.map((r) => (
+                <li key={r.candidateId} className="py-3 text-body">
+                  <Link href={`/dashboard/candidates/${r.candidateId}`} className="underline">
+                    {r.candidateName}
+                  </Link>
+                  <span className="text-ink-2">
+                    , {r.jobTitle}. Link works until <span className="num">{r.expiresAt.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })}</span>.
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+        <Section title="Your calendar feed" titleId="feed">
+          <FeedControls activeSince={feed ? feed.createdAt.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" }) : null} />
+        </Section>
+      </Sheet>
+      {(provider || all.length > 0) && (
+      <Sheet>
+        <Section title={mineOnly ? `Calendar invitations: yours, ${person!.name}` : "Calendar invitations"} titleId="coming-up">
+          <p className="mb-4 text-sm text-ink-2">Meetings invited through {label}. Answers and moves are read from the calendar when this page opens.</p>
           {provider === "lark" && !person && (
             <div className="mb-5 text-body text-ink-2">
               <p>This login may be used by several people, so Lark does not know which of you is here.</p>
@@ -135,6 +195,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
           )}
         </Section>
       </Sheet>
+      )}
     </PageShell>
   );
 }

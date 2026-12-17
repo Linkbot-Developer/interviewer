@@ -10,6 +10,7 @@ import { browserSttAvailable, serverSttAvailable } from "@/lib/voice/stt";
 import { DEFAULT_PARTS_OPEN, NoticeParts } from "./notice-parts";
 import { RichText } from "./rich";
 import { BackLink, CandidateShell } from "./shell";
+import { InterviewTime } from "./interview-time";
 import { StageBlock, StageDateBlock } from "./stage-view";
 import type { CandidateConfig, JoinResult } from "./types";
 import * as W from "./wording";
@@ -210,6 +211,7 @@ export function Lobby({
             </p>
           </>
         )}
+        <InterviewTime config={config} />
 
         <section aria-labelledby="ai-heading" className="mt-8">
           <h2 id="ai-heading" ref={focusStep} tabIndex={-1} className="text-title3 outline-none">

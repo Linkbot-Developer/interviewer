@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { listUsers } from "@/app/dashboard/users/actions";
 import { AddPerson } from "@/components/users/add-person";
 import { RoleChip, UserRow, type PersonRow } from "@/components/users/user-row";
@@ -8,7 +7,7 @@ import { PageShell } from "@/components/ui/page-shell";
 import { Sheet } from "@/components/ui/sheet";
 import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { settings } from "@/lib/db/schema";
+import { loadSettings } from "@/lib/settings";
 
 export const metadata = { title: "Users" };
 
@@ -19,7 +18,6 @@ const BACK = { href: "/dashboard/settings", label: "Settings" } as const;
 export default async function UsersPage() {
   const who = await requireRecruiter();
 
-  // Saying "administrators only" is kinder than a not-found page and reveals nothing.
   if (who.role !== "admin") {
     return (
       <PageShell width="narrow">
@@ -29,7 +27,7 @@ export default async function UsersPage() {
   }
 
   const db = await getDb();
-  const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
+  const cfg = await loadSettings(db, "agencyName");
   const { users, bootstrapAdmin } = await listUsers();
   const people: PersonRow[] = users.map((u) => ({
     id: u.id,

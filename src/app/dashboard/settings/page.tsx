@@ -1,4 +1,4 @@
-import { and, count, eq, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, count, isNotNull, isNull, lte } from "drizzle-orm";
 import { runPurge } from "@/app/dashboard/actions";
 import { SettingsForm } from "@/components/settings-form";
 import { IntegrationsForm } from "@/components/meetings";
@@ -14,7 +14,8 @@ import { MEETING_PROVIDERS, TRANSCRIPT_SOURCES } from "@/lib/meetings/transcript
 import type { CalendarProvider } from "@/lib/meetings/types";
 import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { candidates, settings } from "@/lib/db/schema";
+import { candidates } from "@/lib/db/schema";
+import { loadSettings } from "@/lib/settings";
 import { capabilities, llmBackend, ttsBackend } from "@/lib/env";
 import { DEFAULT_ACCENT } from "@/components/ui/accent";
 
@@ -23,14 +24,15 @@ export const metadata = { title: "Settings" };
 export default async function SettingsPage() {
   const who = await requireRecruiter();
   const db = await getDb();
-  const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
+  const cfg = await loadSettings(db);
   const [due] = await db
     .select({ n: count() })
     .from(candidates)
     .where(and(isNull(candidates.deletedAt), isNotNull(candidates.purgeAfter), lte(candidates.purgeAfter, new Date())));
   const caps = capabilities();
+  const llm = llmBackend();
   const rows: [string, string][] = [
-    ["AI model", llmBackend() === "claude" ? "Claude API (Anthropic SDK)" : llmBackend() === "gateway" ? "Vercel AI Gateway" : "Not configured: scripted demo"],
+    ["AI model", llm === "claude" ? "Claude API (Anthropic SDK)" : llm === "gateway" ? "Vercel AI Gateway" : "Not configured: scripted demo"],
     ["Speech to text", caps.serverStt ? "Browser speech recognition, server model as fallback" : "Browser speech recognition only"],
     ["Text to speech", caps.serverTts ? (ttsBackend() === "elevenlabs" ? "ElevenLabs" : "Server model via AI Gateway") : "Browser speech synthesis"],
     ["Avatar", caps.avatar === "hosted" ? "Hosted real-time avatar" : caps.avatarDegraded ? "Local portrait (hosted requested but not fully configured)" : "Local animated portrait"],

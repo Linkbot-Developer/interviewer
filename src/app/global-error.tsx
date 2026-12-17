@@ -1,8 +1,6 @@
 "use client";
 
-// Replaces the root layout when it fails, so it brings its own <html> and no stylesheet.
-// Inline style attributes are allowed by the CSP; the values are the Wave 5 design tokens (ink #1d1d1f, ink-2 #515154,
-// canvas #f5f5f7, accent fill #0f5c6e, control radius 10px, 44px control, title2 28px/1.2).
+// Error page that replaces the root layout when it fails; renders its own <html> with inline styles.
 export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
   return (
     <html lang="en">

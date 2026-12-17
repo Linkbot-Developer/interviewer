@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { triggerMaintenance } from "@/lib/maintenance-trigger";
 
-/** Liveness and readiness: answers 200 only when the database can be queried. Reveals no configuration. */
+/** Liveness and readiness: answers 200 only when the database can be queried. */
 export async function GET() {
   try {
     const db = await getDb();

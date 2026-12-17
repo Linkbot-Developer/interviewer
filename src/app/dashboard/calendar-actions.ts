@@ -31,8 +31,8 @@ const zoneOk = (tz: unknown): string => {
 };
 
 /**
- * Is the person whose calendar the invitation goes on free at this time? Reads busy times only (no titles) and
- * never throws: a calendar that is down just means no answer, and the recruiter can still send the invitation.
+ * Whether the person whose calendar the invitation goes on is free at this time. Reads busy times only (no titles).
+ * Never throws: a failed calendar read answers `error`.
  */
 export async function checkAvailabilityAction(input: { jobId: string; startsAt: string; timeFactor: number; timeZone: string }): Promise<Availability> {
   await requireRecruiter();

@@ -10,6 +10,7 @@ type Params = Record<string, unknown> & { model: string };
 const sdk = vi.hoisted(() => ({
   calls: [] as { backend: "claude" | "gateway"; params: Record<string, unknown> & { model: string }; startedAt: number }[],
   reply: (_directive: string): string => "[[stay]] Understood.",
+  offered: 0,
   pulled: 0,
   closedEarly: 0,
 }));
@@ -38,6 +39,7 @@ vi.mock("@anthropic-ai/sdk", () => {
           const last = messages[messages.length - 1]!;
           const directive = last.role === "system" ? String(last.content) : (system[1]?.text ?? "");
           const parts = chunks(sdk.reply(directive));
+          sdk.offered += parts.length;
           return {
             [Symbol.asyncIterator]() {
               let i = 0;
@@ -80,6 +82,7 @@ vi.mock("ai", async (importOriginal) => {
       const last = messages[messages.length - 1];
       const directive = last?.role === "system" ? String(last.content) : String(opts.instructions ?? "");
       const parts = chunks(sdk.reply(directive));
+      sdk.offered += parts.length;
       return {
         textStream: {
           [Symbol.asyncIterator]() {
@@ -427,6 +430,24 @@ describe("one fixture interview: what the live turns send", () => {
       const before = requests[i - 1]!.messages.slice(0, -1).map((m) => `${m.role}:${textOf(m.content)}`);
       const after = requests[i]!.messages.map((m) => `${m.role}:${textOf(m.content)}`);
       expect(after.slice(0, before.length)).toEqual(before);
+    }
+  });
+
+  it("stops reading the model once the guard has stopped, and speaks the same sentences", async () => {
+    // A model that keeps talking after every reply. Its first extra sentence names the guide, which the guard rejects on every step, so all of it is dropped.
+    const ramble = " The guide has more for us after this. I can also go over the next part in more detail if that would help, there is no rush at all.";
+    for (const backend of ["claude", "gateway"] as const) {
+      const offered = sdk.offered;
+      const pulled = sdk.pulled;
+      sdk.reply = (d) => reply(d) + ramble;
+      const run = await interview(backend).finally(() => (sdk.reply = reply));
+      const read = sdk.pulled - pulled;
+      const sent = sdk.offered - offered;
+      if (process.env.COST_REPORT) console.log(`${backend}: read ${read} of ${sent} streamed words when the model rambles`);
+      expect(run.sentences.map((s) => s.v)).toEqual((backend === "claude" ? claudeRun : gatewayRun).sentences.map((s) => s.v));
+      // The guard must read the first extra sentence (and the next word, to see that it ended) before it can reject it; the rest stays unread.
+      const unreadable = chunks(ramble).length - chunks(" The guide has more for us after this. I").length;
+      expect(read).toBeLessThanOrEqual(sent - run.calls.length * unreadable);
     }
   });
 

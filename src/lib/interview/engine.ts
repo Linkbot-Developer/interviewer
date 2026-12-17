@@ -273,7 +273,12 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
             volatile: turnPrompt(guide, state, directive, firstName, step, stage, recent),
             messages: toMessages(history),
           });
-          for await (const delta of stream) release(parser.push(delta));
+          // Once the guard has stopped, the rest of the reply would be dropped: leaving the loop closes the stream, so the
+          // provider stops writing and the guide's question below goes out now instead of after the model finishes.
+          for await (const delta of stream) {
+            release(parser.push(delta));
+            if (held.guard?.stopped) break;
+          }
           release(parser.flush());
           const unfinished = held.guard?.flush();
           if (unfinished) {

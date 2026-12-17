@@ -6,61 +6,72 @@ import { describe, expect, it, vi } from "vitest";
 import { AdjustmentFields, TIME_OPTIONS, timeFactorLabel } from "@/components/jobs/adjustment-fields";
 import { AdjustInvite } from "@/components/jobs/adjust-invite";
 import { AiInviteRows } from "@/components/jobs/ai-invite-rows";
+import { CandidateList } from "@/components/jobs/candidate-list";
 import { HumanInviteForm } from "@/components/jobs/human-invite-form";
+import type { Candidate } from "@/lib/db/schema";
 
-vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn() }));
+vi.mock("@/app/dashboard/actions", () => ({ createInviteAction: vi.fn(), regenerateInviteAction: vi.fn(), reopenInterviewAction: vi.fn() }));
 vi.mock("@/app/dashboard/invites/actions", () => ({ adjustInvite: vi.fn() }));
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
-const count = (s: string, needle: string) => s.split(needle).length - 1;
 const noop = () => undefined;
-const fields = (allowText: boolean, formName = true) => html(h(AdjustmentFields, { idPrefix: "t", timeFactor: 100, allowText, onTimeFactor: noop, onAllowText: noop, formName }));
+const fields = () => html(h(AdjustmentFields, { idPrefix: "t", timeFactor: 100, onTimeFactor: noop }));
+/** No control or wording that would let a recruiter allow typed answers: interviews are voice and video only. */
+const noTyping = (out: string) => {
+  expect(out).not.toContain("allowText");
+  expect(out).not.toContain('type="checkbox"');
+  expect(out).not.toMatch(/typed answers/i);
+};
 
 describe("adjustment fields, as submitted to adjustInvite", () => {
-  it("sends allowText exactly once, as an explicit false when the box is off", () => {
-    const out = fields(false);
-    expect(count(out, 'name="allowText"')).toBe(1);
-    expect(out).toContain('type="hidden" name="allowText" value="false"');
-  });
-
-  it("sends an explicit true when the box is on, still exactly once", () => {
-    const out = fields(true);
-    expect(count(out, 'name="allowText"')).toBe(1);
-    expect(out).toContain('type="hidden" name="allowText" value="true"');
-  });
-
-  it("gives the checkbox itself no name, so FormData has no second allowText to disagree with the hidden one", () => {
-    const checkbox = fields(true).match(/<input[^>]*type="checkbox"[^>]*>/)?.[0] ?? "";
-    expect(checkbox).not.toBe("");
-    expect(checkbox).not.toContain("name=");
-  });
-
-  it("sends nothing named allowText when it is not part of a form (the batch rows)", () => {
-    expect(count(fields(true, false), 'name="allowText"')).toBe(0);
+  it("offers extra time only: no typed-answers option", () => {
+    noTyping(fields());
   });
 
   it("offers the server's four time factors, labelled in plain percent", () => {
     expect(TIME_OPTIONS.map((o) => o.value)).toEqual([100, 125, 150, 200]);
     expect(timeFactorLabel(125)).toBe("25%");
     expect(timeFactorLabel(100)).toBe("None");
-    expect(fields(false)).toContain('name="timeFactor"');
+    expect(fields()).toContain('name="timeFactor"');
   });
 });
 
 describe("Adjust on a candidate row", () => {
   it("is closed until asked for, and its toggle is named for the person", () => {
-    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada Lovelace", timeFactor: 100, allowText: false }));
+    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada Lovelace", timeFactor: 100 }));
     expect(out).toContain('aria-label="Adjust Ada Lovelace&#x27;s interview"');
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('name="candidateId"');
   });
 
   it("summarises what is already set, in words, beside the toggle", () => {
-    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada", timeFactor: 125, allowText: true }));
+    const out = html(h(AdjustInvite, { candidateId: "c1", name: "Ada", timeFactor: 125 }));
     expect(out).toContain("Extra time 25%");
-    expect(out).toContain("Typed answers allowed");
+    noTyping(out);
+  });
+});
+
+describe("candidate list: no way to allow typing", () => {
+  // An invite made before typed answers were retired: it may hold the old permission and a stored request to type.
+  const old = {
+    id: "c1", jobId: "j1", name: "Ada Lovelace", email: "ada@example.com", status: "invited", kind: "ai", tokenExpiresAt: new Date(Date.now() + 86_400_000),
+    deletedAt: null, decision: null, endedReason: null, reportStatus: null, meetingProvider: null, consentAt: null, consentDeclinedAt: null, completedAt: null,
+    timeFactor: 100, allowText: true, adjustmentRequestedAt: new Date(),
+  } as unknown as Candidate;
+
+  const list = () => html(h(CandidateList, { people: [old], demoIds: new Set<string>(), blindIds: new Set<string>() }));
+
+  it("offers no typed-answers button or form, even for an invite that allowed typing", () => {
+    const out = list();
+    expect(out).not.toMatch(/allow typed answers/i);
+    expect(out).not.toContain("Typed answers allowed");
+    expect(out).toContain('aria-label="Adjust Ada Lovelace&#x27;s interview"');
+  });
+
+  it("still shows a request to type that was stored before, so the recruiter can get in touch", () => {
+    expect(list()).toContain("Asked to answer by typing");
   });
 });
 
@@ -109,7 +120,7 @@ describe("form contract of the invite forms", () => {
     const rows = read("src/components/jobs/ai-invite-rows.tsx");
     // The payload is built by aiInviteInput (its exact output is pinned in jobs-invite-batch.test.ts).
     expect(rows).toMatch(/createInviteAction\(jobId, aiInviteInput\(r, withTime, /);
-    expect(read("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, allowText: row\.allowText, kind: "ai"/);
+    expect(read("src/components/jobs/invite-batch.ts")).toMatch(/name: row\.name\.trim\(\), email: row\.email\.trim\(\), timeFactor: row\.timeFactor, kind: "ai"/);
     const human = read("src/components/jobs/human-invite-form.tsx");
     for (const key of ["kind: \"meeting\"", "meetingProvider", "meetingRef", "startsAt", "timeZone", "sendInvitation"]) expect(human).toContain(key);
     expect(read("src/components/jobs/adjust-invite.tsx")).toContain('name="candidateId"');

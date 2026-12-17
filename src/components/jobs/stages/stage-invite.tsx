@@ -65,7 +65,7 @@ export function GatedInvite({
   const first = stages[0]!;
   const create = async (r: InviteRow): Promise<InviteResult> => {
     try {
-      const res = await inviteApplicant(jobId, { name: r.name.trim(), email: r.email.trim(), mode: "gated", stages, timeFactor: r.timeFactor, allowText: r.allowText, idempotencyKey: gatedKey(idempotencyKey, r) });
+      const res = await inviteApplicant(jobId, { name: r.name.trim(), email: r.email.trim(), mode: "gated", stages, timeFactor: r.timeFactor, idempotencyKey: gatedKey(idempotencyKey, r) });
       if (res.ok && res.firstLink) return { ok: true, link: res.firstLink, name: r.name.trim(), expiresAt: 0, duplicateOf: res.duplicateOf };
       return { ok: false, error: res.error ?? "The invitation could not be created." };
     } catch {

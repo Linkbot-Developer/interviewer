@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { fakeSpeechRecognition, say } from "../../e2e/fake-speech";
 
 export const ROOT = process.cwd();
 export const ART = path.join(ROOT, ".mission/prod-ready/artifacts", process.env.A11Y_OUT ?? "a11y"); // wave 2 uses A11Y_OUT=a11y-wave2
@@ -306,8 +307,7 @@ export const activeDescription = (page: Page) =>
     return `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40)}"`;
   });
 
-/** allowText defaults to true so scripts that type keep working on the voice-only build (wave 5); pass false for a voice-only link. Builds without the checkbox ignore it. */
-export async function createInvite(page: Page, jobId: string, name: string, email: string, timeFactor?: string, allowText = true) {
+export async function createInvite(page: Page, jobId: string, name: string, email: string, timeFactor?: string) {
   await page.goto(`/dashboard/jobs/${jobId}`);
   // w5: the invite panel is a modal dialog opened by the one "Invite" button.
   await page.getByRole("button", { name: "Invite", exact: true }).click();
@@ -316,8 +316,6 @@ export async function createInvite(page: Page, jobId: string, name: string, emai
   // Adjustments sit in a closed disclosure on each person's row: open it before using its controls.
   await page.locator("summary").filter({ hasText: /^Adjustments for / }).first().click();
   if (timeFactor) await page.getByLabel("Extra time").selectOption(timeFactor); // wave 3 builds only
-  const allow = page.getByRole("checkbox", { name: "Allow typed answers" }); // by role: row buttons also say "Allow typed answers"; wave 5 builds only
-  if (await allow.count()) await allow.setChecked(allowText);
   await page.getByRole("button", { name: "Create link" }).click();
   const box = page.getByLabel(/^Interview link for /).first();
   await box.waitFor();
@@ -327,7 +325,53 @@ export async function createInvite(page: Page, jobId: string, name: string, emai
 export const ANSWER =
   "In my last role I led a small team through a difficult migration. I broke the work into stages, agreed clear owners, measured the results every week and adjusted when something slipped. The outcome was a calmer release and fewer incidents, and I would handle it the same way again.";
 
-/** Types answers until the closing screen appears. Returns the number of answers given. */
+/**
+ * A fresh browser context with the live-region log. The candidate room is voice only, so it also has Chrome's fake camera and
+ * microphone (launch flags in playwright.config.ts) and e2e/fake-speech.ts in place of speech recognition.
+ * `blockMic` makes getUserMedia fail as a denied permission does. `noSpeech` leaves the browser without speech recognition.
+ */
+export async function fresh(browser: Browser, opts: BrowserContextOptions & { blockMic?: boolean; noSpeech?: boolean } = {}) {
+  const { blockMic, noSpeech, ...options } = opts;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ["camera", "microphone"], ...options });
+  await context.addInitScript({ content: LIVE_LOG_SCRIPT });
+  if (blockMic) await context.addInitScript({ content: "navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));" });
+  if (noSpeech) await context.addInitScript({ content: "delete window.SpeechRecognition; delete window.webkitSpeechRecognition;" });
+  else await context.addInitScript(fakeSpeechRecognition);
+  return { context, page: await context.newPage() };
+}
+
+const turnOffSound = (page: Page) => page.getByRole("button", { name: "Turn sound off" }).click();
+
+/** Lobby to room: consent, camera and microphone, join. Sound goes off so each question shows as a caption at once: headless Chrome has no voice to play. */
+export async function joinVoice(page: Page, link: string) {
+  await page.goto(link);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Continue to device check" }).click();
+  await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
+  await page.getByRole("button", { name: "Join interview" }).click();
+  await turnOffSound(page);
+}
+
+/** After a reload, or in a second browser, the open interview needs a click to reopen the microphone. Ends in the room with sound off. */
+export async function rejoin(page: Page) {
+  await page.getByRole("button", { name: "Rejoin interview" }).click();
+  await turnOffSound(page);
+}
+
+/** Speaks the answer and waits for the turn request the room sends after its 2.5 s end-of-speech pause. */
+export async function sendAnswer(page: Page, text: string) {
+  const turn = page.waitForResponse((r) => r.url().endsWith("/api/interview/turn") && r.request().method() === "POST");
+  await say(page, text);
+  await (await turn).finished();
+}
+
+/** Candidate pages are voice only: no answer box, and no control that offers typing. Soft, so the rest of the audit still runs. */
+export async function expectNoTypingUi(page: Page) {
+  await expect.soft(page.locator("textarea")).toHaveCount(0);
+  await expect.soft(page.getByRole("button", { name: /text-only|by typing|Type instead/i })).toHaveCount(0);
+}
+
+/** Speaks answers until the closing screen appears. Returns the number of answers given. */
 export async function finishInterview(page: Page, max = 30) {
   let n = 0;
   for (; n < max; n++) {
@@ -335,14 +379,11 @@ export async function finishInterview(page: Page, max = 30) {
       .waitForFunction(() => {
         if (document.body.innerText.includes("What happens next")) return "closed";
         const st = [...document.querySelectorAll("[role=status]")].map((e) => e.textContent).join(" ");
-        const send = document.querySelector("#answer") as HTMLTextAreaElement | null;
-        return send && /Your turn/.test(st) ? "turn" : false;
+        return /Your turn/.test(st) ? "turn" : false;
       }, null, { timeout: 60_000 })
       .then((h) => h.jsonValue());
     if (state === "closed") break;
-    await page.locator("#answer").fill(ANSWER);
-    await page.locator("#answer").press("Enter");
-    await page.waitForTimeout(250);
+    await sendAnswer(page, ANSWER);
   }
   return n;
 }

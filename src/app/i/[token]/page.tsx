@@ -7,8 +7,8 @@ import { applyStageView } from "@/components/candidate/stage-map";
 import { accentStyle, DEFAULT_ACCENT } from "@/components/ui/accent";
 import { loadStageContext } from "@/lib/stages/api";
 import { loadSessionJob } from "@/lib/stages/guide";
-import { noticeVersionFor, sessionRecorded } from "@/lib/stages/notice";
-import { recordingProcessor } from "@/lib/recording/availability";
+import { noticeVersionFor } from "@/lib/stages/notice";
+import { recordingProcessor, sessionRecords } from "@/lib/recording/availability";
 import { languageLabel } from "@/lib/branding";
 import { getDb } from "@/lib/db";
 import { jobs, settings } from "@/lib/db/schema";
@@ -40,9 +40,10 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
   } else if (found && job) {
     const fromCookie = await candidateFromSession(db, (await cookies()).get(CANDIDATE_COOKIE)?.value);
     if (fromCookie?.id === found.id) {
-      // Same browser that started the interview: resume, or show the closing screen.
+      // Same browser that started the interview: resume, or show the closing screen. Every room is voice only, also for an
+      // interview that an older build started in text mode.
       const current = await touch(db, fromCookie, (job.lengthMinutes * fromCookie.timeFactor) / 100);
-      stage = current.status === "completed" ? { kind: "closed", reason: current.endedReason } : { kind: "room", mode: current.mode ?? (current.allowText ? "text" : "voice") };
+      stage = current.status === "completed" ? { kind: "closed", reason: current.endedReason } : { kind: "room" };
     } else {
       const status = inviteStatus(found);
       stage = status === "invited" ? { kind: "lobby" } : status === "expired" ? { kind: "expired" } : { kind: "used" };
@@ -64,7 +65,6 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
     jobTitle: known ? job.title : "",
     lengthMinutes: known ? Math.round((job.lengthMinutes * found.timeFactor) / 100) : 0,
     timeFactor: known ? found.timeFactor : 100,
-    allowText: known ? found.allowText : false,
     roundCount: known ? job.guide.rounds.length : 0,
     language: known ? job.language : "en-US",
     languageLabel: known ? languageLabel(job.language) : "",
@@ -82,9 +82,10 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
   // If it cannot be composed for a stage link, the stage marker is missing and the flow refuses to start (stageVersionOk).
   const sessionNotice = known ? await noticeVersionFor(db, found).catch(() => (stageInfo ? "" : null)) : null;
   if (known && sessionNotice !== null && found.kind !== "meeting") config.noticeVersion = sessionNotice;
-  // Recorded: what the candidate agreed to once they joined; before that, what joining now would mean (the job's setting).
+  // Recorded: what the candidate agreed to once they joined; before that, what joining now would mean (every AI interview is
+  // recorded while the server is ready to record).
   if (known && found.kind === "ai") {
-    config.recorded = found.recording ? found.recording === "on" : await sessionRecorded(db, found).catch(() => false);
+    config.recorded = found.recording ? found.recording === "on" : sessionRecords(found.kind);
     const storage = config.recorded ? recordingProcessor() : null;
     if (storage) config.processors = [...config.processors, storage];
   }

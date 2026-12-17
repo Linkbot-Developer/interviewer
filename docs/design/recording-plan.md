@@ -1,12 +1,12 @@
 # Plan: interview recording, stored and played beside the transcript
 
-**Status: phases 1–8 built and approved by legal (2026-12-16); live where `RECORDING_APPROVED_AT` is set, per job.** Checked by unit tests (`tests/sysdesign/recording.test.ts`) and an end-to-end run in Chrome (`RECORDING_E2E=1`, `e2e/recording.spec.ts`). Still open: whether blind second raters should receive the video at all (today the page hides it, but the bytes reach the browser). Decided on 2026-12-16:
+**Status: phases 1–8 built and approved by legal (2026-12-16). Since 2026-12-17 every AI interview is recorded wherever the server is ready (`recordingReadiness()`), with no per-job switch, and the whole interview is also stored as one MP4 (`src/lib/recording/whole.ts`).** Checked by unit tests (`tests/sysdesign/recording.test.ts`) and an end-to-end run in Chrome (`RECORDING_E2E=1`, `e2e/recording.spec.ts`). Still open: whether blind second raters should receive the video at all (today the page hides it, but the bytes reach the browser). Decided on 2026-12-16:
 
 | Question | Decision |
 |---|---|
 | What is recorded | The candidate's camera and microphone, plus the AI interviewer's voice, every time. No screen sharing. |
 | Where it is stored | Private Vercel Blob at first; moved to a private Cloudflare R2 bucket on 2026-12-16 (`R2Store` in `src/lib/recording/store.ts`, browser uploads by a signed link for one path, type and size). A local-disk driver for Docker and development uses the same interface. The Blob notes below are kept as the record of the original build. |
-| Consent | A per-job setting, off by default. The candidate notice says the session is recorded, and joining means agreeing. |
+| Consent | Every AI interview on a ready server (a per-job setting, off by default, until 2026-12-17). The candidate notice says the session is recorded, and joining means agreeing. |
 | Retention | The same as the transcript. Erased with the candidate, on withdrawal, and on the retention date. |
 
 **Gate.** `COMPLIANCE.md` ("Changes that need a review first") forbids shipping stored video without legal review and an updated candidate notice. Phase 2 bumps the notice. The feature stays off on every job until someone records sign-off in the `COMPLIANCE.md` change record.
@@ -72,7 +72,7 @@ There is no finalize step. When the interview ends, the last piece is processed 
 
 | Change | Purpose |
 |---|---|
-| `jobs.record_session` boolean, default false | The per-job setting. |
+| `jobs.record_session` boolean, default false | The per-job setting. Retired on 2026-12-17: kept, never read. |
 | `candidates.recording` text enum: `off`, `on`, `audio_only`; frozen at Join | What this candidate agreed to. |
 | `turns.at` timestamp (server clock), nullable | Lines turns up with the video. Older rows fall back to `tMs`. |
 | New table `recording_pieces`: `id`, `candidate_id`, `seq`, `raw_path`, `path`, `mime`, `started_at`, `ended_at` (server clock, `started_at` = `ended_at − duration`), `duration_ms`, `bytes`, `has_video`, `playlist` (json: its MAP, EXTINF and BYTERANGE lines), `unmixed` (json: interviewer turn seqs and offsets to fill in), `state` (`open`, `uploaded`, `ready`, `lost`, `failed`), `attempts` | The pieces, and the work still to do on each. |
@@ -179,6 +179,7 @@ All use the candidate session token, rate limits and audit.
 - **Export:**
   - The JSON packet lists the pieces and gaps.
   - An audited "Download recording" button on the review page runs ffmpeg concat on demand and streams one MP4. It is the only whole-file operation, and it runs only when someone asks.
+  - Replaced on 2026-12-17: the whole interview is joined once, when it has ended, into `rec/{cid}/interview-<digest>.mp4` (`saveWhole` in `src/lib/recording/whole.ts`). The name is a digest of the ready pieces it holds, so a file under the current name is complete and current. No database row is needed, and a run that stopped partway leaves nothing under that name. ffmpeg reads the pieces through a loopback server that streams byte ranges from the store, so only the output is written to temporary disk. Pieces with the same codec setup are copied (concat demuxer, `-c copy -movflags +faststart`). Pieces that differ are converted to one setup. The download serves the stored file and makes it first if it is missing. Erasure deletes it with the pieces.
 - `ops/backup.sh` notes: blobs are not in the SQLite backup.
 
 ### Phase 8: tests

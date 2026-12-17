@@ -56,7 +56,6 @@ import { CALENDARS, cancelInvitations, invitationText, retryCancellations } from
 import { adjustInvite } from "@/app/dashboard/invites/actions";
 import { POST as startPost } from "@/app/api/interview/start/route";
 import { POST as eventsPost } from "@/app/api/interview/events/route";
-import { POST as adjustmentPost } from "@/app/api/interview/adjustment/route";
 import { POST as heartbeatPost } from "@/app/api/interview/heartbeat/route";
 import { POST as endPost } from "@/app/api/interview/end/route";
 import { GET as healthGet } from "@/app/api/health/route";
@@ -108,7 +107,7 @@ async function invite(extra: Partial<Parameters<typeof createInvite>[1]> = {}) {
 
 async function startedCandidate(opts: { lastSeen?: Date } = {}) {
   const { candidate, token } = await invite();
-  const res = await consumeInvite(db, token, { mode: "voice", state: initialState() });
+  const res = await consumeInvite(db, token, { state: initialState() });
   if (!res.ok) throw new Error("could not start");
   if (opts.lastSeen) await db.update(candidates).set({ lastSeenAt: opts.lastSeen }).where(eq(candidates.id, candidate.id));
   jar.map.set(CANDIDATE_COOKIE, sessionCookieValue(candidate.id, res.sessionKey));
@@ -331,6 +330,15 @@ describe("start route: notice version echo", () => {
     expect((await post(token, { noticeVersion: 5 })).status).toBe(400);
     expect((await post(token, { noticeVersion: "x".repeat(200) })).status).toBe(400);
   });
+
+  it("refuses the retired typed mode even for an invite that allowed typing, leaves the link usable, and starts it by voice", async () => {
+    const { candidate, token } = await invite();
+    await db.update(candidates).set({ allowText: true }).where(eq(candidates.id, candidate.id)); // as an invite made before typed answers were retired holds it
+    expect((await post(token, { mode: "text", noticeVersion: effectiveNoticeVersion() })).status).toBe(400);
+    expect(await row(candidate.id)).toMatchObject({ status: "invited", tokenConsumedAt: null });
+    expect((await post(token, { noticeVersion: effectiveNoticeVersion() })).status).toBe(200);
+    expect((await row(candidate.id)).mode).toBe("voice");
+  });
 });
 
 describe("integrity events: typed text is a count only", () => {
@@ -381,21 +389,6 @@ describe("integrity events: typed text is a count only", () => {
 
     expect(summarizeIntegrity([]).typedText).toBe("");
     expect(summarizeIntegrity([{ type: "tab_hidden", detail: "away for 7s" }]).awaySeconds).toBe(7);
-  });
-});
-
-describe("adjustment request from the lobby", () => {
-  it("is audited by its action code alone: no detail about what was asked", async () => {
-    const { candidate, token } = await invite();
-    const res = await adjustmentPost(new Request("http://localhost/api/interview/adjustment", { method: "POST", body: JSON.stringify({ token }) }));
-    expect(res.status).toBe(200);
-    const rows = await db.select().from(auditLog).where(and(eq(auditLog.candidateId, candidate.id), eq(auditLog.action, "adjustment_requested")));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ actor: "candidate", jobId: "job1", detail: null });
-    expect((await row(candidate.id)).adjustmentRequestedAt).not.toBeNull();
-    // asking again does not write a second row
-    await adjustmentPost(new Request("http://localhost/api/interview/adjustment", { method: "POST", body: JSON.stringify({ token }) }));
-    expect(await db.select().from(auditLog).where(and(eq(auditLog.candidateId, candidate.id), eq(auditLog.action, "adjustment_requested")))).toHaveLength(1);
   });
 });
 
@@ -496,31 +489,28 @@ describe("invites: adjust an unused one", () => {
   }
   const auditFor = (id: string) => db.select().from(auditLog).where(and(eq(auditLog.candidateId, id), eq(auditLog.action, "invite_adjusted")));
 
-  it("changes extra time and typed answers on an unstarted invite, and audits with no detail", async () => {
+  it("changes extra time on an unstarted invite, and audits with no detail", async () => {
     await signIn();
     const { candidate } = await invite();
-    const res = await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "150", allowText: "true" }));
+    const res = await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "150" }));
     expect(res).toMatchObject({ ok: true, calendarNeedsResend: false });
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 150, allowText: true });
+    expect((await row(candidate.id)).timeFactor).toBe(150);
     const rows = await auditFor(candidate.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actor: ENV_EMAIL, jobId: "job1", detail: null });
     // and back again
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "100", allowText: "false" }));
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 100, allowText: false });
+    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "100" }));
+    expect((await row(candidate.id)).timeFactor).toBe(100);
     expect((await auditFor(candidate.id)).every((r) => r.detail === null)).toBe(true);
   });
 
-  // fix1-ops (code M3): a missing field used to mean "off"; it now leaves the setting alone, so only an explicit "false" turns it off.
-  it("leaves typed answers as they are when the field is absent, turns them off on an explicit false, and accepts the checkbox value on", async () => {
+  it("never turns typed answers on: a stale form that still sends the field changes extra time only", async () => {
     await signIn();
-    const { candidate } = await invite({ allowText: true });
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "125" }));
-    expect((await row(candidate.id)).allowText).toBe(true);
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "125", allowText: "false" }));
-    expect((await row(candidate.id)).allowText).toBe(false);
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "125", allowText: "on" }));
-    expect((await row(candidate.id)).allowText).toBe(true);
+    const { candidate } = await invite();
+    for (const value of ["true", "on"]) {
+      expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "125", allowText: value }))).toMatchObject({ ok: true });
+      expect(await row(candidate.id)).toMatchObject({ timeFactor: 125, allowText: false });
+    }
   });
 
   it("refuses a time allowance that is not on the list", async () => {
@@ -555,9 +545,9 @@ describe("invites: adjust an unused one", () => {
   it("does not change an invite whose link has been used", async () => {
     await signIn();
     const { candidate, token } = await invite();
-    await consumeInvite(db, token, { mode: "voice", state: initialState() });
-    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200", allowText: "true" }))).toMatchObject({ ok: false });
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 100, allowText: false });
+    await consumeInvite(db, token, { state: initialState() });
+    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200" }))).toMatchObject({ ok: false });
+    expect((await row(candidate.id)).timeFactor).toBe(100);
   });
 
   it("tells the caller when a calendar invitation still shows the old length", async () => {

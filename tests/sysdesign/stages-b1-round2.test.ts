@@ -110,7 +110,7 @@ const rate = (candidateId: string, role: "first" | "second", email: string, user
 const decisionOf = async (id: string) => (await db.select().from(candidates).where(eq(candidates.id, id)))[0]!.decision;
 const sessionsOf = (appId: string) => db.select().from(candidates).where(eq(candidates.applicationId, appId));
 
-const consumeInvite = (d: Db, token: string) => consume(d, token, { mode: "voice", state: initialState() });
+const consumeInvite = (d: Db, token: string) => consume(d, token, { state: initialState() });
 
 const EVENTS = ["recruiter_advance", "recruiter_hold", "recruiter_reject", "recruiter_shortlist"] as const;
 

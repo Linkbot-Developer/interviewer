@@ -1,8 +1,8 @@
 // Interview recording: the pure parts (types, timeline, playlists, captions, paths), real processing with ffmpeg on the
 // disk store (an MP4 piece copied, a WebM piece converted, a missed interviewer sentence mixed back in), erasure, and the
 // gate (nothing records until legal sign-off and a ready server).
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -22,17 +22,18 @@ import { openDb, type Db } from "@/lib/db";
 import { blobDeletions, candidates, jobs, recordingPieces } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { createInvite } from "@/lib/invite";
-import { jobRecords, recordingReadiness } from "@/lib/recording/availability";
+import { recordingReadiness, sessionRecords } from "@/lib/recording/availability";
 import { CLAIM_LEASE_MS, baseType, isUploadType, pickRecordingType } from "@/lib/recording/config";
-import { flushDeletions, markLostPieces, queueDeletion } from "@/lib/recording/erase";
+import { flushDeletions, markLostPieces, queueDeletion, recordingPathsFor } from "@/lib/recording/erase";
 import { ffmpegPath, probe } from "@/lib/recording/ffmpeg";
 import { buildCaptions, buildPlaylist, parsePiecePlaylist } from "@/lib/recording/playlist";
 import { processPending, processPiece } from "@/lib/recording/process";
 import { loadRecording } from "@/lib/recording/review";
-import { assertPath, getStore, parseRange, pieceFilePath, pieceRawPath } from "@/lib/recording/store";
+import { assertPath, getStore, isWholeFilePath, parseRange, pieceFilePath, pieceRawPath, wholeFilePath } from "@/lib/recording/store";
 import { placePieces, turnAt, turnStart, turnStarts } from "@/lib/recording/timeline";
+import { saveDueWholes, saveWhole } from "@/lib/recording/whole";
 import { deleteCandidateData } from "@/lib/retention";
-import { noticeVersionOf, STAGES_NOTICE_SUFFIX } from "@/lib/stages/notice";
+import { noticeVersionFor, noticeVersionOf, STAGES_NOTICE_SUFFIX } from "@/lib/stages/notice";
 import { signSentence } from "@/lib/voice/sentence";
 
 const ff = ffmpegPath();
@@ -173,13 +174,35 @@ describe("store paths", () => {
 });
 
 describe("the gate and the notice", () => {
-  it("nothing records without legal sign-off, whatever the job says", () => {
-    const before = process.env.RECORDING_APPROVED_AT;
-    delete process.env.RECORDING_APPROVED_AT;
-    expect(recordingReadiness().approved).toBe(false);
-    expect(recordingReadiness().missing.join(" ")).toMatch(/legal sign-off/);
-    expect(jobRecords({ recordSession: true })).toBe(false);
-    if (before !== undefined) process.env.RECORDING_APPROVED_AT = before;
+  const withEnv = async (vars: Record<string, string | undefined>, run: () => unknown) => {
+    const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+    const set = (v: Record<string, string | undefined>) => Object.entries(v).forEach(([k, x]) => (x === undefined ? delete process.env[k] : (process.env[k] = x)));
+    set(vars);
+    try {
+      await run();
+    } finally {
+      set(before);
+    }
+  };
+  const ready = { RECORDING_APPROVED_AT: "2026-11-01", ELEVENLABS_API_KEY: "test-key", FFMPEG_SHIPPED: "1" };
+  const noSpeech = { ELEVENLABS_API_KEY: undefined, AI_GATEWAY_API_KEY: undefined, VERCEL_OIDC_TOKEN: undefined };
+
+  it("nothing records without legal sign-off; the reason is plain and the setting is named apart from it", () =>
+    withEnv({ ...ready, RECORDING_APPROVED_AT: undefined }, () => {
+      expect(recordingReadiness().approved).toBe(false);
+      expect(recordingReadiness().missing).toEqual([{ reason: "legal sign-off is not recorded", settings: "RECORDING_APPROVED_AT" }]);
+      expect(sessionRecords("ai")).toBe(false);
+    }));
+  it("once the server is ready every AI interview is recorded, with no per-job switch; a meeting never is", () =>
+    withEnv(ready, () => {
+      expect(recordingReadiness()).toMatchObject({ ready: true, missing: [] });
+      expect(sessionRecords("ai")).toBe(true);
+      expect(sessionRecords("meeting")).toBe(false);
+    }));
+  it("the notice a candidate agrees to says the interview is recorded exactly when the server will record it", async () => {
+    const c = await candidate();
+    await withEnv(ready, async () => expect(await noticeVersionFor(db, c)).toContain("#rec.1.disk"));
+    await withEnv({ ...ready, ...noSpeech }, async () => expect(await noticeVersionFor(db, c)).not.toContain("#rec."));
   });
   it("an unrecorded session's notice version is exactly today's; a recorded one says so, with the stage suffix last", () => {
     expect(noticeVersionOf("ai", false)).toBe(noticeVersionOf("ai", false, false));
@@ -323,6 +346,130 @@ describe.skipIf(!ff)("processing a piece (ffmpeg, disk store)", () => {
     await flushDeletions(db, { now: new Date(Date.now() + 16 * 60 * 1000) });
     expect(existsSync(path.join(root(), "rec", c.id))).toBe(false);
     expect(await db.select().from(blobDeletions).where(eq(blobDeletions.path, `rec/${c.id}/`))).toEqual([]);
+  });
+
+  describe("the whole interview as one MP4", () => {
+    // What the browser records: its camera, and one sound track in which the candidate's voice (300 Hz here) and the
+    // interviewer's voice (1000 Hz) are already mixed.
+    const mixed = () => {
+      const file = path.join(dir, "mixed.mp4");
+      if (!existsSync(file))
+        make([
+          ...["-f", "lavfi", "-i", "testsrc=size=320x180:rate=15", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"],
+          ...["-filter_complex", "[1:a][2:a]amix=inputs=2:normalize=0[a]", "-map", "0:v", "-map", "[a]", "-t", "6", "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", file],
+        ]);
+      return file;
+    };
+    const ffInfo = (file: string, ...args: string[]) => spawnSync(ff!, ["-hide_banner", "-nostdin", "-i", file, ...args], { encoding: "utf8" }).stderr;
+    const describeFile = (file: string) => {
+      const info = ffInfo(file);
+      const [, h, m, s] = /Duration: (\d+):(\d+):([\d.]+)/.exec(info)!;
+      return {
+        seconds: Number(h) * 3600 + Number(m) * 60 + Number(s),
+        video: [...info.matchAll(/Stream #0:\d+[^\n]*Video: ([a-z0-9]+)[^\n]*?, (\d+x\d+)/g)].map((v) => `${v[1]} ${v[2]}`),
+        audio: [...info.matchAll(/Stream #0:\d+[^\n]*Audio: ([a-z0-9]+)/g)].map((a) => a[1]),
+      };
+    };
+    /** Mean loudness, in dB, of a narrow band around one frequency. */
+    const level = (file: string, hz: number) => Number(/mean_volume: (-?[\d.]+) dB/.exec(ffInfo(file, "-vn", "-af", `bandpass=f=${hz}:width_type=h:w=60,volumedetect`, "-f", "null", "-"))![1]);
+    const local = (key: string) => path.join(root(), key);
+
+    /** A candidate whose pieces were recorded back to back, from t0, each processed. */
+    async function recorded(files: { file: string; seconds: number; hasVideo?: boolean }[]) {
+      const c = await candidate();
+      let at = t0.getTime();
+      const ids: string[] = [];
+      for (const f of files) {
+        at += f.seconds * 1000;
+        const id = await uploaded(c.id, f.file, "mp4", { endedAt: new Date(at), hasVideo: f.hasVideo ?? true });
+        expect(await processPiece(db, id)).toBe("ready");
+        ids.push(id);
+      }
+      return { c, ids };
+    }
+    const end = (cid: string) => db.update(candidates).set({ status: "completed", completedAt: new Date() }).where(eq(candidates.id, cid));
+
+    it("is made once the interview has ended: one video and one sound track holding both voices, index first, copied not converted", async () => {
+      const { c, ids } = await recorded([
+        { file: mixed(), seconds: 6 },
+        { file: mixed(), seconds: 6 },
+      ]);
+      expect(await saveWhole(db, c.id)).toEqual({ state: "waiting", key: wholeFilePath(c.id, ids) });
+      expect((await store().list(`rec/${c.id}/`)).filter(isWholeFilePath)).toEqual([]);
+
+      await end(c.id);
+      const { state, key } = await saveWhole(db, c.id);
+      expect(state).toBe("saved");
+      expect(key).toBe(wholeFilePath(c.id, ids));
+      const file = describeFile(local(key!));
+      // The pieces' own 320x180 picture: a stream copy (a conversion would make it 640x360).
+      expect(file.video).toEqual(["h264 320x180"]);
+      expect(file.audio).toEqual(["aac"]);
+      expect(file.seconds).toBeGreaterThan(11.5);
+      expect(file.seconds).toBeLessThan(12.6);
+      const quiet = level(local(key!), 2500);
+      expect(level(local(key!), 300)).toBeGreaterThan(quiet + 20);
+      expect(level(local(key!), 1000)).toBeGreaterThan(quiet + 20);
+      const bytes = readFileSync(local(key!));
+      expect(bytes.indexOf("moov")).toBeLessThan(bytes.indexOf("mdat"));
+
+      // Rerun-safe: a second run finds the file under its name and leaves it alone.
+      const written = statSync(local(key!)).mtimeMs;
+      expect(await saveWhole(db, c.id)).toEqual({ state: "current", key });
+      expect(statSync(local(key!)).mtimeMs).toBe(written);
+    });
+
+    it("a piece that arrives late gives a new file and the old one is deleted; erasing the candidate deletes the file", async () => {
+      const { c, ids } = await recorded([{ file: mixed(), seconds: 6 }]);
+      await end(c.id);
+      const first = (await saveWhole(db, c.id)).key!;
+      // The last piece is still on its way: nothing is made until it is processed.
+      const late = await uploaded(c.id, mixed(), "mp4", { endedAt: new Date(t0.getTime() + 12_000) });
+      expect((await saveWhole(db, c.id)).state).toBe("waiting");
+      expect(await processPiece(db, late)).toBe("ready");
+      const { state, key } = await saveWhole(db, c.id);
+      expect(state).toBe("saved");
+      expect(key).toBe(wholeFilePath(c.id, [...ids, late]));
+      expect(existsSync(local(first))).toBe(false);
+      expect(describeFile(local(key!)).seconds).toBeGreaterThan(11.5);
+
+      await deleteCandidateData(db, c.id, "test", "candidate asked");
+      expect(existsSync(local(key!))).toBe(false);
+    });
+
+    it("pieces that differ (one recorded without the camera) are converted to one picture size and joined", async () => {
+      const voice = path.join(dir, "voice.mp4");
+      make(["-f", "lavfi", "-i", "sine=frequency=300:sample_rate=44100", "-t", "4", "-c:a", "aac", voice]);
+      const { c } = await recorded([
+        { file: mixed(), seconds: 6 },
+        { file: voice, seconds: 4, hasVideo: false },
+      ]);
+      await end(c.id);
+      const { state, key } = await saveWhole(db, c.id);
+      expect(state).toBe("saved");
+      const file = describeFile(local(key!));
+      expect(file.video).toEqual(["h264 640x360"]);
+      expect(file.audio).toEqual(["aac"]);
+      expect(file.seconds).toBeGreaterThan(9.5);
+      expect(file.seconds).toBeLessThan(10.6);
+    });
+
+    it("the maintenance job makes the file of an interview that ended without it, once", async () => {
+      const { c, ids } = await recorded([{ file: mixed(), seconds: 6 }]);
+      await end(c.id);
+      expect(await saveDueWholes(db, { limit: 5 })).toBe(1);
+      expect(existsSync(local(wholeFilePath(c.id, ids)))).toBe(true);
+      expect(await saveDueWholes(db, { limit: 5 })).toBe(0);
+    });
+  });
+});
+
+describe("a browser that cannot record", () => {
+  it("leaves a marker the review page reads, with no file to play or delete", async () => {
+    const c = await candidate();
+    await db.insert(recordingPieces).values({ id: `unrec${++n}`, candidateId: c.id, seq: 0, state: "unrecorded", createdAt: t0 });
+    expect(await loadRecording(db, c.id)).toMatchObject({ placed: [], pending: 0, missing: 0, unrecorded: true });
+    expect(await recordingPathsFor(db, [c.id])).toEqual([]);
   });
 });
 

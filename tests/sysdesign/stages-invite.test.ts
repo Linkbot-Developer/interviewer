@@ -57,27 +57,28 @@ describe("combined and gated", () => {
     const [s] = await sessions(r.applicationId!);
     expect(s!.purgeAfter!.getTime()).toBe(s!.tokenExpiresAt.getTime() + 30 * D);
   });
-  it("gated creates only stage 1 and carries time factor and typed answers", async () => {
+  it("gated creates only stage 1 and carries the time factor, never typed answers", async () => {
     const j = await job("gated", THREE);
-    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 150, allowText: true }, ctx());
+    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 150 }, ctx());
     const s = await sessions(r.applicationId!);
     expect(s).toHaveLength(1);
-    expect(s[0]).toMatchObject({ stageId: THREE[0]!.id, timeFactor: 150, allowText: true });
+    expect(s[0]).toMatchObject({ stageId: THREE[0]!.id, timeFactor: 150, allowText: false });
     const [app] = await db.select().from(applications).where(eq(applications.id, r.applicationId!));
     expect(app!.stages).toHaveLength(THREE.length);
     // one application date for the whole thing, equal on the application and its session
     expect(app!.purgeAfter!.getTime()).toBe(s[0]!.purgeAfter!.getTime());
   });
-  it("a gated accessibility adjustment follows the candidate: the stage created by Advance has the same extra time and typed answers", async () => {
+  it("a gated accessibility adjustment follows the candidate: the stage created by Advance has the same extra time, and never inherits typing", async () => {
     const j = await job("gated", THREE);
-    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 200, allowText: true }, ctx());
+    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 200 }, ctx());
     const [first] = await sessions(r.applicationId!);
-    await db.update(candidates).set({ status: "completed", completedAt: new Date(), tokenConsumedAt: new Date() }).where(eq(candidates.id, first!.id));
+    // allowText: a stage invited before typed answers were retired can still hold it.
+    await db.update(candidates).set({ status: "completed", completedAt: new Date(), tokenConsumedAt: new Date(), allowText: true }).where(eq(candidates.id, first!.id));
     const adv = await decide(db, first!.id, "recruiter_advance", "r@example.com", { userId: null });
     expect(adv.ok).toBe(true);
     const s = await sessions(r.applicationId!);
     expect(s).toHaveLength(2);
-    expect(s[1]).toMatchObject({ stageIndex: 1, timeFactor: 200, allowText: true });
+    expect(s[1]).toMatchObject({ stageIndex: 1, timeFactor: 200, allowText: false });
   });
   it("refuses an unpublished job, a bad name, bad email and bad time factor, and creates nothing", async () => {
     const before = (await db.select().from(applications)).length;
@@ -240,16 +241,16 @@ describe("meeting stages", () => {
     expect(await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), windows: windows(MEET) }, ctx())).toMatchObject({ ok: false, error: expect.stringMatching(/switched off/i) });
     expect((await db.select().from(applications)).length).toBe(before);
   });
-  it("with the provider on: the meeting session carries its join link, planned time and no extra time or typed answers", async () => {
+  it("with the provider on: the meeting session carries its join link, planned time and no extra time", async () => {
     await db.update(settings).set({ transcriptProviders: ["zoom"] as never }).where(eq(settings.id, 1));
     const j = await job("scheduled", MEET);
     const w = windows(MEET);
-    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 150, allowText: true, windows: w, meeting: [{ stageId: "talk", ref: "https://zoom.us/j/123" }] }, ctx());
+    const r = await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), timeFactor: 150, windows: w, meeting: [{ stageId: "talk", ref: "https://zoom.us/j/123" }] }, ctx());
     expect(r.ok).toBe(true);
     const s = await sessions(r.applicationId!);
-    expect(s[1]).toMatchObject({ kind: "meeting", meetingProvider: "zoom", meetingRef: "https://zoom.us/j/123", timeFactor: 100, allowText: false });
+    expect(s[1]).toMatchObject({ kind: "meeting", meetingProvider: "zoom", meetingRef: "https://zoom.us/j/123", timeFactor: 100 });
     expect(s[1]!.meetingAt!.getTime()).toBe(w[1]!.openAt);
-    expect(s[0]).toMatchObject({ timeFactor: 150, allowText: true });
+    expect(s[0]).toMatchObject({ timeFactor: 150 });
     expect(await inviteApplicantCore(db, j, { name: "Sam Lee", email: email(), windows: w, meeting: [{ stageId: "screen" }] }, ctx())).toMatchObject({ ok: false });
   });
 });

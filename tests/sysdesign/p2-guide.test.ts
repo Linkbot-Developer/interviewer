@@ -379,8 +379,8 @@ describe("runTurn follows the plan", () => {
   async function midInterview(jobId: string, state: InterviewState, lastQuestion: string, minutesIn = 1, roundId?: string) {
     const guide = (await db.select().from(jobs).where(eq(jobs.id, jobId)))[0]!.guide;
     const started = new Date(Date.now() - minutesIn * MIN);
-    const { candidate, token } = await createInvite(db, { jobId, name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, allowText: true });
-    const result = await consumeInvite(db, token, { mode: "text", state, now: started });
+    const { candidate, token } = await createInvite(db, { jobId, name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
+    const result = await consumeInvite(db, token, { state, now: started });
     if (!result.ok) throw new Error("could not start");
     await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "interviewer", roundId: roundId ?? guide.rounds[state.roundIndex]!.id, text: lastQuestion, tMs: 0 });
     return { candidate: result.candidate, guide, job: (await db.select().from(jobs).where(eq(jobs.id, jobId)))[0]! };
@@ -401,7 +401,7 @@ describe("runTurn follows the plan", () => {
     g.rounds[BEHAVIORAL]!.questions[1] = odd;
     await db.update(jobs).set({ guide: g }).where(eq(jobs.id, "job1"));
     const { candidate, job: j, guide } = await midInterview("job1", inRound(BEHAVIORAL), g.rounds[BEHAVIORAL]!.questions[0]!);
-    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
+    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "voice", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
     expect(llm.calls).toBe(1);
     expect(spoken!.text).toBe(`Right, so the rollout was yours. ${odd}`);
@@ -419,7 +419,7 @@ describe("runTurn follows the plan", () => {
     const asked: string[] = [];
     for (let i = 1; i < guide.rounds[BEHAVIORAL]!.questions.length; i++) {
       const c = (await db.select().from(candidates).where(eq(candidates.id, candidate.id)))[0]!;
-      await drain(await runTurn(db, c, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: seq }));
+      await drain(await runTurn(db, c, j, { kind: "answer", text: LONG_ANSWER, source: "voice", replyTo: seq }));
       const last = (await interviewerTurns(candidate.id)).at(-1)!;
       seq = last.seq;
       asked.push(last.text);
@@ -433,7 +433,7 @@ describe("runTurn follows the plan", () => {
     const g = fresh();
     const state = inRound(BEHAVIORAL, { seedIndex: g.rounds[BEHAVIORAL]!.questions.length, askedInRound: g.rounds[BEHAVIORAL]!.questions.length });
     const { candidate, job: j } = await midInterview("job1", state, g.rounds[BEHAVIORAL]!.questions.at(-1)!);
-    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
+    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "voice", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
     expect(llm.calls).toBeGreaterThan(0);
     expect(spoken!.text.endsWith(g.rounds[BEHAVIORAL + 1]!.questions[0]!)).toBe(true);
@@ -444,7 +444,7 @@ describe("runTurn follows the plan", () => {
   it("a probe is the model's words and moves nothing but the probe count", async () => {
     llm.text = "[[advance]] What was your own part in that?";
     const { candidate, job: j } = await midInterview("job1", inRound(BEHAVIORAL), fresh().rounds[BEHAVIORAL]!.questions[0]!);
-    await drain(await runTurn(db, candidate, j, { kind: "answer", text: "We talked about it.", source: "text", replyTo: 1 }));
+    await drain(await runTurn(db, candidate, j, { kind: "answer", text: "We talked about it.", source: "voice", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
     expect(spoken!.text).toBe("What was your own part in that?");
     expect(await stateOf(candidate.id)).toMatchObject({ roundIndex: BEHAVIORAL, seedIndex: 1, followUps: 1 });
@@ -457,7 +457,7 @@ describe("runTurn follows the plan", () => {
     const g = fresh();
     const last = g.rounds.length - 1;
     const { candidate, job: j } = await midInterview("job1", inRound(last, { askedInRound: 1 }), g.rounds[last]!.questions[0]!);
-    await drain(await runTurn(db, candidate, j, { kind: "answer", text: "No, nothing to add.", source: "text", replyTo: 1 }));
+    await drain(await runTurn(db, candidate, j, { kind: "answer", text: "No, nothing to add.", source: "voice", replyTo: 1 }));
     const [, spoken] = await interviewerTurns(candidate.id);
     expect(llm.calls).toBe(0);
     expect(spoken!.text).toBe(closingLine("Sam", agency));
@@ -472,13 +472,13 @@ describe("runTurn follows the plan", () => {
     const round = g.rounds[BEHAVIORAL]!;
     const overdueBy = round.minutes + 1; // minutes into the round, so the round budget is gone (the interview as a whole is not)
     const { candidate, job: j } = await midInterview("job1", inRound(BEHAVIORAL, { roundStartedMs: 0 }), round.questions[0]!, overdueBy);
-    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: 1 }));
+    await drain(await runTurn(db, candidate, j, { kind: "answer", text: LONG_ANSWER, source: "voice", replyTo: 1 }));
     const [, second] = await interviewerTurns(candidate.id);
     expect(second!.text.endsWith(round.questions[1]!)).toBe(true);
 
     llm.text = "[[advance]] Thanks. Let us move on.";
     const c2 = (await db.select().from(candidates).where(eq(candidates.id, candidate.id)))[0]!;
-    await drain(await runTurn(db, c2, j, { kind: "answer", text: LONG_ANSWER, source: "text", replyTo: second!.seq }));
+    await drain(await runTurn(db, c2, j, { kind: "answer", text: LONG_ANSWER, source: "voice", replyTo: second!.seq }));
     const state = await stateOf(candidate.id);
     expect(state.roundIndex).toBe(BEHAVIORAL + 1);
     expect(state.skipped).toEqual([

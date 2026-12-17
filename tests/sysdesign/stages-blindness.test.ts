@@ -173,7 +173,7 @@ describe("canDecide", () => {
 describe("getReviewView per stage: viewer matrix", () => {
   it("each viewer sees only their own rows for the stage, the blind rater gets no quotes, and nothing of the other stage appears", async () => {
     const { s } = await build();
-    // A scorecard with evidence quotes on each stage; AI numbers stay hidden in Rate first.
+    // A scorecard with evidence quotes on each stage; in Rate first AI numbers show only to whoever has scored that stage in full.
     for (const [i, c] of s.entries()) {
       await db.insert(reports).values({
         candidateId: c.id,
@@ -190,8 +190,10 @@ describe("getReviewView per stage: viewer matrix", () => {
     expect(f0!.quotesWithheld).toBe(false);
     expect(f0!.canSecondRate).toBe(false);
     expect(f0!.unrated).toEqual([]);
-    expect(f0!.aiVisible).toBe(false);
-    expect(mark(f0)).not.toMatch(/STAGE-1|SUMMARY|RATIONALE/);
+    // The first rater has scored stage 1 in full, so its AI assessment is open to them; nothing of stage 2 shows through.
+    expect(f0!.aiVisible).toBe(true);
+    expect(f0!.overall?.summary).toBe("STAGE-0-SUMMARY");
+    expect(mark(f0)).not.toMatch(/STAGE-1/);
 
     for (const v of [blind, other, admin]) {
       const v0 = await getReviewView(db, s[0]!.id, v);

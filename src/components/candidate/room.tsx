@@ -8,7 +8,7 @@ import type { PublicState } from "@/lib/interview/state";
 import { SpeechQueue, createSentenceSplitter } from "@/lib/voice/speaker";
 import { InterviewRecorder, warnOnLeave } from "@/lib/recording/recorder";
 import { rms } from "@/lib/voice/audio";
-import { AdaptiveStt, ServerStt, WebSpeechStt, browserSttAvailable, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
+import { AdaptiveStt, ServerStt, WebSpeechStt, browserSttAvailable, endOfSpeechMs, serverSttAvailable, type SttEngine } from "@/lib/voice/stt";
 import { WithdrawButton } from "./flow";
 import { shortcutLabel } from "./session-keys";
 import { platformLine } from "./stage-map";
@@ -16,13 +16,11 @@ import type { CandidateConfig, JoinResult } from "./types";
 import * as W from "./wording";
 
 type Phase = "connecting" | "speaking" | "listening" | "thinking" | "ended";
-type TurnBody = { kind: "answer"; text: string; durationMs?: number; source: "voice" | "text"; replyTo?: number; receipt?: string } | { kind: "continue" };
+type TurnBody = { kind: "answer"; text: string; durationMs?: number; source: "voice"; replyTo?: number; receipt?: string } | { kind: "continue" };
 type StateResponse = { status: string; endedReason: string | null; state: PublicState; demo: boolean; turns: { seq: number; role: "interviewer" | "candidate"; text: string }[] };
 
 const LONG_SILENCE_MS = 45_000;
 const HEARTBEAT_MS = 10_000;
-/** Seconds the candidate has to say "keep talking" before a spoken answer is sent; scaled by the extra-time factor (audit A-04). */
-const SEND_COUNTDOWN_S = 6;
 /** The start of the sentence the server sends when it refuses a receipt (ReceiptRejected, engine.ts); other 409s are turn conflicts. */
 const RECEIPT_REFUSED = "That recording can no longer be used";
 /** No reply text for this long means the connection is treated as lost. */
@@ -33,21 +31,26 @@ type Signal = "tab_hidden" | "window_blur" | "paste" | "copy" | "shortcut" | "ty
 const report = (type: Signal, detail?: string, count?: number) =>
   void fetch("/api/interview/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, detail, count }), keepalive: true }).catch(() => {});
 
+/** Why the candidate cannot answer. There is no other way to answer than speaking, so each says how to get the voice working again. */
+const BLOCKED = {
+  microphone: { title: "Your microphone stopped working.", fix: "Check that it is connected and that this page may use it, then reload this page: the interview continues where it stopped." },
+  recognition: { title: "Your speech cannot be turned into text here.", fix: "Check your internet connection and that this page may use your microphone, then reload this page: the interview continues where it stopped." },
+} as const;
+type Blocked = keyof typeof BLOCKED;
+
 export function MeetingRoom({
   config,
-  mode,
   join,
   brand,
   onEnded,
 }: {
   config: CandidateConfig;
-  mode: "voice" | "text";
   join: JoinResult | null;
   brand: React.ReactNode;
   onEnded: (reason: string | null) => void;
 }) {
-  // After a page reload in voice mode the browser needs a click before it will play audio or reopen the mic.
-  const [session, setSession] = useState<JoinResult | null>(join ?? (mode === "text" ? { mode: "text", stream: null, audioContext: null } : null));
+  // After a page reload the browser needs a click before it will play audio or reopen the microphone.
+  const [session, setSession] = useState<JoinResult | null>(join);
   const [rejoinError, setRejoinError] = useState<string | null>(null);
 
   const rejoining = useRef(false);
@@ -64,11 +67,12 @@ export function MeetingRoom({
       } catch {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       }
-      setSession({ mode: "voice", stream, audioContext });
+      setSession({ stream, audioContext });
     } catch {
-      // No microphone this time: carry on by typing rather than blocking the candidate.
-      setRejoinError(null);
-      setSession({ mode: "voice", stream: null, audioContext });
+      // The interview is answered by voice only, so the room does not open without a microphone. The candidate can try again.
+      void audioContext.close().catch(() => {});
+      rejoining.current = false;
+      setRejoinError("We cannot use your microphone. Allow microphone access in your browser settings, then press Rejoin interview again.");
     }
   }
 
@@ -80,7 +84,7 @@ export function MeetingRoom({
           <h1 className="text-title2 mt-8">Your interview is still open</h1>
           <p className="mt-2 text-room-ink-2">{W.REJOIN}</p>
           <button type="button" className="ui-btn ui-btn-primary mt-6" onClick={rejoin}>Rejoin interview</button>
-          {rejoinError && <p className="text-caption mt-3 text-room-warn">{rejoinError}</p>}
+          {rejoinError && <p role="alert" className="text-caption mt-3 text-room-warn">{rejoinError}</p>}
         </div>
       </div>
     );
@@ -89,9 +93,7 @@ export function MeetingRoom({
 }
 
 function Room({ config, session, brand, onEnded }: { config: CandidateConfig; session: JoinResult; brand: React.ReactNode; onEnded: (reason: string | null) => void }) {
-  const voice = session.mode === "voice";
-  const hasMic = Boolean(session.stream?.getAudioTracks().length);
-  const hasCamera = Boolean(session.stream?.getVideoTracks().length);
+  const hasCamera = session.stream.getVideoTracks().length > 0;
 
   const [phase, setPhase] = useState<Phase>("connecting");
   const [caption, setCaption] = useState("");
@@ -100,21 +102,13 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const [elapsed, setElapsed] = useState(0);
   const [muted, setMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(hasCamera);
-  // Typing exists only for a candidate the recruiter allowed it for; everyone else answers by voice.
-  const canType = config.allowText;
-  const [typing, setTyping] = useState(canType && (!voice || !hasMic));
-  const [sttFailed, setSttFailed] = useState(false);
-  const [soundOn, setSoundOn] = useState(voice);
+  // Answers are spoken only. When the microphone or speech recognition fails, the candidate is told how to fix it.
+  const [blocked, setBlocked] = useState<Blocked | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const demo = !config.caps.ai;
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [draft, setDraft] = useState("");
-  // A spoken answer waiting to be sent: the candidate can still add to it.
-  const [sendIn, setSendIn] = useState<number | null>(null);
-  // "I will press Send myself": no countdown. The answer waits (held) until the candidate presses Send now.
-  const [autoSend, setAutoSend] = useState(true);
-  const [held, setHeld] = useState(false);
   // Complete interviewer replies, for screen readers. Visible captions update too often to announce.
   const [spoken, setSpoken] = useState("");
 
@@ -127,16 +121,13 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   const recorderRef = useRef<InterviewRecorder | null>(null);
   const [recording, setRecording] = useState(false);
   const pendingRef = useRef<TurnBody | null>(null);
-  const answerRef = useRef<HTMLTextAreaElement>(null);
   // Each turn gets a number; anything still running for an older turn stops when it changes.
   const turnGen = useRef(0);
   const turnAbort = useRef<AbortController | null>(null);
   const conflicts = useRef(0);
-  const voiceDraft = useRef<{ text: string; durationMs: number; receipt?: string }>({ text: "", durationMs: 0 });
   // Number of the question on screen; sent with each answer so a stale tab cannot misfile one.
   const questionSeq = useRef<number | undefined>(undefined);
-  const countdown = useRef<ReturnType<typeof setInterval> | null>(null);
-  const live = useRef({ phase: "connecting" as Phase, autoSend: true, muted: false, typing: config.allowText && (!voice || !hasMic), soundOn: voice, offline: false, ended: false, busy: false });
+  const live = useRef({ phase: "connecting" as Phase, muted: false, blocked: false, soundOn: true, offline: false, ended: false, busy: false });
   const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchor = useRef({ serverMs: 0, at: 0 });
   const onEndedRef = useRef(onEnded);
@@ -153,19 +144,11 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     silenceTimer.current = null;
   };
 
-  const clearCountdown = () => {
-    if (countdown.current) clearInterval(countdown.current);
-    countdown.current = null;
-    setSendIn(null);
-    setHeld(false);
-  };
-
   const finish = useCallback((reason: string | null) => {
     if (live.current.ended) return;
     live.current.ended = true;
     turnGen.current += 1;
     turnAbort.current?.abort();
-    clearCountdown();
     clearSilence();
     sttRef.current?.destroy();
     queueRef.current?.cancel();
@@ -175,23 +158,29 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     const saving = recorderRef.current?.finish();
     recorderRef.current = null;
     setRecording(false);
-    session.stream?.getTracks().forEach((t) => t.stop());
-    void (saving ?? Promise.resolve()).finally(() => session.audioContext?.close().catch(() => {}));
+    session.stream.getTracks().forEach((t) => t.stop());
+    void (saving ?? Promise.resolve()).finally(() => session.audioContext.close().catch(() => {}));
     go("ended");
     onEndedRef.current(reason);
   }, [go, session]);
 
+  // The candidate cannot be heard: stop listening, and note no silence, until a reload brings the voice back.
+  const block = useCallback((why: Blocked) => {
+    live.current.blocked = true;
+    setBlocked(why);
+    sttRef.current?.stop();
+    clearSilence();
+  }, []);
+
   const listen = useCallback(() => {
     go("listening");
     setHeard("");
-    voiceDraft.current = { text: "", durationMs: 0 };
-    clearCountdown();
     clearSilence();
-    if (live.current.typing) answerRef.current?.focus();
+    if (live.current.blocked) return;
     // A candidate with extra time gets the same share more before a silence is noted.
     const silenceMs = (LONG_SILENCE_MS * config.timeFactor) / 100;
     silenceTimer.current = setTimeout(() => report("long_silence", `no answer for ${Math.round(silenceMs / 1000)}s after the question`), silenceMs);
-    if (!live.current.typing && !live.current.muted) sttRef.current?.start();
+    if (!live.current.muted) sttRef.current?.start();
   }, [go, config.timeFactor]);
 
   const syncClock = (state: PublicState) => {
@@ -201,7 +190,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
   };
 
   // Focus moves once, when the thing appears. (An inline ref callback would run on every
-  // render and pull focus away from the answer box on each keystroke.)
+  // render and pull focus back each time.)
   const headingRef = useRef<HTMLHeadingElement>(null);
   const endButton = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -229,7 +218,6 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     // Stops whatever the current turn was doing, so the reconnect cannot run a second turn beside it.
     turnGen.current += 1;
     turnAbort.current?.abort();
-    clearCountdown();
     setOffline(true);
     sttRef.current?.stop();
     queueRef.current?.cancel();
@@ -243,7 +231,8 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
         live.current.offline = false;
         setOffline(false);
         setNotice("Reconnected. The interview continues from the last question.");
-        requestAnimationFrame(() => answerRef.current?.focus());
+        // The overlay that held focus is gone; focus goes back to the top of the room.
+        requestAnimationFrame(() => headingRef.current?.focus());
         await resumeRef.current();
       } catch {
         setTimeout(retry, 3000);
@@ -264,7 +253,6 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       clearTimeout(stall);
       stall = setTimeout(() => abort.abort(), TURN_STALL_MS);
     };
-    clearCountdown();
     clearSilence();
     sttRef.current?.stop();
     setHeard("");
@@ -289,20 +277,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     if (stale()) return void clearTimeout(stall);
     if (receiptRefused && body.kind === "answer") {
       // The receipt names one transcription of one question, and it expires. The same text is never sent again as if it
-      // were still checked. With typing allowed the words stay in the answer box: the candidate can read them, change
-      // them and press Send, which stores them as typed. Without typing they say it again.
+      // were still checked: the candidate says it again.
       clearTimeout(stall);
       live.current.busy = false;
       pendingRef.current = null;
-      if (canType && body.text) {
-        live.current.typing = true;
-        setTyping(true);
-        sttRef.current?.stop();
-        listen();
-        setDraft(body.text);
-        setNotice("That recording ran out of time, so it cannot be sent as spoken. Your words are in the box. Check them, then press Send.");
-        return;
-      }
       setNotice("We could not use that answer. Please say it again.");
       return listen();
     }
@@ -387,8 +365,9 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     questionSeq.current = end.seq;
     setSpoken(streamed);
     if (live.current.soundOn) await queue.drained();
-    else setCaption(streamed);
     if (stale()) return;
+    // With the sound off, from the start or turned off while Anna spoke, the caption is the whole reply, not the part that was spoken.
+    if (!live.current.soundOn) setCaption(streamed);
     live.current.busy = false;
     if (live.current.ended || live.current.offline) return;
     if (end.state.done) {
@@ -397,7 +376,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       return finish("completed");
     }
     listen();
-  }, [finish, go, goOffline, listen, canType]);
+  }, [finish, go, goOffline, listen]);
 
   resumeRef.current = useCallback(async () => {
     let data: StateResponse;
@@ -431,78 +410,53 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       onSentenceStart: (text) => state.soundOn && setCaption((c) => (c && !c.endsWith(text) ? `${c} ${text}` : text)),
       record: () => recorderRef.current,
     });
-    // Recorded interview: camera and both voices, from the moment the room opens. Text mode never records.
-    if (config.recorded && voice && session.stream && !recorderRef.current) {
+    // Recorded interview: camera and both voices, from the moment the room opens.
+    if (config.recorded && !recorderRef.current) {
       recorderRef.current = InterviewRecorder.create(session.audioContext, session.stream);
       setRecording(Boolean(recorderRef.current));
     }
     window.addEventListener("beforeunload", warnOnLeave);
 
     const handlers = {
-      onInterim: (text: string) => setHeard(`${voiceDraft.current.text} ${text}`.trim()),
+      onInterim: (text: string) => setHeard(text),
       onSpeechStart: clearSilence,
-      // A pause does not send the answer straight away: the candidate gets a few
-      // seconds to carry on, which matters to anyone who stops to think.
-      onFinal: (text: string, durationMs: number, receipt?: string) => {
-        const draft = voiceDraft.current;
-        // A receipt vouches for one server transcription, word for word: a second utterance changes the text, so it keeps none.
-        const first = draft.text === "";
-        draft.text = `${draft.text} ${text}`.trim();
-        draft.durationMs += durationMs;
-        draft.receipt = first ? receipt : undefined;
-        setHeard(draft.text);
-        clearCountdown();
-        if (!state.autoSend) return setHeld(true);
-        let left = Math.max(1, Math.round((SEND_COUNTDOWN_S * config.timeFactor) / 100));
-        setSendIn(left);
-        countdown.current = setInterval(() => {
-          left -= 1;
-          if (left > 0) return setSendIn(left);
-          clearCountdown();
-          void runTurn({ kind: "answer", text: draft.text, durationMs: draft.durationMs, source: "voice", receipt: draft.receipt });
-        }, 1000);
-      },
+      // The pause that ended the answer is the whole signal, as in a conversation: the answer goes to Anna at once.
+      onFinal: (text: string, durationMs: number, receipt?: string) => void runTurn({ kind: "answer", text, durationMs, source: "voice", receipt }),
       // A failed recording or transcription keeps the candidate on the microphone: say so, then listen again.
       onRetry: (message: string) => {
         setNotice(message);
         setTimeout(() => {
-          if (live.current.phase === "listening" && !live.current.typing && !live.current.muted) sttRef.current?.start();
+          if (live.current.phase === "listening" && !live.current.blocked && !live.current.muted) sttRef.current?.start();
         }, 1500);
       },
-      onError: (message: string) => {
-        setNotice(message);
-        if (!canType) return setSttFailed(true);
-        state.typing = true;
-        setTyping(true);
-      },
+      // Recognition stopped for good (blocked, or its service is unreachable). The room says how to fix it; its own message is not shown.
+      onError: () => block("recognition"),
     };
-    if (voice && hasMic) {
-      const stream = session.stream;
-      const ctx = session.audioContext;
-      const canServer = config.caps.serverStt && serverSttAvailable() && ctx && stream;
-      const server = canServer ? () => new ServerStt(stream, ctx, handlers) : null;
-      if (browserSttAvailable()) {
-        // Arc and other Chromium forks have the browser recogniser but no speech service behind it: it fails or hears nothing.
-        // The adaptive engine hands over to server transcription the first time that happens.
-        let probe: (() => number) | undefined;
-        if (ctx && stream) {
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 1024;
-          ctx.createMediaStreamSource(stream).connect(analyser);
-          const scratch = new Uint8Array(new ArrayBuffer(analyser.fftSize));
-          probe = () => rms(analyser, scratch);
-        }
-        sttRef.current = new AdaptiveStt((onUnusable) => new WebSpeechStt(config.language, handlers, { level: probe, onUnusable }), server);
-      } else if (server) sttRef.current = server();
-      else handlers.onError(canType ? W.NO_SPEECH_RECOGNITION.typingAllowed : W.NO_SPEECH_RECOGNITION.typingNotAllowed);
-    }
-    if (selfRef.current && session.stream) selfRef.current.srcObject = session.stream;
-    const videoTrack = session.stream?.getVideoTracks()[0];
+    const { stream, audioContext: ctx } = session;
+    const pauseMs = endOfSpeechMs(config.timeFactor);
+    const server = config.caps.serverStt && serverSttAvailable() ? () => new ServerStt(stream, ctx, handlers, pauseMs) : null;
+    if (browserSttAvailable()) {
+      // Arc and other Chromium forks have the browser recogniser but no speech service behind it: it fails or hears nothing.
+      // The adaptive engine hands over to server transcription the first time that happens.
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const scratch = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+      const probe = () => rms(analyser, scratch);
+      sttRef.current = new AdaptiveStt((onUnusable) => new WebSpeechStt(config.language, handlers, { level: probe, onUnusable, pauseMs }), server);
+    } else if (server) sttRef.current = server();
+    else block("recognition");
+    if (selfRef.current) selfRef.current.srcObject = stream;
+    const videoTrack = stream.getVideoTracks()[0];
     const onCameraEnded = () => {
       setCameraOn(false);
       report("camera_off", "camera stopped");
     };
     videoTrack?.addEventListener("ended", onCameraEnded);
+    // A microphone that is unplugged, or whose permission is taken back, ends its track.
+    const audioTrack = stream.getAudioTracks()[0];
+    const onMicEnded = () => block("microphone");
+    audioTrack?.addEventListener("ended", onMicEnded);
 
     // Deferred so React's development double-mount does not start two interviews.
     const boot = setTimeout(async () => {
@@ -520,10 +474,10 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       cancelled = true;
       clearTimeout(boot);
       videoTrack?.removeEventListener("ended", onCameraEnded);
+      audioTrack?.removeEventListener("ended", onMicEnded);
       // Leaving the room for any reason releases the microphone, camera and avatar.
       turnGen.current += 1;
       turnAbort.current?.abort();
-      if (countdown.current) clearInterval(countdown.current);
       if (silenceTimer.current) clearTimeout(silenceTimer.current);
       sttRef.current?.destroy();
       queueRef.current?.cancel();
@@ -577,7 +531,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     window.addEventListener("blur", away);
     window.addEventListener("focus", back);
 
-    // Keys pressed on this page outside an answer box. In a spoken interview there is nothing to type.
+    // Keys pressed on this page. The interview is spoken, so there is nothing to type.
     // Only how many keys, never which ones.
     let typedCount = 0;
     const flushTyped = () => {
@@ -588,12 +542,11 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     const typedTimer = setInterval(flushTyped, 5000);
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat) return;
-      const inAnswer = (e.target as HTMLElement | null)?.id === "answer";
       const shortcut = shortcutLabel(e);
       if (shortcut) return report("shortcut", shortcut);
       // Zoom keys and screen-reader modifier combinations are not shortcuts (audit A-06): not reported, and not typing either.
       if ((e.ctrlKey || e.metaKey) && e.key.length === 1) return;
-      if (inAnswer || e.key.length !== 1) return;
+      if (e.key.length !== 1) return;
       // Space and Enter on a button operate the button; they are not typing.
       if (e.key === " " && (e.target as HTMLElement | null)?.closest("button, a, summary, [role=button]")) return;
       if (e.key.trim()) typedCount += 1;
@@ -603,10 +556,8 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     const onCopy = (e: ClipboardEvent) => report("copy", e.type);
     document.addEventListener("copy", onCopy);
     document.addEventListener("cut", onCopy);
-    const onPasteAnywhere = (e: ClipboardEvent) => {
-      if ((e.target as HTMLElement | null)?.id !== "answer") report("paste", "outside the answer box");
-    };
-    document.addEventListener("paste", onPasteAnywhere);
+    const onPaste = (e: ClipboardEvent) => report("paste", `${e.clipboardData?.getData("text").length ?? 0} characters`);
+    document.addEventListener("paste", onPaste);
     if ((window.screen as Screen & { isExtended?: boolean }).isExtended === true) report("extra_display", "the browser reports an extended desktop");
     const onOffline = () => goOffline();
     window.addEventListener("offline", onOffline);
@@ -622,7 +573,7 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("copy", onCopy);
       document.removeEventListener("cut", onCopy);
-      document.removeEventListener("paste", onPasteAnywhere);
+      document.removeEventListener("paste", onPaste);
     };
   }, [finish, goOffline]);
 
@@ -631,56 +582,22 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
     const next = !muted;
     live.current.muted = next;
     setMuted(next);
-    session.stream?.getAudioTracks().forEach((t) => (t.enabled = !next));
+    session.stream.getAudioTracks().forEach((t) => (t.enabled = !next));
     if (next) sttRef.current?.stop();
-    else if (live.current.phase === "listening" && !live.current.typing) sttRef.current?.start();
+    else if (live.current.phase === "listening" && !live.current.blocked) sttRef.current?.start();
   };
   const toggleCamera = () => {
     const next = !cameraOn;
     setCameraOn(next);
-    session.stream?.getVideoTracks().forEach((t) => (t.enabled = next));
+    session.stream.getVideoTracks().forEach((t) => (t.enabled = next));
     if (!next) report("camera_off", "turned off by candidate");
-  };
-  const toggleTyping = () => {
-    if (!canType) return;
-    const next = !typing;
-    live.current.typing = next;
-    setTyping(next);
-    if (next) sttRef.current?.stop();
-    else if (live.current.phase === "listening" && !live.current.muted) sttRef.current?.start();
   };
   const toggleSound = () => {
     const next = !soundOn;
     live.current.soundOn = next;
     setSoundOn(next);
     if (!next) queueRef.current?.cancel();
-    else void session.audioContext?.resume();
-  };
-  const keepTalking = () => {
-    clearCountdown();
-    if (live.current.phase === "listening" && !live.current.typing && !live.current.muted) sttRef.current?.start();
-  };
-  const toggleAutoSend = (next: boolean) => {
-    live.current.autoSend = next;
-    setAutoSend(next);
-    // Turning it off while the countdown runs stops it and keeps the answer waiting.
-    if (!next && countdown.current) {
-      clearCountdown();
-      if (voiceDraft.current.text) setHeld(true);
-    }
-  };
-  const sendVoiceNow = () => {
-    const draft = voiceDraft.current;
-    clearCountdown();
-    if (draft.text) void runTurn({ kind: "answer", text: draft.text, durationMs: draft.durationMs, source: "voice", receipt: draft.receipt });
-    else sttRef.current?.commit();
-  };
-  const submitText = () => {
-    const text = draft.trim();
-    if (!text) return;
-    if (phase !== "listening") return setNotice("Your answer is still in the box. You can send it when Anna has finished the question.");
-    setDraft("");
-    void runTurn({ kind: "answer", text, source: "text" });
+    else void session.audioContext.resume();
   };
   const endInterview = async () => {
     try {
@@ -703,21 +620,16 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
         ? "Anna is thinking…"
         : phase === "speaking"
           ? "Anna is speaking"
-          : typing
-            ? "Your turn. Type your answer."
+          : blocked
+            ? "Anna cannot hear you."
             : muted
               ? "You are muted. Press Unmute to answer."
-              : sendIn !== null
-                ? "Sending your answer. Press Keep talking to add more."
-                : held
-                  ? "Your answer is waiting. Press Send now when you finish."
-                  : "Your turn. Anna is listening.";
-  // This line is the one live region for sending and holding: its text is the same on every countdown tick, so a screen
-  // reader says it once. The ticking number in the answer panel is hidden from screen readers.
-  // The state is a word and an icon, never colour alone: connecting and thinking wait, speaking is the speaker, your turn is the mic or the keyboard.
-  const stateIcon: IconName = phase === "connecting" || phase === "thinking" ? "clock" : phase === "speaking" ? "vol" : typing ? "kbd" : "mic";
+              : "Your turn. Anna is listening.";
+  // The state is a word and an icon, never colour alone: connecting and thinking wait, speaking is the speaker, your turn is the mic.
+  const stateIcon: IconName = phase === "connecting" || phase === "thinking" ? "clock" : phase === "speaking" ? "vol" : "mic";
   // The microphone alert is the one thing on screen when it shows, so a notice line waits behind it.
-  const micAlert = !canType && phase !== "connecting" && (!hasMic || sttFailed);
+  const micAlert = phase === "connecting" ? null : blocked;
+  const listening = phase === "listening" && !muted && !blocked;
 
   return (
     <div className="flex min-h-dvh flex-col bg-room text-room-ink">
@@ -777,13 +689,13 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
           </div>
 
           <div className="absolute top-2 right-2 aspect-video w-28 overflow-hidden rounded-control bg-room/70 ring-1 ring-room-edge sm:w-40 lg:hidden">
-            <SelfView videoRef={null} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} voice={voice && hasMic} listening={phase === "listening" && !typing && !muted} compact />
+            <SelfView videoRef={null} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} listening={listening} compact />
           </div>
         </section>
 
         <aside className="hidden w-72 shrink-0 flex-col gap-3 lg:flex xl:w-80">
           <div className="relative aspect-video overflow-hidden rounded-card bg-room-tile">
-            <SelfView videoRef={selfRef} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} voice={voice && hasMic} listening={phase === "listening" && !typing && !muted} />
+            <SelfView videoRef={selfRef} stream={session.stream} cameraOn={cameraOn && hasCamera} name={config.firstName} muted={muted} listening={listening} />
           </div>
         </aside>
 
@@ -803,84 +715,25 @@ function Room({ config, session, brand, onEnded }: { config: CandidateConfig; se
           {/* Screen readers get each complete reply once, not every caption update. */}
           <p className="sr-only" aria-live="polite" lang={config.language}>{spoken}</p>
         </div>
-        {(sendIn !== null || held) && (
-          <div role="group" aria-label="Your answer" className="mx-auto mt-3 flex max-w-4xl flex-wrap items-center gap-3 [@media(max-height:420px)]:mt-1">
-            <button type="button" className="ui-btn contrast-more:border-room-edge" onClick={keepTalking}>Keep talking</button>
-            <button type="button" className="ui-btn ui-btn-primary" onClick={sendVoiceNow}>Send now</button>
-            {/* The status line above says it once for screen readers; the number is only for people who watch it tick. */}
-            {sendIn !== null && <span className="num text-caption text-room-ink-2" aria-hidden>{`Sending in ${sendIn} s`}</span>}
-          </div>
-        )}
-        {voice && !typing && phase === "listening" && heard && sendIn === null && !held && (
-          <div className="mx-auto mt-3 flex max-w-4xl [@media(max-height:420px)]:mt-1">
-            <button type="button" className="ui-btn ui-btn-primary" onClick={() => sttRef.current?.commit()}>Done answering</button>
-          </div>
-        )}
-        {voice && hasMic && !typing && (
-          <label className="text-caption mx-auto mt-3 flex max-w-4xl cursor-pointer items-start gap-3 text-room-ink-2 [@media(max-height:420px)]:mt-1">
-            <input type="checkbox" className="mt-px size-5 shrink-0 accent-[var(--accent-on-dark)]" checked={!autoSend} onChange={(e) => toggleAutoSend(!e.target.checked)} />
-            <span>I will press Send myself. Do not send my answers automatically.</span>
-          </label>
-        )}
         {notice && !micAlert && <p className="mx-auto mt-3 max-w-4xl rounded-control bg-room-warn/10 px-4 py-3 text-room-warn" role="status">{notice}</p>}
       </section>
 
       {micAlert && (
         <div role="alert" className="mx-auto mt-3 w-full max-w-4xl px-4 sm:px-6">
           <div className="rounded-card bg-room-warn/10 px-4 py-3 text-room-warn">
-            <p className="text-callout">Your microphone is not working here.</p>
-            <p className="mt-1">This interview is answered by voice. Allow microphone access in your browser, then reload this page: the interview continues where it stopped. If you cannot answer by speaking, contact {config.privacyContact ?? `the recruiter at ${config.agencyName}`} to ask for an adjustment.</p>
+            <p className="text-callout">{BLOCKED[micAlert].title}</p>
+            <p className="mt-1">This interview is answered by voice only. {BLOCKED[micAlert].fix} If that does not work, contact {config.privacyContact ?? `the recruiter at ${config.agencyName}`} to ask for a different way to take part.</p>
             <button type="button" className="ui-btn mt-3 contrast-more:border-room-edge" onClick={() => window.location.reload()}>Reload and try again</button>
           </div>
         </div>
       )}
-      {typing && (
-        <form
-          aria-label="Your answer"
-          className="mx-auto mt-3 flex w-full max-w-4xl flex-col gap-3 px-4 sm:flex-row sm:px-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitText();
-          }}
-        >
-          <label htmlFor="answer" className="sr-only">Your answer</label>
-          <textarea
-            id="answer"
-            ref={answerRef}
-            aria-describedby="answer-hint"
-            rows={2}
-            value={draft}
-            maxLength={6000}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              clearSilence();
-            }}
-            onPaste={(e) => report("paste", `${e.clipboardData.getData("text").length} characters into the answer box`)}
-            onKeyDown={(e) => {
-              // On a phone keyboard Enter means a new line; only a hardware keyboard sends with it.
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia("(pointer: coarse)").matches) {
-                e.preventDefault();
-                submitText();
-              }
-            }}
-            placeholder={phase === "listening" ? "Type your answer, then press Send." : "Wait for the question…"}
-            className="text-body min-h-12 flex-1 resize-none rounded-control border border-room-edge bg-room-tile px-3 py-3 font-sans text-room-ink placeholder:text-room-ink-2"
-          />
-          <button className="ui-btn ui-btn-primary sm:self-stretch" aria-disabled={phase !== "listening" || !draft.trim() ? true : undefined} onClick={(e) => (phase !== "listening" || !draft.trim()) && e.preventDefault()}>
-            <Icon name="send" size={16} />
-            Send
-          </button>
-          <span id="answer-hint" className="sr-only">Type your answer, then press Send. You can send once Anna has finished the question.</span>
-        </form>
-      )}
       </main>
 
-      {/* One calm row: the controls that change how you answer, grouped on the left; End, quiet, on the right. The answer actions are above, under the question. */}
+      {/* One calm row: the controls for your microphone, camera and sound, grouped on the left; End, quiet, on the right. */}
       <footer inert={offline} className="mt-3 flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6 [@media(max-height:420px)]:mt-1 [@media(max-height:420px)]:py-1">
         <div role="group" aria-label="Room controls" className="flex flex-wrap items-center gap-2">
-          {voice && hasMic && <RoomButton onClick={toggleMute} icon="mic" label={muted ? "Unmute" : "Mute"} />}
+          <RoomButton onClick={toggleMute} icon="mic" label={muted ? "Unmute" : "Mute"} />
           {hasCamera && <RoomButton onClick={toggleCamera} icon="cam" label={cameraOn ? "Turn camera off" : "Turn camera on"} />}
-          {canType && voice && hasMic && sttRef.current && <RoomButton onClick={toggleTyping} icon="kbd" label={typing ? "Use voice" : "Type instead"} />}
           <RoomButton onClick={toggleSound} icon="vol" label={soundOn ? "Turn sound off" : "Turn sound on"} />
         </div>
         {confirmEnd ? (
@@ -911,11 +764,11 @@ function RoomButton({ onClick, label, icon }: { onClick: () => void; label: stri
   );
 }
 
-function SelfView({ videoRef, stream, cameraOn, name, muted, voice, listening, compact }: { videoRef: React.RefObject<HTMLVideoElement | null> | null; stream: MediaStream | null; cameraOn: boolean; name: string; muted: boolean; voice: boolean; listening: boolean; compact?: boolean }) {
+function SelfView({ videoRef, stream, cameraOn, name, muted, listening, compact }: { videoRef: React.RefObject<HTMLVideoElement | null> | null; stream: MediaStream; cameraOn: boolean; name: string; muted: boolean; listening: boolean; compact?: boolean }) {
   const own = useRef<HTMLVideoElement>(null);
   const ref = videoRef ?? own;
   useEffect(() => {
-    if (ref.current && stream && ref.current.srcObject !== stream) ref.current.srcObject = stream;
+    if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
   }, [ref, stream]);
   return (
     <>
@@ -926,7 +779,7 @@ function SelfView({ videoRef, stream, cameraOn, name, muted, voice, listening, c
         </div>
       )}
       <div className="text-caption absolute bottom-1 left-1 flex items-center gap-1 rounded-control bg-room/80 px-2 py-1 font-medium">
-        {voice && <span className={`size-2 rounded-full ${muted ? "bg-room-warn" : listening ? "bg-room-ink" : "bg-room-edge"}`} aria-hidden />}
+        <span className={`size-2 rounded-full ${muted ? "bg-room-warn" : listening ? "bg-room-ink" : "bg-room-edge"}`} aria-hidden />
         You{muted ? " · muted" : ""}
       </div>
     </>

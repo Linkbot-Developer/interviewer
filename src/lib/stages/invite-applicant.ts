@@ -173,7 +173,6 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
         tokenHash: hashToken(token),
         tokenExpiresAt,
         timeFactor: s?.kind === "meeting" ? 100 : timeFactor,
-        allowText: s?.kind === "meeting" ? false : (input.allowText ?? false),
         kind: s?.kind ?? "ai",
         meetingProvider: s?.kind === "meeting" ? (s.provider as never) : null,
         meetingRef: s?.kind === "meeting" ? (meetingCfg?.ref?.trim() || null) : null,

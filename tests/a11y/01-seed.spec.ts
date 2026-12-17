@@ -84,10 +84,10 @@ test("create invites and expire one", async ({ page }) => {
     const link = await createInvite(page, seed.jobId, `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, `${n}@example.com`);
     seed.invites[n] = { name: `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, link };
   }
-  // Voice-only links (wave 5: the default; "Allow typed answers" left unticked). Older builds simply ignore the option.
+  // The two links 07-voiceonly uses for its lobby and room checks.
   const voiceOnly = ["voiceonly", "voiceonlyroom"];
   for (const n of voiceOnly) {
-    const link = await createInvite(page, seed.jobId, `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, `${n}@example.com`, undefined, false);
+    const link = await createInvite(page, seed.jobId, `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, `${n}@example.com`);
     seed.invites[n] = { name: `Candidate ${n[0]!.toUpperCase()}${n.slice(1)}`, link };
   }
   // Show the "link created" state once for axe.

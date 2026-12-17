@@ -12,6 +12,7 @@ export type AuditAction =
   | "audit_exported"
   | "job_archived"
   | "candidate_data_exported"
+  /** These three are no longer written now that typed answers are retired. Old rows keep them, so they keep a label and erasure still rewrites them. */
   | "adjustment_requested"
   | "typed_answers_allowed"
   | "typed_answers_disallowed"

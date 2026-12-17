@@ -67,7 +67,7 @@ export async function sessionPacket(db: Db, viewer: Viewer, candidate: Candidate
         : {
             producedBy: report.source,
             createdAt: iso(report.createdAt),
-            withheld: "AI scores, band and narrative are not shown in Rate first mode. The quotes below are from the candidate's own words.",
+            withheld: "In Rate first mode the AI's scores, fit and narrative are shown once you have scored every competency yourself. The quotes below are from the candidate's own words.",
             heuristic: report.report.heuristic,
             evidence: (view?.competencies ?? []).map((c) => ({ competencyId: c.id, quotes: c.quotes })),
           },

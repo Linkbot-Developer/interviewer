@@ -20,11 +20,9 @@ const input = z.object({
 });
 
 /**
- * formData: candidateId, timeFactor (100, 125, 150 or 200), allowText ("true" or "on" allows typed answers,
- * "false" turns them off; a missing field leaves the setting as it is, so a form that omits it cannot switch
- * typed answers off by accident. A browser leaves an unchecked box out, so the form must send "false" itself).
+ * formData: candidateId, timeFactor (100, 125, 150 or 200).
  *
- * Changes extra time and typed-answer permission on an AI invite whose link has not been used.
+ * Changes extra time on an AI invite whose link has not been used.
  * An interview that was reopened is invited again but has a start time, so it is refused like a started one.
  * The audit entry names the invite and the person who changed it, and carries no detail:
  * what was adjusted is not written to the log.
@@ -33,29 +31,20 @@ export async function adjustInvite(_prev: AdjustInviteResult | null, formData: F
   const who = await requireRecruiter();
   const parsed = input.safeParse({ candidateId: formData.get("candidateId") ?? "", timeFactor: String(formData.get("timeFactor") ?? "") || "NaN" });
   if (!parsed.success) return refuse(parsed.error.issues[0]?.message ?? "Check the form and try again.");
-  // undefined = the field was not sent: leave typed answers as they are.
-  const allowRaw = formData.get("allowText");
-  let allowText: boolean | undefined;
-  if (allowRaw !== null) {
-    const value = String(allowRaw);
-    if (value === "true" || value === "on") allowText = true;
-    else if (value === "false") allowText = false;
-    else return refuse("Check the typed answers setting and try again.");
-  }
   const { candidateId, timeFactor } = parsed.data;
 
   const db = await getDb();
   // One conditional write: an invite that starts between a check and this write is not changed.
   const [updated] = await db
     .update(candidates)
-    .set(allowText === undefined ? { timeFactor } : { timeFactor, allowText })
+    .set({ timeFactor })
     // startedAt: a reopened interview is "invited" with its link unused again, but it has been started once.
     .where(and(eq(candidates.id, candidateId), isNull(candidates.deletedAt), isNull(candidates.tokenConsumedAt), isNull(candidates.startedAt), eq(candidates.status, "invited"), eq(candidates.kind, "ai")))
     .returning({ id: candidates.id, jobId: candidates.jobId });
   if (!updated) {
     const [found] = await db.select({ deletedAt: candidates.deletedAt, kind: candidates.kind }).from(candidates).where(eq(candidates.id, candidateId));
     if (!found || found.deletedAt) return refuse("Invite not found.");
-    if (found.kind === "meeting") return refuse("A meeting interview has no extra time or typed answers to adjust.");
+    if (found.kind === "meeting") return refuse("A meeting interview has no extra time to adjust.");
     return refuse("This interview has already started, so it can no longer be adjusted.");
   }
   await audit(db, { actor: who.email, action: "invite_adjusted", candidateId: updated.id, jobId: updated.jobId });

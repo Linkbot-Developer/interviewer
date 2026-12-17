@@ -9,8 +9,8 @@ import * as W from "./wording";
 export const PART_TITLES = ["What is captured", "What is not scored", "Who sees the result", "How long it is kept", "Other companies that process your data", "Your choices"] as const;
 
 /**
- * Which parts are open on first load (approved-wording section Q1, rev 5). "Your choices" stays open: it holds the voice-only and
- * typing option, the stop control, the rights and the contact, and extra time or a person-led interview must be asked for before
+ * Which parts are open on first load (approved-wording section Q1, rev 5). "Your choices" stays open: it holds the voice-only
+ * choice, the stop control, the rights and the contact, and extra time or a person-led interview must be asked for before
  * starting. This is the one place that decides; all true or all false is a one-line change.
  */
 export const DEFAULT_PARTS_OPEN: boolean[] = [false, false, false, false, false, true];
@@ -87,14 +87,14 @@ export function NoticeParts({ config, open, onOpenChange }: { config: CandidateC
         <ul className={list}>
           {processorLines.map((p) => (
             <li key={p.name}>
-              <strong className="font-semibold text-ink">{p.name}</strong> receives {p.receives}.{p.when === "voice" && config.allowText && ` ${W.NOT_USED_IF_TYPING}`}
+              <strong className="font-semibold text-ink">{p.name}</strong> receives {p.receives}.
             </li>
           ))}
         </ul>
       </>
     ),
     <ul className={list}>
-      <li>{config.allowText ? W.CHOICE_TYPING : W.CHOICE_VOICE}</li>
+      <li>{W.CHOICE_VOICE}</li>
       <li>{multiStage ? W.STAGE_CHOICE_STOP : W.choiceStop(config.recorded)}</li>
       <li>
         <RichText value={W.choiceRights(ctx)} />

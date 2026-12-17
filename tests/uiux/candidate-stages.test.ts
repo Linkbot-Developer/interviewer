@@ -176,19 +176,19 @@ describe("each stage view maps to one page (approved R6)", () => {
   const lobby: Stage = { kind: "lobby" };
 
   it("returns today's stage untouched without a stage context", () => {
-    for (const stage of [{ kind: "lobby" }, { kind: "used" }, { kind: "expired" }, { kind: "room", mode: "voice" }, { kind: "meeting" }, { kind: "closed", reason: "completed" }] as Stage[]) {
+    for (const stage of [{ kind: "lobby" }, { kind: "used" }, { kind: "expired" }, { kind: "room" }, { kind: "meeting" }, { kind: "closed", reason: "completed" }] as Stage[]) {
       expect(applyStageView(stage, undefined, null)).toBe(stage);
     }
   });
 
   it("keeps the usual stage while the stage is open", () => {
     expect(applyStageView(lobby, { view: "open" }, null)).toBe(lobby);
-    expect(applyStageView({ kind: "room", mode: "text" }, { view: "open" }, null)).toEqual({ kind: "room", mode: "text" });
+    expect(applyStageView({ kind: "room" }, { view: "open" }, null)).toEqual({ kind: "room" });
   });
 
   it("never reaches the lobby, the room or the meeting consent before the stage is open", () => {
     for (const kind of ["lobby", "room", "meeting", "used", "expired"] as const) {
-      const stage = (kind === "room" ? { kind, mode: "voice" } : { kind }) as Stage;
+      const stage = { kind } as Stage;
       for (const view of ["not_open_yet", "confirming", "closed", "cancelled"] as const) expect(applyStageView(stage, { view }, null)).toEqual({ kind: "stage_state", view });
     }
   });
@@ -229,7 +229,6 @@ const config: CandidateConfig = {
   jobTitle: "Senior Frontend Engineer",
   lengthMinutes: 30,
   timeFactor: 100,
-  allowText: false,
   roundCount: 6,
   language: "en-US",
   languageLabel: "English",

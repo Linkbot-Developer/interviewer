@@ -13,7 +13,8 @@ import type { SentenceAuth } from "@/lib/voice/speaker";
 import { FINAL_UPLOAD_WAIT_MS, PIECE_MS, TIMESLICE_MS, VIDEO_BPS, audioBitsFor, baseType, pickRecordingType } from "./config";
 
 type Unmixed = SentenceAuth & { text: string; offsetMs: number };
-type Finished = { pieceId: string; upload: "r2" | "disk"; path: string; mime: string; blob: Blob; unmixed: Unmixed[]; endedAt: number; tries: number };
+type PieceMeta = { pieceId: string; upload: "r2" | "disk"; path: string };
+type Finished = PieceMeta & { mime: string; blob: Blob; unmixed: Unmixed[]; endedAt: number; tries: number };
 
 export type RecorderStatus = { state: "off" | "recording" | "saving" | "saved" | "unsaved"; pending: number };
 
@@ -69,6 +70,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function postJson(url: string, body: unknown) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
+
+/** Why this browser records nothing from now on. The server keeps it as a marker, so the review page says so. */
+export type UnrecordedReason = "unsupported" | "no_type" | "start_failed";
+
+function reportUnrecorded(reason: UnrecordedReason) {
+  setStatus({ state: "unsaved" });
+  void postJson("/api/interview/recording/unrecorded", { reason }).catch(() => {});
+}
+
+/** Registers the next piece with the server, which says where to upload it. Null when refused or unreachable. */
+const register = (mime: string, hasVideo: boolean): Promise<PieceMeta | null> =>
+  postJson("/api/interview/recording/piece", { mime, hasVideo })
+    .then((r) => (r.ok ? (r.json() as Promise<PieceMeta>) : null))
+    .catch(() => null);
 
 /** One upload attempt: the file, then the completion. Throws to be retried; returns false when the server refuses for good. */
 async function send(p: Finished): Promise<boolean> {
@@ -158,13 +173,15 @@ export class InterviewRecorder implements VoiceTap {
     rec: MediaRecorder;
     chunks: Blob[];
     started: number;
-    pieceId: Promise<{ pieceId: string; upload: "r2" | "disk"; path: string } | null>;
+    pieceId: Promise<PieceMeta | null>;
     unmixed: Unmixed[];
     closed?: Promise<void>;
   } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private voices = new Set<AudioBufferSourceNode>();
   private stopped = false;
+  /** A recorder could not be started: nothing after that point is recorded. */
+  private broken = false;
 
   private constructor(private ctx: AudioContext, stream: MediaStream, mime: string) {
     this.mime = mime;
@@ -174,36 +191,45 @@ export class InterviewRecorder implements VoiceTap {
     this.output = new MediaStream([...(this.hasVideo ? stream.getVideoTracks().slice(0, 1) : []), ...this.dest.stream.getAudioTracks()]);
   }
 
-  /** Null when this browser cannot record at all; the room carries on and the server shows the recording as missing. */
+  /**
+   * Null when this browser cannot record at all. The room carries on without a recording indicator, and the server is told
+   * why, so the review page says the recording failed instead of showing nothing.
+   */
   static create(ctx: AudioContext | null, stream: MediaStream | null): InterviewRecorder | null {
-    if (!ctx || !stream || typeof MediaRecorder === "undefined") return null;
+    if (!ctx || !stream || typeof MediaRecorder === "undefined") {
+      reportUnrecorded("unsupported");
+      return null;
+    }
     const withVideo = stream.getVideoTracks().length > 0;
     const mime = pickRecordingType((t) => MediaRecorder.isTypeSupported(t), withVideo) ?? (withVideo ? pickRecordingType((t) => MediaRecorder.isTypeSupported(t), false) : null);
-    if (!mime) return null;
+    if (!mime) {
+      reportUnrecorded("no_type");
+      return null;
+    }
     const r = new InterviewRecorder(ctx, stream, mime);
-    r.startPiece();
+    // The browser listed the type but cannot record this stream (startPiece has told the server).
+    if (!r.startPiece()) return null;
     void resumeUploads();
     setStatus({ state: "recording" });
     return r;
   }
 
-  private startPiece() {
-    if (this.stopped) return;
+  /** Starts the next piece. False when no recorder could be started; nothing more is recorded then, and the server is told. */
+  private startPiece(): boolean {
+    if (this.stopped) return false;
+    // A suspended context (autoplay rules, a phone back from the background) feeds silence: both voices would be lost.
+    if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
     let rec: MediaRecorder;
     try {
       rec = new MediaRecorder(this.output, { mimeType: this.mime, videoBitsPerSecond: this.hasVideo ? VIDEO_BPS : undefined, audioBitsPerSecond: audioBitsFor(this.mime) });
+      // The handlers below are set in this same task, before any event can be delivered.
+      rec.start(TIMESLICE_MS);
     } catch {
-      return setStatus({ state: "unsaved" });
+      this.broken = true;
+      reportUnrecorded("start_failed");
+      return false;
     }
-    const piece: NonNullable<InterviewRecorder["current"]> = {
-      rec,
-      chunks: [],
-      started: Date.now(),
-      unmixed: [],
-      pieceId: postJson("/api/interview/recording/piece", { mime: this.mime, hasVideo: this.hasVideo })
-        .then((r) => (r.ok ? (r.json() as Promise<{ pieceId: string; upload: "r2" | "disk"; path: string }>) : null))
-        .catch(() => null),
-    };
+    const piece: NonNullable<InterviewRecorder["current"]> = { rec, chunks: [], started: Date.now(), unmixed: [], pieceId: register(this.mime, this.hasVideo) };
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) piece.chunks.push(e.data);
     };
@@ -211,9 +237,9 @@ export class InterviewRecorder implements VoiceTap {
       piece.closed = this.endPiece(piece);
     };
     this.current = piece;
-    rec.start(TIMESLICE_MS);
     // Stop, then start a new recorder (never pause): every piece is a file that plays on its own.
     this.timer = setTimeout(() => this.rotate(), PIECE_MS);
+    return true;
   }
 
   private rotate() {
@@ -225,13 +251,24 @@ export class InterviewRecorder implements VoiceTap {
 
   private async endPiece(piece: NonNullable<InterviewRecorder["current"]>) {
     const endedAt = Date.now();
-    const meta = await piece.pieceId;
-    if (!meta || piece.chunks.length === 0) return;
+    if (piece.chunks.length === 0) {
+      // Nothing was recorded in it: the server drops the registration, so the recording does not wait for a piece that never comes.
+      const meta = await piece.pieceId;
+      if (meta) void postJson("/api/interview/recording/complete", { pieceId: meta.pieceId, empty: true }).catch(() => {});
+      return;
+    }
+    // Registered when the piece started. If that request failed, once more now, rather than dropping the piece unseen.
+    const meta = (await piece.pieceId) ?? (await register(this.mime, this.hasVideo));
+    if (!meta) {
+      gaveUp += 1;
+      return;
+    }
     enqueue({ ...meta, mime: this.mime, blob: new Blob(piece.chunks, { type: baseType(this.mime) }), unmixed: piece.unmixed, endedAt, tries: 0 });
   }
 
   play(audio: ArrayBuffer, auth: SentenceAuth & { text: string }) {
     if (this.stopped) return;
+    if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
     const at = this.current;
     // decodeAudioData detaches the buffer it is given: this is a copy, the avatar keeps its own.
     this.ctx
@@ -287,7 +324,7 @@ export class InterviewRecorder implements VoiceTap {
     await Promise.race([(async () => {
       while (queue.length || running) await (running ?? sleep(50));
     })(), sleep(FINAL_UPLOAD_WAIT_MS)]);
-    setStatus({ state: queue.length || gaveUp ? "unsaved" : "saved" });
+    setStatus({ state: queue.length || gaveUp || this.broken ? "unsaved" : "saved" });
   }
 }
 

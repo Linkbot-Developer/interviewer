@@ -57,7 +57,6 @@ export function StageSchedule({
   // so a second person in the same open is never answered with the first person's application. A retry of the same person keeps it.
   const [seq, setSeq] = useState(0);
   const [timeFactor, setTimeFactor] = useState(100);
-  const [allowText, setAllowText] = useState(false);
   const key = scheduleKey(idempotencyKey, seq);
 
   // The browser's zone is the best first guess for the candidate's; the recruiter changes it when it is not.
@@ -77,12 +76,11 @@ export function StageSchedule({
     setError(null);
     try {
       const windows = stages.map((s, i) => ({ stageId: s.id, ...windowFor(ms[i]!, s.lengthMin) }));
-      const r = await inviteApplicant(jobId, { name: name.trim(), email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, timeFactor, allowText, idempotencyKey: key });
+      const r = await inviteApplicant(jobId, { name: name.trim(), email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, timeFactor, idempotencyKey: key });
       if (r.ok && r.firstLink) {
         onCreated([{ name: name.trim(), link: r.firstLink, expiresAt: windows[0]!.closeAt, duplicate: (r.duplicateOf?.length ?? 0) > 0 }], { done: 1, total: 1 });
         setSeq((n) => n + 1);
         setTimeFactor(100);
-        setAllowText(false);
         setName("");
         setEmail("");
         setStarts(stages.map(() => ""));
@@ -168,7 +166,7 @@ export function StageSchedule({
       </ol>
 
       <Disclosure summary={<>Adjustments <span className="font-normal text-ink-3">(optional)</span></>}>
-        <AdjustmentFields idPrefix="sched" timeFactor={timeFactor} allowText={allowText} onTimeFactor={setTimeFactor} onAllowText={setAllowText} />
+        <AdjustmentFields idPrefix="sched" timeFactor={timeFactor} onTimeFactor={setTimeFactor} />
         {stages.some((s) => s.kind === "meeting") && <Help>{ADJUST_HINT}</Help>}
       </Disclosure>
 

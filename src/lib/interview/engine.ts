@@ -20,10 +20,10 @@ export type TurnInput =
   | {
       kind: "answer";
       text: string;
-      /** The browser's own measurement. Stored only for "device" and "text" answers, and never trusted. */
+      /** The browser's own measurement. Stored only for "device" answers, and never trusted. */
       durationMs?: number;
-      /** What the browser claims. The stored value is decided here: see answerProvenance. */
-      source: "voice" | "text";
+      /** Interviews are spoken: an answer is always voice. Whether it is stored as "voice" or "device" is decided here: see answerProvenance. */
+      source: "voice";
       /** From /api/stt. Needed for the answer to be stored as "voice". */
       receipt?: string;
       /** Number of the interviewer turn this answers, as the candidate saw it. */
@@ -32,8 +32,6 @@ export type TurnInput =
   | { kind: "continue" };
 
 export class TurnConflict extends Error {}
-/** The answer was typed, and this candidate has not been allowed to type. */
-export class TypedAnswerRefused extends Error {}
 /** A receipt was sent and is not valid for this answer. Nothing was stored. */
 export class ReceiptRejected extends Error {}
 
@@ -45,8 +43,7 @@ export class ReceiptRejected extends Error {}
  * "voice" with no receipt is the browser's own speech recogniser: stored as "device", with the browser's
  * duration, which is the candidate device's claim and nothing the server checked.
  */
-function answerProvenance(candidateId: string, openSeq: number, input: Extract<TurnInput, { kind: "answer" }>, now: number): { source: "voice" | "text" | "device"; durationMs: number | null } {
-  if (input.source === "text") return { source: "text", durationMs: input.durationMs ?? null };
+function answerProvenance(candidateId: string, openSeq: number, input: Extract<TurnInput, { kind: "answer" }>, now: number): { source: "voice" | "device"; durationMs: number | null } {
   if (input.receipt === undefined) return { source: "device", durationMs: input.durationMs ?? null };
   const check = verifyReceipt(input.receipt, { candidateId, seq: openSeq, text: input.text, now });
   if (!check.ok) {
@@ -167,7 +164,6 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
   if (input.kind === "answer") {
     if (state.done) throw new TurnConflict("Interview already finished");
     // An answer is only valid as a reply to the interviewer's last question.
-    if (input.source === "text" && !candidate.allowText) throw new TypedAnswerRefused("This interview is taken by voice.");
     if (last?.role !== "interviewer") throw new TurnConflict("Wait for the interviewer's question");
     // A tab that fell behind must not file its answer under a question the candidate never saw.
     if (input.replyTo !== undefined && input.replyTo !== last.seq) throw new TurnConflict("That question has already been answered");

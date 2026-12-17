@@ -44,6 +44,7 @@ New files (import each from its own file):
 | `ui-tiles` | grid of as many columns of 20rem+ as fit | job cards, summary tiles (note: `ui-cards` is Segmented's) |
 | `ui-split` | one column; from 64rem two (3fr \| 2fr) | dashboard: queue \| jobs |
 | `ui-main-aside` | one column; from 80rem main (1fr) \| aside (20 to 24rem, `--split-aside`) | review: transcript \| rating and decision |
+| `ui-main-aside-media` | with `ui-main-aside`: from 80rem main (6fr) \| aside (5fr, at least 24rem) | review of a recorded interview: transcript and rating \| recording |
 | `ui-sticky` | from 80rem `position: sticky` under the app bar (`--bar-h`), scrolls inside if taller | the aside of `ui-main-aside` |
 
 Do not put a width, `max-w-*` or `mx-auto` on a recruiter page shell. A table wider than its column scrolls inside its own wrapper, never the page.

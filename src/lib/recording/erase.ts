@@ -3,7 +3,7 @@ import type { Db } from "@/lib/db";
 import { blobDeletions, candidates, recordingPieces } from "@/lib/db/schema";
 import { logError } from "@/lib/log";
 import { END_GRACE_MS } from "./config";
-import { candidatePrefix, getStore } from "./store";
+import { candidatePrefix, getStore, wholeFilePath } from "./store";
 
 /**
  * Files never block erasure. Erasure deletes the rows and queues the files in one database batch; the files then go as
@@ -21,11 +21,25 @@ export async function queueDeletion(db: Db, paths: (string | null | undefined)[]
   for (let i = 0; i < rows.length; i += 200) await db.insert(blobDeletions).values(rows.slice(i, i + 200)).onConflictDoNothing();
 }
 
-/** The stored paths of these candidates' pieces. Read before an erasure batch deletes the rows. */
+type PieceFiles = { candidateId: string; id: string; state: string; rawPath: string | null; path: string | null };
+
+/**
+ * Every stored file these rows account for: each piece's upload and processed file, and each candidate's whole-interview
+ * MP4, whose name follows from the ready pieces alone (wholeFilePath). An older whole file left by a failed clean-up goes
+ * with the folder sweep.
+ */
+function filesOf(rows: PieceFiles[]): string[] {
+  const ready = new Map<string, string[]>();
+  for (const r of rows) if (r.state === "ready") ready.set(r.candidateId, [...(ready.get(r.candidateId) ?? []), r.id]);
+  return [...rows.flatMap((r) => [r.rawPath, r.path]), ...[...ready].map(([cid, ids]) => wholeFilePath(cid, ids))].filter((p): p is string => Boolean(p));
+}
+
+const pieceFiles = { candidateId: recordingPieces.candidateId, id: recordingPieces.id, state: recordingPieces.state, rawPath: recordingPieces.rawPath, path: recordingPieces.path };
+
+/** The stored paths of these candidates' recordings. Read before an erasure batch deletes the rows. */
 export async function recordingPathsFor(db: Db, candidateIds: string[]): Promise<string[]> {
   if (candidateIds.length === 0) return [];
-  const rows = await db.select({ rawPath: recordingPieces.rawPath, path: recordingPieces.path }).from(recordingPieces).where(inArray(recordingPieces.candidateId, candidateIds));
-  return rows.flatMap((r) => [r.rawPath, r.path]).filter((p): p is string => Boolean(p));
+  return filesOf(await db.select(pieceFiles).from(recordingPieces).where(inArray(recordingPieces.candidateId, candidateIds)));
 }
 
 /**
@@ -80,10 +94,10 @@ export async function markLostPieces(db: Db, now = new Date()): Promise<number> 
 /** For the sweep after erasure: pieces still attached to an erased candidate (a writer racing the batch). */
 export async function sweepErasedRecordings(db: Db): Promise<number> {
   const erased = db.select({ id: candidates.id }).from(candidates).where(isNotNull(candidates.deletedAt));
-  const late = await db.select({ candidateId: recordingPieces.candidateId, rawPath: recordingPieces.rawPath, path: recordingPieces.path }).from(recordingPieces).where(inArray(recordingPieces.candidateId, erased));
+  const late = await db.select(pieceFiles).from(recordingPieces).where(inArray(recordingPieces.candidateId, erased));
   if (late.length === 0) return 0;
   const ids = [...new Set(late.map((r) => r.candidateId))];
-  await db.batch([...recordingErasureStatements(db, ids, late.flatMap((r) => [r.rawPath, r.path]).filter((p): p is string => Boolean(p)))] as never);
+  await db.batch([...recordingErasureStatements(db, ids, filesOf(late))] as never);
   await flushDeletions(db).catch((error) => logError("recording.flush", error));
   return late.length;
 }

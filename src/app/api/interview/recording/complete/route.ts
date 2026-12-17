@@ -9,9 +9,11 @@ import { ownPiece, recordingAllowed, refused } from "@/lib/recording/candidate";
 import { END_GRACE_MS, MAX_PIECE_BYTES } from "@/lib/recording/config";
 import { processPending, processPiece } from "@/lib/recording/process";
 import { getStore } from "@/lib/recording/store";
+import { saveWhole } from "@/lib/recording/whole";
 
-// Processing a piece takes seconds (converting a Firefox piece is the slowest: under 6 s on one core in the spike).
-export const maxDuration = 120;
+// Processing a piece takes seconds (converting a Firefox piece is the slowest: under 6 s on one core in the spike). After the
+// last piece, the whole interview is joined into one MP4 here too: a copy, well under a minute for an hour of recording.
+export const maxDuration = 300;
 
 const body = z.object({
   pieceId: z.string().min(6).max(40),
@@ -36,6 +38,8 @@ const body = z.object({
     )
     .max(40)
     .default([]),
+  /** The browser recorded nothing in this piece (no data at all): its registration is dropped. */
+  empty: z.literal(true).optional(),
 });
 
 /** The browser finished uploading a piece. The file is checked in the store, then processed after the response. */
@@ -48,24 +52,37 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: "Invalid request." }, { status: 400 });
   const piece = await ownPiece(session, parsed.data.pieceId);
   if (!piece?.rawPath) return Response.json({ error: "Not found." }, { status: 404 });
+  const { db, candidate } = session;
+
+  if (parsed.data.empty) {
+    // Only a piece still waiting for its file, and only when no file arrived after all (a failed check keeps the row).
+    if (piece.state === "open" && (await store.head(piece.rawPath).catch(() => undefined)) === null) {
+      await db.delete(recordingPieces).where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.state, "open")));
+      // It may have been the last piece the recording waited for.
+      after(() => saveWhole(db, candidate.id).then(() => undefined, (error) => logError("recording.whole", error)));
+    }
+    return Response.json({ ok: true });
+  }
   if (piece.state !== "open") return Response.json({ ok: true }); // a retried completion
 
   const file = await store.head(piece.rawPath).catch(() => null);
   if (!file || file.size === 0 || file.size > MAX_PIECE_BYTES) return Response.json({ error: "The upload did not arrive." }, { status: 409 });
 
-  const [updated] = await session.db
+  const [updated] = await db
     .update(recordingPieces)
     .set({ state: "uploaded", endedAt: new Date(Date.now() - parsed.data.endedAgoMs), bytes: file.size, unmixed: parsed.data.unmixed })
     .where(and(eq(recordingPieces.id, piece.id), eq(recordingPieces.state, "open")))
     .returning({ id: recordingPieces.id });
   if (!updated) return Response.json({ ok: true });
 
-  // after() keeps the function alive for processing. This function ships ffmpeg, so it also retries a piece an earlier
-  // run left waiting (one at a time): on Vercel there is no timer, and the daily cron would otherwise be the next try.
-  after(() =>
-    processPiece(session.db, piece.id)
-      .then(() => processPending(session.db, { limit: 1 }))
-      .then(() => undefined, (error) => logError("recording.process", error)),
-  );
+  // after() keeps the function alive for processing. Once the interview has ended and this was the last piece, the whole
+  // interview is joined into one MP4 (saveWhole does nothing until then). This function ships ffmpeg, so it also retries a
+  // piece an earlier run left waiting (one at a time): on Vercel there is no timer, and the daily cron would otherwise be
+  // the next try.
+  after(async () => {
+    await processPiece(db, piece.id).catch((error) => logError("recording.process", error));
+    await saveWhole(db, candidate.id).catch((error) => logError("recording.whole", error));
+    await processPending(db, { limit: 1 }).catch((error) => logError("recording.process", error));
+  });
   return Response.json({ ok: true });
 }

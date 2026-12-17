@@ -9,7 +9,7 @@ import { REVIEW_MODES, candidates, jobs, reports, type ReviewMode } from "@/lib/
 import { allCompetencies } from "@/lib/guide/schema";
 import { loadSessionGuide } from "@/lib/stages/guide";
 import { completeSecondRatingIfFinished, loadRatings, saveRating } from "@/lib/review/ledger";
-import { ASSISTED_UNAVAILABLE, ratingBy, reviewGates, reviewPagesLiveAt, sameRater } from "@/lib/review/visibility";
+import { ratingBy, sameRater } from "@/lib/review/visibility";
 
 /**
  * Saves one score of a blind second rating. formData: `score` ("1" to "5", or empty for "no evidence").
@@ -47,8 +47,6 @@ export async function setReviewMode(jobId: string, mode: ReviewMode): Promise<{ 
   const who = await getRecruiter();
   if (!who || who.role !== "admin") return { ok: false, error: "Only an administrator can change the review mode." };
   if (typeof jobId !== "string" || !(REVIEW_MODES as readonly string[]).includes(mode)) return { ok: false, error: "Unknown review mode." };
-  // Assisted needs the build to allow it and the review pages to record when AI numbers are shown. Going back to Rate first is always allowed.
-  if (mode === "assisted" && !(reviewGates.assistedAllowed && reviewPagesLiveAt() !== null)) return { ok: false, error: ASSISTED_UNAVAILABLE };
   const db = await getDb();
   const [job] = await db.update(jobs).set({ reviewMode: mode, updatedAt: new Date() }).where(eq(jobs.id, jobId)).returning();
   if (!job) return { ok: false, error: "Job not found." };

@@ -14,8 +14,8 @@ import type { CreatedLinkData } from "./created-link";
 import { aiInviteInput, batchBlocker, blankRow, createBatch, type InviteRow } from "./invite-batch";
 
 /**
- * Invite several people to an AI interview in one go. Each row is one person with their own adjustments
- * (default none): extra time and typed answers are per person, so there is no batch-wide setting.
+ * Invite several people to an AI interview in one go. Each row is one person with their own adjustment
+ * (default none): extra time is per person, so there is no batch-wide setting.
  * "Create N links" calls the existing create-invite action once per row, in order. A row that fails stays
  * in the form with its reason; the rest are kept.
  */
@@ -27,7 +27,7 @@ export function AiInviteRows({
   calendarLabel = null,
   calendarPerson = null,
 }: {
-  /** False when the call that creates the link cannot carry extra time or typed answers (a staged invitation today). */
+  /** False when the call that creates the link cannot carry extra time. */
   withAdjustments?: boolean;
   /** Connected calendar, if any. Offers an invitation per person; ignored when `create` replaces the call. */
   calendarLabel?: string | null;
@@ -120,7 +120,6 @@ export function AiInviteRows({
           const n = i + 1;
           const first = row.name.trim().split(/\s+/)[0] || `person ${n}`;
           const mark = many ? <span className="ui-label-mark"> (person {n})</span> : null;
-          const adjusted = row.timeFactor !== 100 || row.allowText;
           return (
             <fieldset key={row.id} className="min-w-0 space-y-3 border-t border-rule pt-4 first:border-t-0 first:pt-0">
               <legend className="sr-only">Person {n}</legend>
@@ -173,22 +172,9 @@ export function AiInviteRows({
                     Adjustments for {first} <span className="font-normal text-ink-3">(optional)</span>
                   </>
                 }
-                meta={
-                  adjusted ? (
-                    <span className="inline-flex flex-wrap items-center justify-end gap-2">
-                      {row.timeFactor !== 100 && <StatusChip status="adjustment" label={`Extra time ${timeFactorLabel(row.timeFactor)}`} />}
-                      {row.allowText && <span>Typed answers</span>}
-                    </span>
-                  ) : undefined
-                }
+                meta={row.timeFactor !== 100 ? <StatusChip status="adjustment" label={`Extra time ${timeFactorLabel(row.timeFactor)}`} /> : undefined}
               >
-                <AdjustmentFields
-                  idPrefix={`inv-${row.id}`}
-                  timeFactor={row.timeFactor}
-                  allowText={row.allowText}
-                  onTimeFactor={(timeFactor) => patch(row.id, { timeFactor })}
-                  onAllowText={(allowText) => patch(row.id, { allowText })}
-                />
+                <AdjustmentFields idPrefix={`inv-${row.id}`} timeFactor={row.timeFactor} onTimeFactor={(timeFactor) => patch(row.id, { timeFactor })} />
               </Disclosure>
               )}
               {errors[row.id] && <FieldError live>{errors[row.id]}</FieldError>}

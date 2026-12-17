@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { Icon } from "@/components/ui/icon";
+import { useRecordingPlayback } from "@/components/review/recording-review";
 import { evidenceSpans, provenanceCaption, searchSpans, transcriptBarNote, type TurnSource } from "@/components/review/transcript-parts";
 import { formatClock } from "@/lib/format";
 
@@ -12,6 +13,8 @@ type Line = { seq: number; role: "interviewer" | "candidate"; text: string; tMs:
  * (the serif gives way to the sans for ja, zh and ko); the interviewer's are sans. A turn says where it came
  * from only when that is not the usual way for this interview. Search hits are underlined on a desk tint;
  * the yellow wash is only for words the AI quoted as evidence. A quote's link lands on `#turn-N`, which is outlined.
+ * Inside a recorded interview's review (RecordingReview), each time plays the recording from that turn, and the turn
+ * being played is marked.
  */
 export function Transcript({
   lines,
@@ -20,25 +23,18 @@ export function Transcript({
   lang,
   defaultSource = "voice",
   evidence = [],
-  starts,
-  onSeek,
-  activeSeq = null,
 }: {
   lines: Line[];
-  /** Recorded interview: where each turn starts in the recording, in seconds, by seq. With `onSeek` the times become play buttons. */
-  starts?: ReadonlyMap<number, number>;
-  onSeek?: (seconds: number, seq: number) => void;
-  /** The turn the recording is playing now. */
-  activeSeq?: number | null;
   candidateName: string;
   interviewerLabel?: string;
   /** BCP 47 code of the interview language, for `lang` on the candidate's words. */
   lang?: string;
-  /** What an answer normally is in this interview: "voice", or "text" for a typed-only interview. */
+  /** What an answer normally is in this interview: "voice", or "text" for an interview taken by typing before typed answers were retired. */
   defaultSource?: "voice" | "text";
   /** Verified quotes, by the turn they were found in. */
   evidence?: { seq: number; quote: string }[];
 }) {
+  const playback = useRecordingPlayback();
   const [query, setQuery] = useState("");
   const q = query.trim();
   const shown = useMemo(() => (q ? lines.filter((l) => l.text.toLowerCase().includes(q.toLowerCase())) : lines), [lines, q]);
@@ -76,6 +72,7 @@ export function Transcript({
           const candidate = line.role === "candidate";
           const caption = candidate ? provenanceCaption(line.source ?? null, defaultSource) : null;
           const spans = searchSpans(evidenceSpans(line.text, candidate ? quotesBySeq.get(line.seq) ?? [] : []), q);
+          const start = playback?.starts.get(line.seq);
           return (
             <Fragment key={line.seq}>
               {newRound && !q && (
@@ -85,16 +82,16 @@ export function Transcript({
               )}
               <li
                 id={`turn-${line.seq}`}
-                aria-current={activeSeq === line.seq ? "true" : undefined}
+                aria-current={playback?.activeSeq === line.seq ? "true" : undefined}
                 className="scroll-mt-16 rounded-control px-2 py-2 target:bg-desk target:outline-2 target:outline-ink aria-[current]:bg-desk"
               >
                 <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3">
-                  {onSeek && starts?.has(line.seq) ? (
+                  {playback && start !== undefined ? (
                     <button
                       type="button"
                       className="num -mx-1 self-start rounded-control px-1 pt-1 text-left font-mono text-caption text-accent-ink underline underline-offset-4 hover:bg-desk"
                       aria-label={`Play the recording from ${formatClock(line.tMs)}, ${candidate ? candidateName : interviewerLabel}`}
-                      onClick={() => onSeek(starts.get(line.seq)!, line.seq)}
+                      onClick={() => playback.seek(start)}
                     >
                       {formatClock(line.tMs)}
                     </button>

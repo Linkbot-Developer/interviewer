@@ -1,11 +1,10 @@
-import { count, eq, max } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { recordingPieces } from "@/lib/db/schema";
 import { readJson } from "@/lib/http";
-import { newId } from "@/lib/ids";
 import { withinLimit } from "@/lib/rate-limit";
 import { getCandidateSession } from "@/lib/interview/session";
-import { recordingAllowed, refused } from "@/lib/recording/candidate";
+import { addPiece, recordingAllowed, refused } from "@/lib/recording/candidate";
 import { MAX_PIECES, baseType, isUploadType } from "@/lib/recording/config";
 import { getStore, pieceRawPath } from "@/lib/recording/store";
 
@@ -13,7 +12,7 @@ const body = z.object({ mime: z.string().min(5).max(80), hasVideo: z.boolean() }
 
 /**
  * Registers the next piece of this candidate's recording and says how to upload it. The path is the server's; the
- * browser only ever names the piece by the id returned here (and, for Blob, the path the token is bound to).
+ * browser only ever names the piece by the id returned here.
  */
 export async function POST(request: Request) {
   const session = recordingAllowed(await getCandidateSession());
@@ -29,26 +28,8 @@ export async function POST(request: Request) {
   if (n >= MAX_PIECES) return Response.json({ error: "The recording is full." }, { status: 409 });
 
   const ext = baseType(parsed.data.mime).endsWith("webm") ? "webm" : "mp4";
-  // Two tabs (a rejoin) can race for the next number: the unique index refuses one, which then takes the next.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const [{ top } = { top: null }] = await db.select({ top: max(recordingPieces.seq) }).from(recordingPieces).where(eq(recordingPieces.candidateId, candidate.id));
-    const id = newId();
-    const rawPath = pieceRawPath(candidate.id, id, ext);
-    try {
-      await db.insert(recordingPieces).values({
-        id,
-        candidateId: candidate.id,
-        seq: (top ?? -1) + 1,
-        rawPath,
-        mime: parsed.data.mime,
-        hasVideo: parsed.data.hasVideo,
-        state: "open",
-        createdAt: new Date(),
-      });
-      return Response.json({ pieceId: id, upload: store.kind, path: rawPath });
-    } catch {
-      // seq taken; try the next one
-    }
-  }
-  return Response.json({ error: "Try again." }, { status: 409 });
+  const { mime, hasVideo } = parsed.data;
+  const id = await addPiece(session, (pieceId) => ({ rawPath: pieceRawPath(candidate.id, pieceId, ext), mime, hasVideo, state: "open" }));
+  if (!id) return Response.json({ error: "Try again." }, { status: 409 });
+  return Response.json({ pieceId: id, upload: store.kind, path: pieceRawPath(candidate.id, id, ext) });
 }

@@ -118,9 +118,9 @@ async function twoStageApplication(opts: { plan?: StageDef[]; earlierState?: Int
   });
   await db.insert(ratings).values({ id: `rt-${n}`, candidateId: earlierId, jobId: "job1", competencyId: techComp.id, score: 5, raterEmail: CANARY.raterEmail, role: "first", createdAt: new Date() });
 
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${n}@example.com`, ttlDays: 7, allowText: true });
+  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${n}@example.com`, ttlDays: 7 });
   await db.update(candidates).set({ applicationId: appId, stageIndex: 1, stageId: plan[1]!.id }).where(eq(candidates.id, candidate.id));
-  const started = await consumeInvite(db, token, { mode: "text", state: initialState(), now: new Date(Date.now() - MIN) });
+  const started = await consumeInvite(db, token, { state: initialState(), now: new Date(Date.now() - MIN) });
   if (!started.ok) throw new Error("could not start the later stage");
   return { appId, earlierId, later: started.candidate };
 }
@@ -176,7 +176,7 @@ describe("the later stage's prompt: canaries", () => {
   it("contains no score, rating, decision, note or transcript text of the earlier stage, in the prompt or the messages", async () => {
     const { later } = await twoStageApplication({});
     await drain(await runTurn(db, later, jobRow, { kind: "continue" }));
-    await drain(await runTurn(db, await fresh(later.id), jobRow, { kind: "answer", text: "I would start by reading the existing code.", source: "text" }));
+    await drain(await runTurn(db, await fresh(later.id), jobRow, { kind: "answer", text: "I would start by reading the existing code.", source: "voice" }));
     expect(captured.calls.length).toBeGreaterThan(0);
     const all = everything();
     for (const [name, value] of Object.entries(CANARY)) expect(all, `canary ${name} leaked`).not.toContain(value);

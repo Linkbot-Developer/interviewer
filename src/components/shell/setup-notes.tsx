@@ -14,6 +14,8 @@ export type SetupInput = {
   privacyContactMissing: boolean;
   serverSpeechMissing: boolean;
   avatarDegraded: boolean;
+  /** Why AI interviews are not being recorded, in plain words (the reasons of recordingReadiness().missing). Empty: every AI interview is recorded. */
+  recordingMissing: string[];
 };
 
 const SETTINGS = "/dashboard/settings";
@@ -33,6 +35,13 @@ export function buildSetupNotes(i: SetupInput): SetupNote[] {
       tier: "attention",
       text: "Demo mode: no AI model is connected, so interviews use a scripted interviewer and scorecards use a simple heuristic.",
       link: { label: "Details in Settings", href: SETTINGS },
+    });
+  }
+  if (i.recordingMissing.length > 0) {
+    notes.push({
+      id: "recording",
+      tier: "problem",
+      text: `AI interviews are not being recorded: ${i.recordingMissing.join("; ")}. Ask your administrator. Each job's page lists what to set.`,
     });
   }
   if (i.appUrlMissing) {

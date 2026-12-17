@@ -27,14 +27,19 @@ export interface SttEngine {
   start(): void;
   /** Stop listening and discard anything not yet reported. */
   stop(): void;
-  /** Report what has been heard so far right now, without waiting for a pause. */
-  commit(): void;
   destroy(): void;
 }
 
-// How long a pause must last before the answer is offered for sending. The room
-// then shows a countdown the candidate can cancel, so a thinking pause is safe.
-const END_OF_SPEECH_MS = 3000;
+/**
+ * The silence that ends an answer. The room sends the answer as soon as it passes, with nothing to confirm, so it must
+ * outlast a breath or a search for a word without keeping the candidate waiting for Anna's reply.
+ */
+export const END_OF_SPEECH_MS = 2500;
+/** A candidate with extra time (timeFactor in percent, 100 for none) gets a proportionally longer pause. */
+export const endOfSpeechMs = (timeFactor: number) => Math.round((END_OF_SPEECH_MS * timeFactor) / 100);
+
+/** The words of a transcript, without the case and punctuation a recogniser revises after the fact. */
+const wordsOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } };
 type RecognitionEvent = { resultIndex: number; results: { length: number; [i: number]: RecognitionResult } };
@@ -106,14 +111,18 @@ export type WebSpeechOptions = {
   level?: () => number;
   /** When given, the recogniser reports being unusable here instead of showing an error, so another engine can take over. */
   onUnusable?: (why: Unusable) => void;
+  /** The silence that ends an answer; see endOfSpeechMs. */
+  pauseMs?: number;
 };
 
 export class WebSpeechStt implements SttEngine {
   readonly kind = "browser" as const;
   private rec: Recognition | null = null;
   private active = false;
-  private finalText = "";
-  private interim = "";
+  /** What earlier recogniser sessions heard during this answer: a new session's results start empty. */
+  private carried = "";
+  /** Everything heard during this answer. */
+  private text = "";
   private startedAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private health = new RecognitionHealth();
@@ -124,10 +133,12 @@ export class WebSpeechStt implements SttEngine {
 
   /** Gives up on this recogniser. Without a stand-in engine the candidate is told, as before. */
   private giveUp(why: Unusable) {
+    // Words already heard are reported, not dropped: an engine that takes over hears only what is said next.
+    this.commit();
     this.stop();
     if (this.options.onUnusable) return this.options.onUnusable(why);
-    if (why === "denied") this.handlers.onError("Microphone access was blocked. You can type your answers instead.");
-    else if (why === "network" || why === "loop") this.handlers.onError("Speech recognition lost its connection. You can type your answers instead.");
+    if (why === "denied") this.handlers.onError("Microphone access was blocked.");
+    else if (why === "network" || why === "loop") this.handlers.onError("Speech recognition lost its connection.");
   }
 
   start() {
@@ -135,8 +146,8 @@ export class WebSpeechStt implements SttEngine {
     if (!Ctor) return this.handlers.onError("Speech recognition is not available in this browser.");
     this.stop();
     this.active = true;
-    this.finalText = "";
-    this.interim = "";
+    this.carried = "";
+    this.text = "";
     this.startedAt = 0;
     this.health = new RecognitionHealth();
     this.open(Ctor);
@@ -155,19 +166,23 @@ export class WebSpeechStt implements SttEngine {
     rec.interimResults = true;
     this.openedAt = Date.now();
     rec.onresult = (e) => {
-      if (!this.active) return;
+      if (!this.active || this.rec !== rec) return;
       this.health.heard();
+      // The whole list is this session's transcript. Reading all of it, not from resultIndex on, means a browser that
+      // sends earlier results again cannot repeat them.
+      const session = Array.from({ length: e.results.length }, (_, i) => e.results[i]![0].transcript).join(" ");
+      const text = `${this.carried} ${session}`.replace(/\s+/g, " ").trim();
+      if (text === this.text) return;
+      const spoke = wordsOf(text) !== wordsOf(this.text);
+      this.text = text;
+      this.handlers.onInterim(text);
+      // A result that repeats the words already heard, or only punctuates them again, is not speech: it must not restart
+      // the pause, or a recogniser that keeps reporting during a silence would never let the answer end.
+      if (!spoke) return;
       if (!this.startedAt) {
         this.startedAt = Date.now();
         this.handlers.onSpeechStart?.();
       }
-      this.interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i]!;
-        if (r.isFinal) this.finalText = `${this.finalText} ${r[0].transcript}`.trim();
-        else this.interim += r[0].transcript;
-      }
-      this.handlers.onInterim(`${this.finalText} ${this.interim}`.trim());
       this.armTimer();
     };
     rec.onerror = (e) => {
@@ -180,6 +195,7 @@ export class WebSpeechStt implements SttEngine {
       if (!this.active || this.rec !== rec) return;
       // Ending again and again at once, with nothing heard, is a recogniser that does not work here.
       if (this.health.ended(Date.now() - this.openedAt)) return this.giveUp("loop");
+      this.carried = this.text;
       this.open(Ctor); // browsers end sessions after a while
     };
     this.rec = rec;
@@ -192,11 +208,12 @@ export class WebSpeechStt implements SttEngine {
 
   private armTimer() {
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.commit(), END_OF_SPEECH_MS);
+    this.timer = setTimeout(() => this.commit(), this.options.pauseMs ?? END_OF_SPEECH_MS);
   }
 
-  commit() {
-    const text = `${this.finalText} ${this.interim}`.trim();
+  /** Reports what has been heard and stops listening. With nothing heard it does nothing. */
+  private commit() {
+    const text = this.text;
     if (!this.active || !text) return;
     const duration = this.startedAt ? Date.now() - this.startedAt : 0;
     this.stop();
@@ -235,7 +252,7 @@ export class ServerStt implements SttEngine {
   private active = false;
   private noiseFloor = 0.01;
 
-  constructor(private stream: MediaStream, private ctx: AudioContext, private handlers: SttHandlers) {
+  constructor(private stream: MediaStream, private ctx: AudioContext, private handlers: SttHandlers, private pauseMs = END_OF_SPEECH_MS) {
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.scratch = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
@@ -268,13 +285,13 @@ export class ServerStt implements SttEngine {
           this.handlers.onInterim("…");
         }
         this.lastLoudAt = now;
-      } else if (this.speechAt && now - this.lastLoudAt > END_OF_SPEECH_MS) {
+      } else if (this.speechAt && now - this.lastLoudAt > this.pauseMs) {
         this.commit();
       }
     }, 100);
   }
 
-  commit() {
+  private commit() {
     const capture = this.capture;
     if (!this.active || !capture || !this.speechAt) return;
     const duration = Date.now() - this.speechAt;
@@ -347,10 +364,6 @@ export class AdaptiveStt implements SttEngine {
   stop() {
     this.running = false;
     this.current.stop();
-  }
-
-  commit() {
-    this.current.commit();
   }
 
   destroy() {

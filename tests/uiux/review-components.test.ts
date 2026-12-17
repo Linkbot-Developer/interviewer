@@ -7,12 +7,15 @@ import { AccentPreview } from "@/components/review/accent-preview";
 import { EvidenceLegend, EvidenceQuote } from "@/components/review/evidence-quote";
 import { ImportSteps } from "@/components/review/import-steps";
 import { ScoreRow } from "@/components/review/score-row";
+import { AssessmentPanel } from "@/components/review/assessment";
 import { DecisionControls } from "@/components/review/decision-panel";
 import { Transcript } from "@/components/transcript";
 
-vi.mock("@/app/dashboard/actions", () => ({ setDecision: vi.fn() }));
+vi.mock("@/app/dashboard/actions", () => ({ setDecision: vi.fn(), regenerateReport: vi.fn() }));
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
+/** The words a person reads, without the markup. */
+const text = (markup: string) => markup.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
 
@@ -46,33 +49,126 @@ describe("ScoreRow", () => {
     const out = html(h(ScoreRow, base));
     expect(out).toContain('name="score"');
     expect((out.match(/type="radio"/g) ?? []).length).toBe(5);
-    expect(out).toContain("Your score for Problem solving");
+    expect(text(out)).toContain("Your score for Problem solving");
     expect(out).toContain("Not set");
     expect(out).toContain("No quotes were found for this competency.");
   });
-  it("never shows the AI figure or rationale by default, even when handed one", () => {
-    const out = html(h(ScoreRow, { ...base, aiFigure: 4 }));
+  it("shows no AI score or rationale unless the page hands it one", () => {
+    const out = html(h(ScoreRow, base));
     expect(out).not.toContain("AI draft");
-    expect(out).not.toContain("of 5<");
+    expect(text(out)).not.toMatch(/\d of 5/);
   });
-  it("shows the AI figure after the control only when the page allows it", () => {
-    const out = html(h(ScoreRow, { ...base, aiFigure: 4, aiScore: "always", rationale: "Gives a measured example." }));
+  it("shows the AI's score and rationale, before the reviewer's own control, when the page hands them over", () => {
+    const out = html(h(ScoreRow, { ...base, ai: { score: 4, rationale: "Gives a measured example." } }));
     expect(out).toContain("AI draft");
+    expect(text(out)).toContain("4 of 5");
     expect(out).toContain("Gives a measured example.");
-    expect(out.indexOf("Your score for")).toBeLessThan(out.lastIndexOf("AI draft"));
+    expect(out.indexOf("AI draft")).toBeLessThan(out.indexOf("Your score"));
   });
-  it("afterRating waits for the reviewer's own score", () => {
-    expect(html(h(ScoreRow, { ...base, aiFigure: 4, aiScore: "afterRating" }))).not.toContain("AI draft");
-    expect(html(h(ScoreRow, { ...base, aiFigure: 4, aiScore: "afterRating", yourScore: 3 }))).toContain("AI draft");
+  it("says in words when the AI found too little evidence to score", () => {
+    const out = html(h(ScoreRow, { ...base, ai: { score: null, rationale: "The candidate did not discuss budgets." } }));
+    expect(out).toContain("Not enough evidence to score");
+    expect(text(out)).not.toMatch(/\d of 5/);
   });
   it("for a blind second rater leaves the quotes out without claiming none were found", () => {
     const out = html(h(ScoreRow, { ...base, quotesWithheld: true }));
     expect(out).not.toContain("No quotes were found");
-    expect(out).toContain("Your score for Problem solving");
+    expect(text(out)).toContain("Your score for Problem solving");
   });
   it("has the Clear score control once a score exists", () => {
     expect(html(h(ScoreRow, { ...base, yourScore: 4 }))).toContain("Clear score");
     expect(html(h(ScoreRow, base))).not.toContain("Clear score");
+  });
+});
+
+describe("AssessmentPanel", () => {
+  const action = async () => ({ ok: true });
+  const quote = { text: "I reconciled 40 ledgers every month", verified: true, turnSeq: 4, round: "Experience", time: "03:10" };
+  const row = (id: string, name: string, ai?: { score: number | null; rationale: string }) => ({ id, name, weight: 2, roundTitle: "Experience", quotes: [{ ...quote, text: `${quote.text} (${id})` }], yourScore: null, action, ...(ai ? { ai } : {}) });
+  const overall = { band: "solid" as const, weightedScore: 3.62, coverage: 1, summary: "Clear on reconciliation, thin on stakeholders.", strengths: ["Concrete month-end examples"], gaps: ["Little on stakeholder updates"] };
+  const base = { aiVisible: false, hasReport: true, heuristic: false, unrated: ["ps", "co"], quotesWithheld: false, preparedAt: new Date("2026-12-17T10:00:00Z") };
+  type Props = Parameters<typeof AssessmentPanel>[0];
+  const render = (props: Omit<Partial<Props>, "view"> & { view?: Partial<Props["view"]> }) =>
+    html(
+      h(AssessmentPanel, {
+        candidateId: "c1",
+        blind: false,
+        report: { state: "ready" },
+        rows: [row("ps", "Problem solving"), row("co", "Communication")],
+        ...props,
+        view: { ...base, ...props.view },
+      }),
+    );
+
+  it("Assisted: the AI's fit, summary, strengths and concerns on top, then each competency once with its AI score beside the reviewer's control", () => {
+    const out = render({
+      view: { aiVisible: true, overall, unrated: ["co"] },
+      rows: [row("ps", "Problem solving", { score: 4, rationale: "Walked through a measured fix." }), row("co", "Communication", { score: 3, rationale: "Explained it plainly." })],
+    });
+    const words = text(out);
+    expect(words).toContain("AI assessment: Good fit");
+    expect(words).toContain("Weighted score 3.62 of 5");
+    expect(words).toContain("Clear on reconciliation, thin on stakeholders.");
+    expect(words).toContain("Concrete month-end examples");
+    expect(words).toContain("Little on stakeholder updates");
+    expect(words).toContain("Walked through a measured fix.");
+    expect(words).toContain("4 of 5");
+    expect(words).toContain("You make the decision.");
+    expect(words).toContain("You scored 1 of 2");
+    // Each competency and each quote once: no second list of competencies or quotes elsewhere in the panel.
+    expect(out.match(/<h4[^>]*>Problem solving<\/h4>/g)).toHaveLength(1);
+    expect(out.match(/I reconciled 40 ledgers every month \(ps\)/g)).toHaveLength(1);
+    expect(out.indexOf("Good fit")).toBeLessThan(out.indexOf("Problem solving"));
+  });
+
+  it("Rate first before every competency is scored: the AI's view is closed and says how many are scored, the quotes and controls are there", () => {
+    const out = render({ view: { unrated: ["co"] } });
+    const words = text(out);
+    expect(words).toContain("The AI's assessment opens when you have scored every competency");
+    expect(words).toContain("1 of 2 scored");
+    for (const label of ["Strong fit", "Good fit", "Possible fit", "Weak fit", "Weighted score"]) expect(words).not.toContain(label);
+    expect((out.match(/name="score"/g) ?? []).length).toBe(10);
+    expect(out).toContain("I reconciled 40 ledgers every month");
+  });
+
+  it("names the fit for every band and says when only part of the rubric was scored", () => {
+    for (const [band, label] of [["strong", "Strong fit"], ["solid", "Good fit"], ["mixed", "Possible fit"], ["limited", "Weak fit"], ["insufficient", "Not enough evidence"]] as const) {
+      expect(text(render({ view: { aiVisible: true, overall: { ...overall, band } } }))).toContain(`AI assessment: ${label}`);
+    }
+    const partial = text(render({ view: { aiVisible: true, overall: { ...overall, coverage: 0.6 } } }));
+    expect(partial).toContain("from competencies worth 60% of the rubric weight");
+  });
+
+  it("while the report is being written: says so, and shows no rows to score yet", () => {
+    const out = render({ view: { hasReport: false }, report: { state: "pending" } });
+    expect(text(out)).toContain("The AI assessment is being prepared.");
+    expect(out).toContain("Generate assessment");
+    expect(out).not.toContain('name="score"');
+  });
+
+  it("when generation failed: the reason in words and Try again, keeping the last good assessment if there is one", () => {
+    const none = text(render({ view: { hasReport: false }, report: { state: "failed", reason: "The AI model could not be reached." } }));
+    expect(none).toContain("The AI assessment could not be generated.");
+    expect(none).toContain("The AI model could not be reached.");
+    expect(none).toContain("Try again");
+    expect(none).not.toContain("being prepared");
+    const kept = text(render({ view: { aiVisible: true, overall }, report: { state: "failed", reason: "The AI model could not be reached." } }));
+    expect(kept).toContain("Below is the last assessment that was generated.");
+    expect(kept).toContain("Good fit");
+  });
+
+  it("demo scoring is flagged inside the assessment", () => {
+    expect(text(render({ view: { heuristic: true } }))).toContain("Demo scoring.");
+  });
+
+  it("a blind second rater: no AI view, no quotes, no regenerate", () => {
+    const out = render({ blind: true, view: { quotesWithheld: true }, rows: [{ ...row("ps", "Problem solving"), quotes: [], quotesWithheld: true }] });
+    const words = text(out);
+    expect(words).toContain("Assessment, second rating");
+    expect(words).toContain("The AI's assessment stays hidden until you finish.");
+    expect(words).not.toContain("AI draft");
+    expect(words).not.toContain("Regenerate");
+    expect(words).not.toContain("No quotes were found");
   });
 });
 
@@ -163,9 +259,11 @@ describe("page wiring (source)", () => {
     expect(page).toContain("trySaveSecondRating");
     expect(page).toMatch(/!blind && \(\s*<Disclosure summary=\{<Title id="activity">/);
   });
-  it("renders AI figures only when the loader says they are visible", () => {
-    expect(page).toContain("view.aiVisible");
-    expect(page).toContain('aiScore={view.aiVisible ? "always" : "hidden"}');
+  it("renders one assessment, and a row's AI score only from the loader's view", () => {
+    expect(page).toContain("<AssessmentPanel");
+    expect(page).toContain("...(v?.ai ? { ai: v.ai } : {})");
+    expect(page).not.toContain("<ScoreRow");
+    expect(page).not.toContain("AI-prepared summary");
   });
   it("keeps the report header string and writes no decision itself", () => {
     expect(page).toContain("REPORT_HEADER");

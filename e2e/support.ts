@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test as base, expect, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { fakeSpeechRecognition, say } from "./fake-speech";
 
 // ---------------------------------------------------------------------------------------------
 // Test data. Credentials are the test-only ones from the mission brief.
@@ -75,7 +76,7 @@ export const person = (info: TestInfo, label: string) => {
 const randomIp = () => `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
 
 type Fixtures = {
-  /** Opens a new anonymous browser context (no recruiter cookie) with the project's viewport. */
+  /** Opens a new anonymous browser context (no recruiter cookie) with the project's viewport, a granted fake camera and microphone, and fake speech recognition. */
   anon: () => Promise<BrowserContext>;
   pageErrors: string[];
 };
@@ -98,7 +99,8 @@ export const test = base.extend<Fixtures>({
       const { viewport, isMobile, hasTouch, baseURL } = testInfo.project.use;
       // The login limiter counts per x-forwarded-for value, so each context gets its own.
       // newContext inherits test.use({ storageState }), so anonymous means an explicitly empty state.
-      const ctx = await browser.newContext({ viewport, isMobile, hasTouch, baseURL, storageState: { cookies: [], origins: [] }, extraHTTPHeaders: { "x-forwarded-for": randomIp() } });
+      const ctx = await browser.newContext({ viewport, isMobile, hasTouch, baseURL, storageState: { cookies: [], origins: [] }, extraHTTPHeaders: { "x-forwarded-for": randomIp() }, permissions: ["camera", "microphone"] });
+      await ctx.addInitScript(fakeSpeechRecognition);
       const watch = (p: Page) => p.on("pageerror", (e) => pageErrors.push(`${p.url()}: ${e.message}`));
       ctx.on("page", watch);
       made.push(ctx);
@@ -146,19 +148,14 @@ export async function ensureJob(page: Page, info: TestInfo): Promise<string> {
   return id;
 }
 
-/** Creates a link. Typed answers are an adjustment the recruiter grants per candidate; the suite drives interviews by typing, so it asks for it unless told not to. */
-export async function createInvite(page: Page, jobId: string, who: { name: string; email: string }, opts: { allowText?: boolean } = {}): Promise<string> {
+/** Creates a link. Interviews are voice only, so the suite answers by speaking (see joinVoice and sendAnswer). */
+export async function createInvite(page: Page, jobId: string, who: { name: string; email: string }): Promise<string> {
   await page.goto(`/dashboard/jobs/${jobId}`);
   // w5: the invite panel is a modal dialog opened by the one "Invite" button.
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   // The labels read "Candidate name (required)" and "Email (required)" since the redesign.
   await page.getByLabel(/^Candidate name/).first().fill(who.name);
   await page.getByLabel(/^Email/).first().fill(who.email);
-  // Adjustments sit in a closed disclosure on each person's row; open it, then tick the box (by role: row buttons also say "Allow typed answers").
-  if (opts.allowText !== false) {
-    await page.locator("summary").filter({ hasText: /^Adjustments for / }).first().click();
-    await page.getByRole("checkbox", { name: "Allow typed answers" }).check();
-  }
   await page.getByRole("button", { name: "Create link" }).click();
   const box = page.getByLabel(/^Interview link for /).first();
   await expect(box).toBeVisible();
@@ -176,17 +173,32 @@ export async function candidateIdFor(page: Page, jobId: string, email: string): 
 // Candidate helpers
 // ---------------------------------------------------------------------------------------------
 
-const READY = (page: Page) => page.getByText("Your turn. Type your answer.");
+const READY = (page: Page) => page.getByText("Your turn. Anna is listening.");
 const CLOSED = (page: Page) => page.getByRole("heading", { name: /^Thank you, / });
 export const captionOf = (page: Page): Locator => page.getByLabel("Live captions").locator("p[aria-live]");
 
-/** Lobby: tick consent, go to the device step, join in text mode. Ends in the meeting room. */
-export async function joinText(page: Page, link: string) {
+/**
+ * The candidate turns the sound off, so each question shows as a caption at once instead of waiting for a headless
+ * browser's speech, which has no voice to play.
+ */
+export async function soundOff(page: Page) {
+  await page.getByRole("button", { name: "Turn sound off" }).click();
+}
+
+/** Lobby: tick consent, turn on the fake camera and microphone, join, sound off. Ends in the meeting room. */
+export async function joinVoice(page: Page, link: string) {
   await page.goto(link);
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Continue to device check" }).click();
-  await page.getByRole("button", { name: "Join in text-only mode" }).click();
-  await expect(page.locator("#answer")).toBeVisible();
+  await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
+  await page.getByRole("button", { name: "Join interview" }).click();
+  await soundOff(page);
+}
+
+/** After a reload, or a second tab, the open interview needs a click to reopen the microphone. Ends in the meeting room, sound off. */
+export async function rejoin(page: Page) {
+  await page.getByRole("button", { name: "Rejoin interview" }).click();
+  await soundOff(page);
 }
 
 /** Waits until it is the candidate's turn or the interview has closed. Returns true while open. */
@@ -195,12 +207,10 @@ export async function waitForTurn(page: Page): Promise<boolean> {
   return !(await CLOSED(page).isVisible());
 }
 
+/** Speaks the answer. The room sends it after the end-of-speech pause (2.5 seconds), with nothing to press. */
 export async function sendAnswer(page: Page, text: string) {
   const turn = page.waitForResponse((r) => r.url().endsWith("/api/interview/turn") && r.request().method() === "POST");
-  const box = page.locator("#answer");
-  await box.fill(text);
-  // Enter only sends from a hardware keyboard; the Send button works everywhere.
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await say(page, text);
   const res = await turn;
   await res.finished();
 }
@@ -215,7 +225,7 @@ export type InterviewLog = {
 };
 
 /**
- * Types answers until the interview closes. When the interviewer opens the candidate-questions
+ * Speaks answers until the interview closes. When the interviewer opens the candidate-questions
  * round, asks about remote work and then about salary, then says there is nothing more.
  */
 export async function runInterview(page: Page, opts: { askRole?: boolean; maxAnswers?: number; stopAfter?: number } = {}): Promise<InterviewLog> {
@@ -227,7 +237,7 @@ export async function runInterview(page: Page, opts: { askRole?: boolean; maxAns
       break;
     }
     if (opts.stopAfter !== undefined && log.answers >= opts.stopAfter) break;
-    const part = await page.locator("[aria-label='Interview parts']").first().getAttribute("aria-label");
+    const part = await page.getByText(/^Part \d+ of \d+/).first().innerText();
     if (part) log.rounds.add(part);
     const question = (await captionOf(page).innerText()).replace(/^Anna:\s*/, "");
     log.asked.push(question);
@@ -260,7 +270,7 @@ export async function completeInterview(page: Page, anon: () => Promise<BrowserC
   const link = await createInvite(page, jobId, who);
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   const log = await runInterview(cand, opts);
   return { link, log, page: cand, invitee: { ...who, link } as Invitee };
 }

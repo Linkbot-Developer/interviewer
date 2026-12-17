@@ -10,8 +10,8 @@ import { Segmented } from "@/components/ui/segmented";
 type Mode = "rate_first" | "assisted";
 
 /**
- * Administrators only (the server checks too). Rate first: reviewers never see an AI score; Assisted: they do.
- * A change is explicit (Save), because it changes what every reviewer of this job sees.
+ * Administrators only (the server checks too). Rate first: each reviewer sees the AI's assessment once they have scored
+ * every competency; Assisted: from the start. A change is explicit (Save), because it changes what every reviewer of this job sees.
  */
 export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode: Mode }) {
   const [mode, setMode] = useState<Mode>(saved);
@@ -43,8 +43,8 @@ export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode:
         value={mode}
         onChange={(v) => setMode(v === "assisted" ? "assisted" : "rate_first")}
         options={[
-          { value: "rate_first", label: "Rate first", description: "Reviewers never see an AI score. The AI's scores are kept only for the agreement report." },
-          { value: "assisted", label: "Assisted", description: "Reviewers see the AI's scores and band beside the evidence." },
+          { value: "rate_first", label: "Rate first", description: "Reviewers score every competency themselves first. Then the AI's assessment opens: its fit, summary and scores." },
+          { value: "assisted", label: "Assisted", description: "Reviewers see the AI's assessment from the start, beside the evidence and their own scores." },
         ]}
       />
       <div className="flex flex-wrap items-center gap-3">
@@ -54,7 +54,7 @@ export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode:
         <SaveStatus state={state.s === "error" ? "idle" : state.s} at={state.at} />
       </div>
       {unchanged && <Help id="review-mode-why">Pick the other mode to change it.</Help>}
-      {/* A refusal (for example Assisted before the review pages record AI views) is shown in full, next to the control, and stays until the next try. */}
+      {/* A refusal (not an administrator, the job is gone) is shown in full, next to the control, and stays until the next try. */}
       {state.s === "error" && <FieldError live>{state.text}</FieldError>}
     </div>
   );

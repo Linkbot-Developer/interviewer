@@ -85,7 +85,7 @@ export function HumanInviteForm({
       <Help>
         The candidate&apos;s private link then asks them, before the meeting, whether the transcript may be imported and assessed. Without their agreement nothing is imported.
       </Help>
-      <Help>Extra time and typed answers apply to AI interviews only, so there are no adjustments here.</Help>
+      <Help>Extra time applies to AI interviews only, so there are no adjustments here.</Help>
       {error && <FieldError live>{error}</FieldError>}
       <Button variant="primary" loading={pending} className="w-full sm:w-auto">
         {pending ? "Creating…" : "Create link"}

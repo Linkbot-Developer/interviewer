@@ -28,6 +28,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
+    // The candidate room is voice only: Chrome's fake camera and microphone, with no permission prompt.
+    // e2e/fake-speech.ts stands in for speech recognition.
+    launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
   },
   projects: [
     { name: "desktop", testIgnore: /limiter\.spec\.ts/, use: { viewport: { width: 1440, height: 900 } } },
@@ -59,6 +62,13 @@ export default defineConfig({
       ANTHROPIC_AUTH_TOKEN: "",
       ANTHROPIC_PROFILE: "",
       AI_GATEWAY_API_KEY: "",
+      // `vercel env pull` writes this token into .env.local, and the app counts it as a gateway key (src/lib/env.ts hasGateway).
+      VERCEL_OIDC_TOKEN: "",
+      // Nor the hosted avatar's key: the suite uses the local avatar, and a hosted session costs money.
+      HOSTED_AVATAR_API_KEY: "",
+      // Nor a speech key, outside the recording journey: candidates answer through e2e/fake-speech.ts, and the fake microphone's
+      // tone must never reach a paid transcription service.
+      ...(process.env.RECORDING_E2E ? {} : { ELEVENLABS_API_KEY: "" }),
       // The recording journey (e2e/recording.spec.ts) only: legal sign-off for the test server and files on disk.
       // RECORDING_E2E=r2 uses the R2 bucket named by R2_* in the environment (its CORS rule must allow http://localhost:3311).
       ...(process.env.RECORDING_E2E

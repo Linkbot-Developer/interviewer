@@ -55,8 +55,8 @@ beforeEach(() => {
 });
 
 async function newCandidate(state = initialState()) {
-  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, allowText: true });
-  const started = await consumeInvite(db, token, { mode: "text", state, now: new Date(Date.now() - MIN) });
+  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
+  const started = await consumeInvite(db, token, { state, now: new Date(Date.now() - MIN) });
   if (!started.ok) throw new Error("could not start");
   return started.candidate;
 }
@@ -137,7 +137,7 @@ describe("an erasure that lands while a turn is being generated", () => {
     let release!: () => void;
     llm.gate = new Promise<void>((resolve) => (release = resolve));
     const started = new Promise<void>((resolve) => (llm.started = resolve));
-    const stream = await runTurn(db, c, await job1(), { kind: "answer", text: "We talked about it.", source: "text", replyTo: 1 });
+    const stream = await runTurn(db, c, await job1(), { kind: "answer", text: "We talked about it.", source: "voice", replyTo: 1 });
     const reading = drain(stream);
     await started; // the model call is open: the turn holds the lock and has not saved its reply
 

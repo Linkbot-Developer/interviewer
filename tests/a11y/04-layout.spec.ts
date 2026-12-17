@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { ART, axe, contrast, createInvite, focusAudit, login, readSeed, save } from "./lib";
+import { ART, axe, contrast, createInvite, focusAudit, fresh, joinVoice, login, readSeed, rejoin, save } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
@@ -15,19 +15,20 @@ let recruiter: BrowserContext;
 let cPage: Page;
 let rPage: Page;
 
+/** A reload leaves the room behind the "Rejoin interview" screen: rejoin and wait for the candidate's turn. */
+async function reloadRoom() {
+  await cPage.reload();
+  await rejoin(cPage);
+  await cPage.getByText(/^Your turn/).first().waitFor();
+}
+
 test.beforeAll(async ({ browser }) => {
-  candidate = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  cPage = await candidate.newPage();
+  ({ context: candidate, page: cPage } = await fresh(browser));
   recruiter = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   rPage = await recruiter.newPage();
   await login(rPage);
   if (LAYOUT === "new") seed.invites.new = { name: "Candidate New", link: await createInvite(rPage, seed.jobId, "Candidate New", `new${Date.now()}@example.com`) };
-  // join the layout invite in text mode
-  await cPage.goto(seed.invites[LAYOUT]!.link);
-  await cPage.getByRole("checkbox").check();
-  await cPage.getByRole("button", { name: "Continue to device check" }).click();
-  await cPage.getByRole("button", { name: "Join in text-only mode" }).click();
-  await cPage.locator("#answer").waitFor();
+  await joinVoice(cPage, seed.invites[LAYOUT]!.link);
   await cPage.getByText(/^Your turn/).first().waitFor();
 });
 test.afterAll(async () => {
@@ -91,19 +92,17 @@ test("reflow and zoom: candidate lobby and room at 320 and at 200% (640 wide)", 
   const out: Record<string, unknown> = {};
   for (const [label, w, h] of [["320x256", 320, 256], ["200pct-640x400", 640, 400]] as const) {
     await cPage.setViewportSize({ width: w, height: h });
-    await cPage.reload();
-    await cPage.locator("#answer").waitFor();
-    await cPage.getByText(/^Your turn/).first().waitFor();
+    await reloadRoom();
     const room = await cPage.evaluate(() => {
       const r = (s: string) => document.querySelector(s)?.getBoundingClientRect();
       const cap = document.querySelector("p[aria-live]") as HTMLElement;
-      const ta = r("#answer");
+      const controls = r("footer");
       const hdr = r("header");
       return {
         headerHeightPx: Math.round(hdr?.height ?? 0),
         viewportH: innerHeight,
-        answerBoxTop: Math.round(ta?.top ?? 0),
-        answerBoxVisibleWithoutScrolling: !!ta && ta.bottom <= innerHeight,
+        controlsTop: Math.round(controls?.top ?? 0),
+        controlsVisibleWithoutScrolling: !!controls && controls.bottom <= innerHeight,
         captionScrollsInternally: cap.scrollHeight > cap.clientHeight + 1,
         captionIsKeyboardFocusable: cap.tabIndex >= 0,
         captionBox: [cap.clientHeight, cap.scrollHeight],
@@ -139,8 +138,7 @@ test("text spacing (1.4.12) overrides in room and lobby", async () => {
         return (cs.overflow === "hidden" || cs.textOverflow === "ellipsis") && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1) && (e.textContent ?? "").trim().length > 0;
       })
       .map((e) => `${e.tagName.toLowerCase()}.${(e.className as string).split(" ").slice(0, 3).join(".")} "${(e.textContent ?? "").trim().slice(0, 30)}" ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`);
-  await cPage.reload();
-  await cPage.locator("#answer").waitFor();
+  await reloadRoom();
   const before = await cPage.evaluate(clipped);
   await cPage.addStyleTag({ content: CSS });
   const after = await cPage.evaluate(clipped);
@@ -151,12 +149,11 @@ test("text spacing (1.4.12) overrides in room and lobby", async () => {
 
 test("reduced motion: avatar and spinner", async ({ browser }) => {
   const sample = async (reduce: boolean) => {
-    const ctx = await browser.newContext({ reducedMotion: reduce ? "reduce" : "no-preference", viewport: { width: 1280, height: 800 } });
+    const { context: ctx, page: p } = await fresh(browser, { reducedMotion: reduce ? "reduce" : "no-preference" });
     // reuse the layout candidate's session cookie so the same interview resumes
     await ctx.addCookies(await candidate.cookies());
-    const p = await ctx.newPage();
     await p.goto(seed.invites[LAYOUT]!.link);
-    await p.locator("#answer").waitFor();
+    await rejoin(p);
     await p.waitForTimeout(500);
     const seen = await p.evaluate(async () => {
       const get = (part: string) => document.querySelector(`[data-part="${part}"]`)?.getAttribute("transform") ?? "";
@@ -239,9 +236,7 @@ test("custom accent colours: #ffd400 and #111111 (as built, then with the settin
     await p.screenshot({ path: path.join(SHOTS, `accent-${tag}-lobby-simulated.png`) });
     await ctx.close();
 
-    await cPage.reload();
-    await cPage.locator("#answer").waitFor();
-    await cPage.getByText(/^Your turn/).first().waitFor();
+    await reloadRoom();
     res.asBuiltRoomFocusRings = ringList(await focusAudit(cPage, `accent-${tag}-room-as-built`, 4));
     await cPage.addStyleTag({ content: sim });
     res.simulatedRoomFocusRings = ringList(await focusAudit(cPage, `accent-${tag}-room-simulated`, 4));

@@ -198,7 +198,7 @@ A job has a review mode. The default is **Rate first**: a rater scores each comp
 
 A second rating is drawn for about 1 in 5 interviews. The draw is an HMAC of the interview over a server secret, so it is repeatable and cannot be steered. The second rater is blind, and the same person cannot be both.
 
-The second mode, **Assisted**, shows the AI numbers up front. The code keeps it switched off until the agreement checks have passed.
+The second mode, **Assisted**, shows the AI numbers up front. An administrator switches a job between the two modes on the job page.
 
 ## Checking that raters agree
 
@@ -543,7 +543,7 @@ These are the items to finish before a real person is invited. Each is a task, n
 2. **Set the privacy contact.** Production refuses to send invitations until the settings page has a contact address for data requests.
 3. **Set the retention days** to what counsel allows. The default is 30.
 4. **Set the secrets.** `SESSION_SECRET` of 32 or more characters, `CRON_SECRET` of 24 or more, and the keys for the AI model and speech service.
-5. **Decide whether Assisted mode is ever turned on.** It stays off until the agreement report has at least 30 pairs and the figures hold up for every competency.
+5. **Decide which jobs use Assisted mode.** Rate first is the default. Read the agreement report before you switch a job to Assisted: it needs at least 30 pairs, and the figures should hold up for every competency.
 6. **Run one full interview end to end** on the production deployment: invite, interview, scorecard, rating, decision and erasure.
 7. **Check the health route and the maintenance job.** Confirm that `/api/health` answers 200 and that the first daily run completes all eight steps.
 8. **Set up backups** if the database is a local file. Turso keeps its own.
@@ -553,7 +553,7 @@ These are the items to finish before a real person is invited. Each is a task, n
 
 **Application.** One person's path through one job. It groups the sessions, one per stage.
 
-**Assisted.** A review mode where raters see AI numbers up front. Switched off in the code until the agreement checks pass.
+**Assisted.** A review mode where raters see AI numbers up front. An administrator turns it on per job.
 
 **Audit log.** A server-written list of who did what. It holds 45 kinds of action.
 

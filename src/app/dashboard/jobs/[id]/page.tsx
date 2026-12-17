@@ -7,13 +7,8 @@ import { CandidateList, needsYou, orderPeople } from "@/components/jobs/candidat
 import { blindDecisionIds } from "@/components/jobs/blind-ids";
 import { InviteDialog } from "@/components/jobs/invite-dialog";
 import { ReviewModeSetting } from "@/components/jobs/review-mode-setting";
-import { RecordingSetting } from "@/components/jobs/recording-setting";
+import { RecordingStatus } from "@/components/jobs/recording-status";
 import { recordingReadiness } from "@/lib/recording/availability";
-
-const recordingSettingProps = () => {
-  const r = recordingReadiness();
-  return { ready: r.ready, missing: r.missing };
-};
 import { FormatSetting } from "@/components/jobs/stages/format-setting";
 import { PipelineList } from "@/components/jobs/stages/pipeline-list";
 import { loadJobPeople } from "@/lib/stages/rollup";
@@ -94,6 +89,7 @@ export default async function JobPage({
   const shown = showAll ? listed : listed.slice(0, PREVIEW);
   const headCount = staged ? pipeline.length + listed.length : people.length;
   const stageJob = hasStages(job) ? { mode: jobStageMode(job), stages: jobStages(job)! } : undefined;
+  const recording = recordingReadiness();
   const inviteWhat = calendar
     ? `Creates an interview link for each person. With a date and time, ${CALENDAR_LABELS[calendar]} sends the candidate an invitation that carries the link.`
     : "Creates an interview link for each person. Nothing is emailed: copy the link and send it yourself, or connect a calendar in Settings.";
@@ -129,6 +125,12 @@ export default async function JobPage({
         action={published ? <InviteDialog jobId={job.id} description={inviteWhat} calendarLabel={calendar ? CALENDAR_LABELS[calendar] : null} calendarPerson={calendarPerson} meetingProviders={meetingProviders} stageJob={stageJob} /> : undefined}
       />
 
+      {/* Not hidden in Job settings: until it is fixed, nobody invited to this job is recorded. */}
+      {published && !recording.ready && (
+        <div className="mb-6">
+          <RecordingStatus {...recording} />
+        </div>
+      )}
       {published ? (
         <Sheet>
           <Section
@@ -229,7 +231,7 @@ export default async function JobPage({
           </Section>
 
           <Section>
-            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode, recording" : "duplicate"}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
+            <Disclosure summary={<span id="settings-h" className="text-callout">Job settings</span>} meta={<span className="hidden min-[480px]:inline">{`${hasStages(job) ? "Format, " : ""}${who.role === "admin" ? "duplicate, review mode" : "duplicate"}${recording.ready ? ", recording" : ""}`.replace(/^./, (c) => c.toUpperCase())}</span>}>
               <div className="flex flex-col gap-6 pt-2">
                 {/* Only a job with stages has a format to choose; a combined job's settings are exactly as before. */}
                 {hasStages(job) && (
@@ -259,12 +261,12 @@ export default async function JobPage({
                     <ReviewModeSetting jobId={job.id} mode={job.reviewMode} />
                   </div>
                 )}
-                {who.role === "admin" && (
+                {recording.ready && (
                   <div>
                     <h2 id="recording-h" className="text-callout mb-3">
                       Interview recording
                     </h2>
-                    <RecordingSetting jobId={job.id} on={job.recordSession} {...recordingSettingProps()} />
+                    <RecordingStatus {...recording} />
                   </div>
                 )}
               </div>

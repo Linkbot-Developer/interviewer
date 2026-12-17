@@ -29,7 +29,7 @@ export function inviteStatus(c: Pick<Candidate, "status" | "tokenExpiresAt">, no
 
 export async function createInvite(
   db: Db,
-  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** Adjustment: this candidate may type answers. */ allowText?: boolean; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
+  input: { jobId: string; name: string; email: string; ttlDays: number; now?: Date; /** Days kept after the link expires; sets the deletion date in the same write. */ retentionDays?: number; /** 100 = standard time; 150 = 50% extra. */ timeFactor?: number; /** A person interviews on a meeting platform; the link only records transcript consent. */ meeting?: { provider: "lark" | "microsoft" | "google" | "zoom"; ref: string | null; at: Date | null } },
 ): Promise<{ candidate: Candidate; token: string; /** Live invites on the same job with the same email (any case). A warning only: the invite is still created. */ duplicateOf: string[] }> {
   const now = input.now ?? new Date();
   const emailKey = input.email.trim().toLowerCase();
@@ -50,7 +50,6 @@ export async function createInvite(
       // An invite that is never used is still personal data: it gets a deletion date from the start.
       purgeAfter: input.retentionDays === undefined ? null : new Date(now.getTime() + (input.ttlDays + input.retentionDays) * 24 * 60 * 60 * 1000),
       timeFactor: input.timeFactor ?? 100,
-      allowText: input.allowText ?? false,
       kind: input.meeting ? "meeting" : "ai",
       meetingProvider: input.meeting?.provider ?? null,
       meetingRef: input.meeting?.ref ?? null,
@@ -69,18 +68,19 @@ export async function findByToken(db: Db, token: string): Promise<Candidate | un
 
 export type ConsumeResult =
   | { ok: true; candidate: Candidate; sessionKey: string }
-  | { ok: false; reason: "not_found" | "expired" | "used" | "deleted" | "voice_only" | "cancelled" | "closed" | "busy" }
+  | { ok: false; reason: "not_found" | "expired" | "used" | "deleted" | "cancelled" | "closed" | "busy" }
   /** The stage window has not opened, or the previous stage has not been proceeded yet. `openAt` is UTC ms when known. */
   | { ok: false; reason: "not_open_yet"; openAt?: number };
 
 /**
  * Starts the interview for a link, exactly once. The UPDATE only matches an
  * unconsumed, unexpired row, so two concurrent starts cannot both succeed.
+ * Interviews are spoken: every start, a resumed one included, is in voice mode.
  */
 export async function consumeInvite(
   db: Db,
   token: string,
-  input: { mode: "voice" | "text"; state: InterviewState; noticeVersion?: string; now?: Date; recording?: "on" | "off" },
+  input: { state: InterviewState; noticeVersion?: string; now?: Date; recording?: "on" | "off" },
 ): Promise<ConsumeResult> {
   const now = input.now ?? new Date();
   const existing = await findByToken(db, token);
@@ -88,8 +88,6 @@ export async function consumeInvite(
   if (existing.deletedAt) return { ok: false, reason: "deleted" };
   // A meeting interview's link only records consent; it never starts an AI interview.
   if (existing.kind === "meeting") return { ok: false, reason: "not_found" };
-  // Interviews are spoken. Typing is only open to a candidate the recruiter has allowed it for.
-  if (input.mode === "text" && !existing.allowText) return { ok: false, reason: "voice_only" };
 
   // A recruiter can reopen an interrupted interview with a fresh link. It then
   // continues from the saved transcript, and the time away does not count.
@@ -104,9 +102,9 @@ export async function consumeInvite(
       status: "started",
       consentAt: now,
       noticeVersion: input.noticeVersion ?? null,
-      // Frozen here: a later change to the job's setting never changes what this candidate agreed to.
+      // Frozen here: a later change in whether the server can record never changes what this candidate agreed to.
       recording: input.recording ?? "off",
-      mode: input.mode,
+      mode: "voice",
       startedAt: resumed ? existing.startedAt : now,
       pausedMs: resumed ? existing.pausedMs + Math.max(0, now.getTime() - awaySince.getTime()) : 0,
       lastSeenAt: now,

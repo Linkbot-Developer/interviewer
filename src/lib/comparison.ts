@@ -5,7 +5,7 @@ import { allCompetencies } from "./guide/schema";
 import type { StoredReport } from "./report/schema";
 import { recordAiViews, stageBlindness, type StageBlindness } from "./review/ledger";
 import { guideForStage } from "./stages/guide";
-import { aiVisible, latestOwnRatings, ratingBy, sameRater, type Viewer } from "./review/visibility";
+import { aiAccess, latestOwnRatings, ratingBy, sameRater, type Viewer } from "./review/visibility";
 
 /**
  * The candidate columns a comparison needs. `reviewerScores` is not among them: it is one JSON shared
@@ -15,11 +15,11 @@ export type ComparisonCandidate = Omit<Candidate, "reviewerScores">;
 
 export type ComparisonRow = {
   candidate: ComparisonCandidate;
-  /** The scorecard, or null when there is none or when the job is Rate first (see aiVisible). */
+  /** The scorecard, or null when there is none or when this viewer may not see it yet (see aiAccess). */
   report: StoredReport | null;
   /** True when a scorecard exists, whether or not this viewer may see its numbers. */
   hasReport: boolean;
-  /** False in Rate first, whatever this viewer has rated; true in Assisted. */
+  /** True in Assisted; in Rate first only once this viewer has scored every competency of this interview. */
   aiVisible: boolean;
   /** Demo scoring, without a model. Shown even when the numbers are hidden. */
   heuristic: boolean;
@@ -31,15 +31,16 @@ export type ComparisonRow = {
 
 /**
  * Completed, non-deleted candidates for a job with their scores, in a stable order. AI numbers follow
- * the review rule: a Rate first job returns none, an Assisted job returns them. The viewer sees only
- * their own ratings.
+ * the review rule (aiAccess): an Assisted job returns them, a Rate first job only for the interviews this
+ * viewer has scored in full. The viewer sees only their own ratings.
  */
 export async function comparison(db: Db, job: Job, viewer?: Viewer, opts: { stageIndex?: number } = {}): Promise<{ columns: ReturnType<typeof allCompetencies>; rows: ComparisonRow[] }> {
   // A job with stages compares one stage at a time (default: the first): that stage's competencies as columns, and only that
   // stage's sessions as rows, so a screening cell is never set beside another person's final-stage cell. A combined job is unchanged.
   const stages = job.stageMode !== "combined" && job.stages && job.stages.length > 1 ? job.stages : null;
   const stageIndex = stages ? Math.min(Math.max(Math.trunc(opts.stageIndex ?? 0) || 0, 0), stages.length - 1) : null;
-  const columns = allCompetencies(stages && stageIndex !== null ? guideForStage(job.guide, stages[stageIndex]!) : job.guide);
+  const guide = stages && stageIndex !== null ? guideForStage(job.guide, stages[stageIndex]!) : job.guide;
+  const columns = allCompetencies(guide);
   const found = await db
     .select()
     .from(candidates)
@@ -72,8 +73,8 @@ export async function comparison(db: Db, job: Job, viewer?: Viewer, opts: { stag
       const own = viewer ? rows.filter((r) => sameRater(ratingBy(r), viewer)) : [];
       const stageBlind = candidate.applicationId ? blindOf.get(candidate.applicationId) : undefined;
       const blindStage = Boolean(stageBlind?.blindSessionIds.has(candidate.id));
-      // AI numbers of a blind stage are not shown here, whatever the review mode (the panel's rule for stage jobs).
-      const visible = aiVisible(job) && !blindStage;
+      // The review page's rule for this viewer and interview; AI numbers of a blind stage are not shown here either way.
+      const visible = aiAccess({ guide, reviewMode: job.reviewMode }, candidate, report, rows, viewer ?? null).visible && !blindStage;
       if (visible && report && viewer) shown.push(candidate.id);
       const mine = latestOwnRatings(own, viewer ?? { email: "" });
       // Ratings from before the ledger existed live only in the JSON; show them while no ledger row exists.

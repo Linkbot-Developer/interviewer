@@ -198,6 +198,7 @@ describe("full width (wave 6): the recruiter shell has no maximum width", () => 
     expect(rule(".ui-tiles")).toContain("repeat(auto-fill, minmax(min(100%, 20rem), 1fr))");
     expect(css).toMatch(/@media \(min-width: 64rem\)\s*\{\s*\.ui-split\s*\{[^}]*3fr[^}]*2fr/);
     expect(css).toMatch(/@media \(min-width: 80rem\)\s*\{\s*\.ui-main-aside\s*\{[^}]*var\(--split-aside\)/);
+    expect(css).toMatch(/@media \(min-width: 80rem\)\s*\{\s*\.ui-main-aside-media\s*\{[^}]*6fr[^}]*24rem, 5fr/);
     expect(css).toMatch(/@media \(min-width: 80rem\)\s*\{\s*\.ui-sticky\s*\{[^}]*position:\s*sticky/);
   });
 

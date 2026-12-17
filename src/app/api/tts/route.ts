@@ -1,6 +1,7 @@
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { candidates } from "@/lib/db/schema";
+import type { Db } from "@/lib/db";
+import { candidates, turns, type Candidate } from "@/lib/db/schema";
 import { verifySentence } from "@/lib/voice/sentence";
 import { synthesize } from "@/lib/voice/tts";
 import { TTS_CHAR_BUDGET, capabilities } from "@/lib/env";
@@ -18,13 +19,24 @@ const body = z.object({
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
+ * The interview ended on its own goodbye, and `seq` is that goodbye. The engine marks the interview complete as soon as it
+ * saves the goodbye, and the browser asks for each sentence only when the turn stream delivers it, so every request for the
+ * goodbye arrives after completion. Only the engine ends an interview with the reason "completed".
+ */
+async function isGoodbye(db: Db, candidate: Candidate, seq: number): Promise<boolean> {
+  if (candidate.status !== "completed" || candidate.endedReason !== "completed") return false;
+  const [last] = await db.select({ seq: turns.seq }).from(turns).where(eq(turns.candidateId, candidate.id)).orderBy(desc(turns.seq)).limit(1);
+  return last?.seq === seq;
+}
+
+/**
  * Speaks one sentence of the interviewer. It only voices a sentence the turn
  * stream signed for this candidate, within a per-interview character budget, so the
- * endpoint cannot be used as a general speech service.
+ * endpoint cannot be used as a general speech service. A finished interview voices its goodbye and nothing else.
  */
 export async function POST(request: Request) {
   const session = await getCandidateSession();
-  if (!session || session.candidate.status !== "started") return Response.json({ error: "Session not found." }, { status: 401 });
+  if (!session) return Response.json({ error: "Session not found." }, { status: 401 });
   if (!capabilities().serverTts) return Response.json({ error: "Server speech is not configured." }, { status: 501 });
 
   const parsed = body.safeParse(await readJson(request, 8_000));
@@ -35,6 +47,9 @@ export async function POST(request: Request) {
   // Only a sentence this server signed for this candidate (as it streamed the reply) is spoken. The reply need not be saved yet.
   if (!verifySentence(parsed.data.sig, { candidateId: candidate.id, seq: parsed.data.seq, n: parsed.data.n, text })) {
     return Response.json({ error: "Nothing to speak." }, { status: 403 });
+  }
+  if (candidate.status !== "started" && !(await isGoodbye(db, candidate, parsed.data.seq))) {
+    return Response.json({ error: "Session not found." }, { status: 401 });
   }
 
   // Atomic: the budget check and the increment are one statement.

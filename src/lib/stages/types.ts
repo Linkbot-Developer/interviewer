@@ -175,8 +175,6 @@ export type InviteApplicantInput = {
   idempotencyKey?: string;
   /** Extra time in percent of standard (100, 125, 150, 200) applied to every AI session of the application. */
   timeFactor?: number;
-  /** Adjustment: the candidate may type answers in AI sessions. */
-  allowText?: boolean;
   /** Per meeting stage: join link and whether a calendar invitation goes out for it. */
   meeting?: { stageId: string; ref?: string; sendInvitation?: boolean }[];
   /** The candidate's own IANA zone; used only in the invitation text, never for window validation. */

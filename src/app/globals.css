@@ -986,6 +986,12 @@ body:has(dialog[open]) {
       grid-template-columns: minmax(0, 1fr) minmax(20rem, var(--split-aside));
     }
   }
+  /* With .ui-main-aside, for a video in the side column (review: transcript | recording): 6 parts and 5 parts, the side at least 24rem. */
+  @media (min-width: 80rem) {
+    .ui-main-aside-media {
+      grid-template-columns: minmax(0, 6fr) minmax(24rem, 5fr);
+    }
+  }
   /* A column that stays in view under the sticky bar while the main column scrolls (from 80rem only). */
   @media (min-width: 80rem) {
     .ui-sticky {

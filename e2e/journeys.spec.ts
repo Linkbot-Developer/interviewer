@@ -15,17 +15,21 @@ import {
   ensureCompleted,
   ensureJob,
   expect,
-  joinText,
+  joinVoice,
   login,
   overflowsHorizontally,
   person,
   publishGuide,
+  rejoin,
   runInterview,
   sendAnswer,
+  soundOff,
   test,
   waitForTurn,
   writeWorld,
 } from "./support";
+
+import { failSpeech } from "./fake-speech";
 
 // Journeys run once per project: "desktop" (1440x900) and "mobile" (375x812).
 // `page` is the signed-in recruiter; candidates always use `anon()` contexts.
@@ -80,7 +84,7 @@ test("J1 recruiter logs in, creates, edits, drafts and publishes a job", async (
   writeWorld(info, { jobId });
 });
 
-test("J2 invite link: lobby shows the AI notice, consent gates joining, join in text mode", async ({ page, anon }, info) => {
+test("J2 invite link: lobby shows the AI notice, consent gates joining, join by voice", async ({ page, anon }, info) => {
   const jobId = await ensureJob(page, info);
   const who = person(info, "lobby");
   const link = await createInvite(page, jobId, who);
@@ -100,23 +104,27 @@ test("J2 invite link: lobby shows the AI notice, consent gates joining, join in 
 
   // The server refuses to start without consent, and the link survives the attempt.
   const token = link.split("/").pop()!;
-  for (const data of [{ token, consent: false, mode: "text" }, { token, mode: "text" }, { token, consent: "true", mode: "text" }]) {
+  for (const data of [{ token, consent: false, mode: "voice" }, { token, mode: "voice" }, { token, consent: "true", mode: "voice" }]) {
     const res = await ctx.request.post("/api/interview/start", { data });
     expect(res.status(), JSON.stringify(data)).toBe(400);
   }
 
   await consent.check();
   await cand.getByRole("button", { name: "Continue to device check" }).click();
-  // No microphone has been granted, so voice joining is blocked; text is offered.
   // w5: until the browser reports a microphone state, the lobby offers "Turn on camera and microphone" instead of a disabled Join button.
   await expect(cand.getByRole("button", { name: "Join interview" })).toHaveCount(0);
-  await expect(cand.getByRole("button", { name: "Turn on camera and microphone" })).toBeVisible();
-  await cand.getByRole("button", { name: "Join in text-only mode" }).click();
+  await cand.getByRole("button", { name: "Turn on camera and microphone" }).click();
+  await expect(cand.getByText("Your microphone works. You can join the interview.")).toBeVisible();
+  await cand.getByRole("button", { name: "Join interview" }).click();
+  await soundOff(cand);
 
-  await expect(cand.locator("#answer")).toBeVisible();
   await expect(cand.getByText("Anna · AI interviewer")).toBeVisible();
+  // Voice and video only: nothing in the room takes typed text.
+  await expect(cand.locator("textarea, input, [contenteditable]")).toHaveCount(0);
   expect(await waitForTurn(cand)).toBe(true);
   await expect(captionOf(cand)).toContainText("Hello Priya");
+  // With the sound off the question is still on screen, as a caption.
+  await expect(cand.getByRole("group", { name: "Caption text" })).toContainText("Hello Priya");
 });
 
 test("J3 complete an interview across every round; the interviewer quotes the job description and declines on salary", async ({ page, anon }, info) => {
@@ -125,7 +133,7 @@ test("J3 complete an interview across every round; the interviewer quotes the jo
   const link = await createInvite(page, jobId, who);
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   const log = await runInterview(cand);
 
   // Remember the candidate for later journeys before asserting anything about the answers.
@@ -155,7 +163,7 @@ test("J4 reload mid-interview resumes at the same question without duplicating a
   const link = await createInvite(page, jobId, person(info, "reload"));
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   await waitForTurn(cand);
   await sendAnswer(cand, ANSWERS[0]!);
   await waitForTurn(cand);
@@ -167,6 +175,7 @@ test("J4 reload mid-interview resumes at the same question without duplicating a
 
   for (let n = 0; n < 2; n++) {
     await cand.reload();
+    await rejoin(cand);
     await waitForTurn(cand);
     expect((await captionOf(cand).innerText()).trim()).toBe(before);
     const turnsAfter = await turnsOf();
@@ -189,7 +198,7 @@ test("J5 a used link in a fresh browser says already used; an unknown token says
   // A link whose interview was started but not finished is also used for any other browser.
   const started = await createInvite(page, done.jobId, person(info, "started"));
   const first = await (await anon()).newPage();
-  await joinText(first, started);
+  await joinVoice(first, started);
   const other = await (await anon()).newPage();
   await other.goto(started);
   await expect(other.getByRole("heading", { name: "This link has already been used" })).toBeVisible();
@@ -209,21 +218,25 @@ test("J6 review page: header, scores with quotes, transcript search, shortlist a
   await expect(page.getByRole("note")).toHaveText(REPORT_HEADER);
   await expect(page.getByRole("heading", { name: done.name })).toBeVisible();
 
-  // The scorecard is produced when the interview ends; allow a moment.
+  // The assessment is written when the interview ends; allow a moment.
   await expect(async () => {
     await page.reload();
-    await expect(page.getByText("Overall evidence summary")).toBeVisible({ timeout: 2_000 });
+    await expect(page.getByRole("heading", { name: "Competencies" })).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
 
-  const quotes = page.locator("section[aria-labelledby='scorecard'] blockquote");
-  expect(await quotes.count(), "no evidence quotes on the scorecard").toBeGreaterThan(0);
+  const quotes = page.locator("section[aria-labelledby='assessment'] blockquote");
+  expect(await quotes.count(), "no evidence quotes in the assessment").toBeGreaterThan(0);
   await expect(page.getByText("Not found verbatim in the transcript")).toHaveCount(0);
-  const blocks = page.locator("section[aria-labelledby='scorecard'] .divide-y > div");
+  // Rate first: the AI's scores show once every competency is scored, and each AI score has a quote behind it.
+  const blocks = page.locator("section[aria-labelledby='assessment'] li[aria-labelledby^='competency-']");
+  // The segment's visible number sits over its radio, so the click lands on the label, as a person's does.
+  for (let i = 0; i < (await blocks.count()); i++) await blocks.nth(i).getByRole("radio", { name: "3 out of 5" }).check({ force: true });
+  await expect(page.getByRole("heading", { name: /^AI assessment: / })).toBeVisible({ timeout: 10_000 });
   for (let i = 0; i < (await blocks.count()); i++) {
     const block = blocks.nth(i);
-    const name = await block.locator("h3").innerText();
-    const scored = (await block.getByLabel(/out of 5/).count()) > 0;
-    if (scored) expect(await block.locator("blockquote").count(), `"${name}" has a score but no quote`).toBeGreaterThan(0);
+    const name = await block.locator("h4").innerText();
+    const scored = (await block.getByText(/^\d of 5$/).count()) > 0;
+    if (scored) expect(await block.locator("blockquote").count(), `"${name}" has an AI score but no quote`).toBeGreaterThan(0);
   }
 
   // Transcript search filters turns. The transcript is collapsed for a recruiter until opened.
@@ -295,7 +308,7 @@ test("J8 deleting candidate data removes the transcript from the review page", a
   const link = await createInvite(page, jobId, who);
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   await waitForTurn(cand);
   await sendAnswer(cand, "my-unique-delete-marker-answer " + ANSWERS[2]);
   await waitForTurn(cand);
@@ -345,7 +358,9 @@ test("J9 no horizontal scroll on lobby, meeting room, review page", async ({ pag
   await cand.getByRole("button", { name: "Continue to device check" }).click();
   await expect(cand.getByRole("heading", { name: /Check your camera/ })).toBeVisible();
   await measure("lobby: device step", cand);
-  await cand.getByRole("button", { name: "Join in text-only mode" }).click();
+  await cand.getByRole("button", { name: "Turn on camera and microphone" }).click();
+  await cand.getByRole("button", { name: "Join interview" }).click();
+  await soundOff(cand);
   await waitForTurn(cand);
   await measure("meeting room: first question", cand);
   await sendAnswer(cand, ANSWERS[0]! + " " + "averyveryveryveryveryveryverylongwordwithoutanyspacesatall".repeat(3));
@@ -372,19 +387,9 @@ test("J9b recruiter job, dashboard and comparison pages do not scroll sideways",
 });
 
 // Regression: focus was pulled out of the fields on every keystroke. fill() does not catch that.
-test("J11 answers and guide fields can be typed key by key with a real keyboard", async ({ page, anon }, info) => {
+test("J11 lobby and guide fields keep focus key by key with a real keyboard", async ({ page, anon }, info) => {
   const jobId = await ensureJob(page, info);
-  const who = person(info, "typist");
-  const link = await createInvite(page, jobId, who);
   const ctx = await anon();
-  const cand = await ctx.newPage();
-  await joinText(cand, link);
-  await waitForTurn(cand);
-  const box = cand.locator("#answer");
-  await box.click();
-  await cand.keyboard.type("Hello, I build accessible interfaces.", { delay: 15 });
-  await expect(box).toHaveValue("Hello, I build accessible interfaces.");
-  await expect(box).toBeFocused();
 
   // Lobby: after going to the device check and back, ticking consent keeps focus on the checkbox.
   const link2 = await createInvite(page, jobId, person(info, "typist2"));
@@ -414,41 +419,53 @@ test("J11 answers and guide fields can be typed key by key with a real keyboard"
   await expect(q).toHaveValue("What did you ship last quarter?");
 });
 
-test("J12 interviews are voice only: no typing unless the recruiter allowed it for that candidate", async ({ page, anon }, info) => {
+test("J12 interviews are voice and video only: nothing offers typing, and the server refuses text mode and typed answers", async ({ page, anon }, info) => {
   const jobId = await ensureJob(page, info);
-  const link = await createInvite(page, jobId, person(info, "voiceonly"), { allowText: false });
+  const link = await createInvite(page, jobId, person(info, "voiceonly"));
   const ctx = await anon();
   const cand = await ctx.newPage();
   await cand.goto(link);
   await expect(cand.getByText("The interview is spoken")).toBeVisible();
+  await expect(cand.getByText(/type your answers/i)).toHaveCount(0);
   await cand.getByRole("checkbox").check();
   await cand.getByRole("button", { name: "Continue to device check" }).click();
   // w5: the voice route is "Turn on camera and microphone" until a microphone state is known, then "Join interview".
-  await expect(cand.getByRole("button", { name: "Join interview" }).or(cand.getByRole("button", { name: "Turn on camera and microphone" }))).toBeVisible();
-  await expect(cand.getByRole("button", { name: /text-only/ })).toHaveCount(0);
+  await expect(cand.getByRole("button", { name: "Turn on camera and microphone" })).toBeVisible();
+  await expect(cand.getByRole("button", { name: /text-only|typing/ })).toHaveCount(0);
 
   // Asking the server for text mode directly is refused, and the link is not used up.
   const token = new URL(link).pathname.split("/").pop();
   const res = await cand.request.post("/api/interview/start", { data: { token, consent: true, mode: "text" } });
-  expect(res.status()).toBe(403);
+  expect(res.status()).toBeGreaterThanOrEqual(400);
   await cand.reload();
   await expect(cand.getByRole("heading", { name: "Senior Frontend Engineer" })).toBeVisible();
+
+  // In the room there is no field to type in, and a typed answer posted directly is refused and never stored.
+  await joinVoice(cand, link);
+  await waitForTurn(cand);
+  await expect(cand.locator("textarea, input, [contenteditable]")).toHaveCount(0);
+  await expect(cand.getByRole("button", { name: /Type instead|Send/ })).toHaveCount(0);
+  const typed = await ctx.request.post("/api/interview/turn", { data: { kind: "answer", text: "A typed answer", source: "text" } });
+  expect(typed.status()).toBeGreaterThanOrEqual(400);
+  const state = (await (await ctx.request.get("/api/interview/state")).json()) as { turns: { role: string }[] };
+  expect(state.turns.filter((t) => t.role === "candidate")).toHaveLength(0);
 });
 
-test("J13 session signals reach the recruiter's review: window switches, time away and text typed on the page", async ({ page, anon }, info) => {
+test("J13 session signals reach the recruiter's review: window switches, time away and how many keys were typed, never which", async ({ page, anon }, info) => {
   const jobId = await ensureJob(page, info);
   const who = person(info, "signals");
   const link = await createInvite(page, jobId, who);
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   await waitForTurn(cand);
   // Another window takes focus for a little over a second.
   await cand.evaluate(() => window.dispatchEvent(new Event("blur")));
   await cand.waitForTimeout(1300);
   await cand.evaluate(() => window.dispatchEvent(new Event("focus")));
-  // Keys pressed on the page, outside the answer box.
-  await cand.locator("#answer").blur();
+  // Keys pressed on the page: the interview is spoken, so there is nothing to type into. Focus leaves the sound button
+  // first, or each space would press it.
+  await cand.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await cand.keyboard.type("what is a closure", { delay: 10 });
   await cand.waitForTimeout(5600);
   await sendAnswer(cand, "I have built design systems in React and TypeScript for six years.");
@@ -459,34 +476,56 @@ test("J13 session signals reach the recruiter's review: window switches, time aw
 
   const id = await candidateIdFor(page, jobId, who.email);
   await page.goto(`/dashboard/candidates/${id}`);
-  const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "Integrity signals" }) });
-  await expect(section.getByText("what is a closure", { exact: true })).toBeVisible();
+  await openDisclosure(page, "Integrity signals");
+  const section = page.locator("details").filter({ has: page.locator("#integrity") });
+  // 14 keys: spaces are not counted. The review shows how many characters, never the text.
+  await expect(section.getByText("14 characters typed", { exact: true }).first()).toBeVisible();
+  await expect(section.getByText(/closure/)).toHaveCount(0);
   await expect(section.locator("div").filter({ hasText: /^Switched window or application1$/ })).toBeVisible();
   await expect(section.getByText("cannot see which tab, window or application")).toBeVisible();
 });
 
-test("J14 a candidate who cannot use a microphone can ask to type, and the recruiter can allow it on the same link", async ({ page, anon }, info) => {
+test("J14 when the voice fails, the room says how to fix it and never falls back to typing", async ({ page, anon }, info) => {
   const jobId = await ensureJob(page, info);
-  const who = person(info, "asks");
-  const link = await createInvite(page, jobId, who, { allowText: false });
+  const link = await createInvite(page, jobId, person(info, "voicefail"));
   const ctx = await anon();
+  // The page reads this flag on each load, so one tab can refuse the microphone and then allow it again.
+  await ctx.addInitScript(() => {
+    // about:blank has no mediaDevices.
+    if (!navigator.mediaDevices) return;
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => (localStorage.getItem("denyMic") ? Promise.reject(new DOMException("Permission denied", "NotAllowedError")) : real(c));
+  });
   const cand = await ctx.newPage();
-  await cand.goto(link);
-  await cand.getByRole("checkbox").check();
-  await cand.getByRole("button", { name: "Continue to device check" }).click();
-  // The test browser has no microphone permission, so the device check reports a problem.
-  await cand.getByRole("button", { name: "Turn on camera and microphone" }).click();
-  await cand.getByRole("button", { name: "Ask to answer by typing" }).click();
-  await expect(cand.getByText("Request sent.")).toBeVisible();
+  const noTextField = () => expect(cand.locator("textarea, input, [contenteditable]")).toHaveCount(0);
+  await joinVoice(cand, link);
+  await waitForTurn(cand);
 
-  await page.goto(`/dashboard/jobs/${jobId}`);
-  const row = page.getByRole("listitem").filter({ hasText: who.email });
-  await expect(row.getByText("Asked to answer by typing")).toBeVisible();
-  await row.getByRole("button", { name: "Allow typed answers" }).click();
-  await expect(row.getByRole("button", { name: /Typed answers: allowed/ })).toBeVisible();
+  // Speech recognition stops for good (no server transcription in this suite to hand over to).
+  await failSpeech(cand, "network");
+  const recognition = cand.getByRole("alert").filter({ hasText: "Your speech cannot be turned into text here." });
+  await expect(recognition).toBeVisible();
+  await expect(recognition.getByRole("button", { name: "Reload and try again" })).toBeVisible();
+  await expect(cand.getByText("Anna cannot hear you.")).toBeVisible();
+  await noTextField();
 
-  await joinText(cand, link);
-  await expect(cand.locator("#answer")).toBeVisible();
+  // A reload with the microphone refused keeps the room closed and says why; allowed again, the room reopens at the question.
+  await cand.evaluate(() => localStorage.setItem("denyMic", "1"));
+  await cand.reload();
+  await cand.getByRole("button", { name: "Rejoin interview" }).click();
+  await expect(cand.getByRole("alert").filter({ hasText: "We cannot use your microphone." })).toBeVisible();
+  await noTextField();
+  await cand.evaluate(() => localStorage.removeItem("denyMic"));
+  await rejoin(cand);
+  expect(await waitForTurn(cand)).toBe(true);
+
+  // The microphone is unplugged mid-interview: its track ends.
+  await cand.evaluate(() => {
+    const stream = [...document.querySelectorAll("video")].map((v) => v.srcObject).find((s): s is MediaStream => s instanceof MediaStream && s.getAudioTracks().length > 0);
+    stream!.getAudioTracks()[0]!.dispatchEvent(new Event("ended"));
+  });
+  await expect(cand.getByRole("alert").filter({ hasText: "Your microphone stopped working." })).toBeVisible();
+  await noTextField();
 });
 
 // Regression: a no-JavaScript post of the note form once hung the whole server.

@@ -45,24 +45,9 @@ export function Lobby({
   const [partsOpen, setPartsOpen] = useState<boolean[]>(DEFAULT_PARTS_OPEN);
   const deviceMsg = useRef<HTMLDivElement>(null);
   const joinButton = useRef<HTMLButtonElement>(null);
-  const [asked, setAsked] = useState(false);
-  const askedMsg = useRef<HTMLParagraphElement>(null);
   // After the candidate turns devices on, the button they pressed is gone: focus goes to the
   // Join button once it is enabled, or to the message that explains what went wrong.
   const [enabledByUser, setEnabledByUser] = useState(0);
-  useEffect(() => {
-    if (asked) askedMsg.current?.focus();
-  }, [asked]);
-  async function askToType() {
-    setError(null);
-    try {
-      const res = await fetch("/api/interview/adjustment", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: config.token }) });
-      if (!res.ok) throw new Error();
-      setAsked(true);
-    } catch {
-      setError("The request could not be sent. Please contact the recruiter directly.");
-    }
-  }
   const [camera, setCamera] = useState<Device>("unknown");
   const [mic, setMic] = useState<Device>("unknown");
   const [level, setLevel] = useState(0);
@@ -165,7 +150,10 @@ export function Lobby({
     setSpeakerTested(true);
   }
 
-  async function join(mode: "voice" | "text") {
+  async function join() {
+    // Join is enabled only once the microphone works, so the stream is there; the interview is never started without it.
+    const stream = streamRef.current;
+    if (!stream) return;
     setJoining(true);
     setError(null);
     // Created inside the click so the browser allows audio playback later.
@@ -175,7 +163,7 @@ export function Lobby({
       const res = await fetch("/api/interview/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: config.token, consent: true, mode, noticeVersion: config.noticeVersion }),
+        body: JSON.stringify({ token: config.token, consent: true, mode: "voice", noticeVersion: config.noticeVersion }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -185,12 +173,7 @@ export function Lobby({
         return;
       }
       handedOver.current = true;
-      if (mode === "text") {
-        streamRef.current?.getTracks().forEach((t) => t.stop());
-        onJoined({ mode, stream: null, audioContext: ctx });
-      } else {
-        onJoined({ mode, stream: streamRef.current, audioContext: ctx });
-      }
+      onJoined({ stream, audioContext: ctx });
     } catch {
       setError("We could not reach the server. Check your connection and try again.");
     } finally {
@@ -260,7 +243,7 @@ export function Lobby({
       <h1 ref={focusStep} tabIndex={-1} className="text-title2 outline-none">
         Check your camera and microphone
       </h1>
-      <p className="mt-2 text-ink-2">{config.allowText ? "You can skip this and take the interview by typing." : "The interview is spoken, so a working microphone is needed."}</p>
+      <p className="mt-2 text-ink-2">The interview is spoken, so a working microphone is needed.</p>
 
       {/* One test per view: first the permission (the tile waits), then the microphone. The tile is always here, so the stream has somewhere to play. */}
       <div className="relative mt-6 aspect-video overflow-hidden rounded-card bg-room">
@@ -315,7 +298,7 @@ export function Lobby({
         ) : mic === "blocked" ? (
           <div className="mt-6">
             <Note tier="attention">
-              We cannot use your microphone. Allow microphone access in your browser settings, then try again{config.allowText ? ", or join in text-only mode" : ""}.{" "}
+              We cannot use your microphone. Allow microphone access in your browser settings, then try again.{" "}
               <button type="button" className="font-semibold underline" onClick={enableDevices}>
                 Try again
               </button>
@@ -324,7 +307,7 @@ export function Lobby({
         ) : mic === "ok" && !sttSupported ? (
           <div className="mt-6">
             <Note tier="attention">
-              This browser cannot turn your speech into text, so you cannot take the interview here. {config.allowText ? "Use text-only mode, or open" : "Open"} this link in Chrome, Edge or Safari.
+              This browser cannot turn your speech into text, so you cannot take the interview here. Open this link in Chrome, Edge or Safari.
             </Note>
           </div>
         ) : voiceReady ? (
@@ -335,7 +318,7 @@ export function Lobby({
         ) : null}
       </div>
 
-      {/* One primary, full width on a phone. The way back is at the top; the optional way around (typing) is quieter and underneath. */}
+      {/* One primary, full width on a phone. The way back is at the top. */}
       <div className="mt-6 flex flex-col gap-3">
         {mic === "unknown" ? (
           <Button
@@ -351,46 +334,28 @@ export function Lobby({
             Turn on camera and microphone
           </Button>
         ) : (
-          <Button ref={joinButton} type="button" variant="primary" className="w-full sm:w-auto sm:self-start" loading={joining} disabled={!voiceReady} describedBy={joinWhy ? "join-why" : undefined} onClick={() => join("voice")}>
+          <Button ref={joinButton} type="button" variant="primary" className="w-full sm:w-auto sm:self-start" loading={joining} disabled={!voiceReady} describedBy={joinWhy ? "join-why" : undefined} onClick={join}>
             {joining ? "Joining…" : "Join interview"}
           </Button>
         )}
         {joinWhy && <Help id="join-why">{joinWhy}</Help>}
-        {config.allowText && (
-          <Button type="button" variant="quiet" className="w-full sm:w-auto sm:self-start" disabled={joining} onClick={() => join("text")}>
-            Join in text-only mode
-          </Button>
-        )}
       </div>
 
-      {!config.allowText && (
-        <section aria-labelledby="cannot-speak" className="mt-8">
-          <h2 id="cannot-speak" className="text-callout">
-            If you cannot answer by speaking
-          </h2>
-          <p className="mt-2 text-ink-2">
-            You can ask to answer by typing instead.{" "}
-            {config.privacyContact ? (
-              <>
-                You can also contact {config.agencyName}: <RichText value={[{ strong: config.privacyContact }]} mailto />.
-              </>
-            ) : (
-              <>You can also contact the recruiter at {config.agencyName} who sent you this link.</>
-            )}
-          </p>
-          {asked ? (
-            <p ref={askedMsg} tabIndex={-1} role="status" className="mt-3 font-medium outline-none">
-              Request sent. The recruiter has been told. When they allow it, open this same link again. Your link has not been used.
-            </p>
+      <section aria-labelledby="cannot-speak" className="mt-8">
+        <h2 id="cannot-speak" className="text-callout">
+          If you cannot answer by speaking
+        </h2>
+        <p className="mt-2 text-ink-2">
+          Ask for a different way to take part before you join.{" "}
+          {config.privacyContact ? (
+            <>
+              Contact {config.agencyName}: <RichText value={[{ strong: config.privacyContact }]} mailto />.
+            </>
           ) : (
-            <div className="mt-3">
-              <Button type="button" onClick={askToType}>
-                Ask to answer by typing
-              </Button>
-            </div>
+            <>Contact the recruiter at {config.agencyName} who sent you this link.</>
           )}
-        </section>
-      )}
+        </p>
+      </section>
 
       <p className="text-caption mt-6 text-ink-3">{W.JOIN_ONCE}</p>
     </CandidateShell>

@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from "@playwright/test";
+import { say } from "./fake-speech";
 import {
   ANSWERS,
   AUTH_FILE,
@@ -13,11 +14,12 @@ import {
   ensureCompleted,
   ensureJob,
   expect,
-  joinText,
+  joinVoice,
   login,
   overflowsHorizontally,
   person,
   publishGuide,
+  rejoin,
   sendAnswer,
   test,
   waitForTurn,
@@ -30,7 +32,7 @@ test.use({ storageState: AUTH_FILE });
 type Turn = { seq: number; role: "interviewer" | "candidate"; text: string };
 const turnsOf = async (ctx: BrowserContext): Promise<Turn[]> => ((await (await ctx.request.get("/api/interview/state")).json()) as { turns: Turn[] }).turns;
 const alternates = (turns: Turn[]) => turns.every((t, i) => t.role === (i % 2 === 0 ? "interviewer" : "candidate"));
-const rawTurn = (ctx: BrowserContext, text: string) => ctx.request.post("/api/interview/turn", { data: { kind: "answer", text, source: "text" } });
+const rawTurn = (ctx: BrowserContext, text: string) => ctx.request.post("/api/interview/turn", { data: { kind: "answer", text, source: "voice" } });
 
 async function startedCandidate(page: Page, anon: () => Promise<BrowserContext>, info: Parameters<typeof person>[0], label: string) {
   const jobId = await ensureJob(page, info);
@@ -38,7 +40,7 @@ async function startedCandidate(page: Page, anon: () => Promise<BrowserContext>,
   const link = await createInvite(page, jobId, who);
   const ctx = await anon();
   const cand = await ctx.newPage();
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   await waitForTurn(cand);
   return { jobId, who, link, ctx, cand };
 }
@@ -53,16 +55,6 @@ test.describe("charter: double click and double submit", () => {
     expect([a.status(), b.status()].every((s) => s === 200 || s === 409), `statuses ${a.status()}/${b.status()}`).toBe(true);
     const turns = await turnsOf(ctx);
     expect(alternates(turns), JSON.stringify(turns.map((t) => `${t.seq}:${t.role}`))).toBe(true);
-  });
-
-  test("E1b double-clicking Send records the answer once", async ({ page, anon }, info) => {
-    const { ctx, cand } = await startedCandidate(page, anon, info, "dblsend");
-    await cand.locator("#answer").fill(ANSWERS[0]!);
-    await cand.getByRole("button", { name: "Send" }).dblclick();
-    await waitForTurn(cand);
-    const turns = await turnsOf(ctx);
-    expect(turns.filter((t) => t.role === "candidate")).toHaveLength(1);
-    expect(alternates(turns)).toBe(true);
   });
 
   test("E1c double-clicking Generate guide creates one job; double-clicking Create link creates one invite", async ({ page }, info) => {
@@ -98,7 +90,7 @@ test.describe("charter: navigation and tabs", () => {
     const ctx = await anon();
     const cand = await ctx.newPage();
     await cand.goto("/login"); // something to go back to
-    await joinText(cand, link);
+    await joinVoice(cand, link);
     await waitForTurn(cand);
     await sendAnswer(cand, ANSWERS[0]!);
     await waitForTurn(cand);
@@ -108,6 +100,7 @@ test.describe("charter: navigation and tabs", () => {
     await cand.goBack();
     await expect(cand).toHaveURL(/\/login$/);
     await cand.goForward();
+    await rejoin(cand);
     await waitForTurn(cand);
     expect((await captionOf(cand).innerText()).trim()).toBe(before);
     expect(await turnsOf(ctx)).toEqual(turnsBefore);
@@ -116,10 +109,11 @@ test.describe("charter: navigation and tabs", () => {
     expect(alternates(await turnsOf(ctx))).toBe(true);
   });
 
-  test("E3 an answer typed in a stale second tab is refused instead of being filed under a question it never saw", async ({ page, anon }, info) => {
+  test("E3 an answer given in a stale second tab is refused instead of being filed under a question it never saw", async ({ page, anon }, info) => {
     const { ctx, cand: tabA, link } = await startedCandidate(page, anon, info, "twotabs");
     const tabB = await ctx.newPage();
     await tabB.goto(link);
+    await rejoin(tabB);
     await waitForTurn(tabB);
     const staleQuestion = (await captionOf(tabB).innerText()).replace(/^Anna:\s*/, "").trim();
 
@@ -130,11 +124,10 @@ test.describe("charter: navigation and tabs", () => {
 
     // Tab B still shows the first question and the candidate answers it there.
     const turn = tabB.waitForResponse((r) => r.url().endsWith("/api/interview/turn") && r.request().method() === "POST");
-    await tabB.locator("#answer").fill("ANSWER TYPED IN THE STALE TAB");
-    await tabB.getByRole("button", { name: "Send", exact: true }).click();
+    await say(tabB, "ANSWER GIVEN IN THE STALE TAB");
     const res = await turn;
     const turns = await turnsOf(ctx);
-    const stale = turns.findIndex((t) => t.text.includes("ANSWER TYPED IN THE STALE TAB"));
+    const stale = turns.findIndex((t) => t.text.includes("ANSWER GIVEN IN THE STALE TAB"));
     info.annotations.push({ type: "evidence", description: `stale-tab POST status ${res.status()}; transcript roles ${turns.map((t) => t.role[0]).join("")}; stale answer at index ${stale}` });
     expect(
       res.status() === 200 && stale > 0 && turns[stale - 1]!.text.includes(newQuestion.slice(0, 40)),
@@ -166,17 +159,12 @@ test.describe("charter: awkward answers", () => {
   });
 
   test("E5 empty and whitespace-only answers are never recorded", async ({ page, anon }, info) => {
-    const { ctx, cand } = await startedCandidate(page, anon, info, "blank");
+    const { ctx } = await startedCandidate(page, anon, info, "blank");
     for (const text of ["", "   ", "\n\n\t ", "​"]) {
       const res = await rawTurn(ctx, text);
       // A zero-width space is not whitespace to String.trim, so only the first three must be refused.
       if (text !== "​") expect(res.status(), JSON.stringify(text)).toBe(400);
     }
-    const box = cand.locator("#answer");
-    await box.fill("   ");
-    await expect(cand.getByRole("button", { name: "Send" })).toBeDisabled();
-    await box.press("Enter");
-    await cand.waitForTimeout(500);
     const turns = await turnsOf(ctx);
     expect(turns.filter((t) => t.role === "candidate").length, "blank answers must not create candidate turns").toBe(turns.some((t) => t.text === "​") ? 1 : 0);
   });
@@ -187,7 +175,7 @@ test.describe("charter: awkward answers", () => {
     const link = await createInvite(page, jobId, who);
     const ctx = await anon();
     const cand = await ctx.newPage();
-    await joinText(cand, link);
+    await joinVoice(cand, link);
     await waitForTurn(cand);
     await expect(captionOf(cand)).toContainText("مريم");
     const answer = `مرحبا بكم، أنا مطور واجهات 👩🏽‍💻 — שלום עולם 🇸🇬 ${ANSWERS[0]}`;
@@ -319,7 +307,7 @@ test.describe("charter: reverting and regenerating", () => {
     await expect(newPage.getByRole("heading", { name: "Your interviewer is an AI" })).toBeVisible();
 
     // Once the candidate has started, no new link is offered.
-    await joinText(newPage, fresh);
+    await joinVoice(newPage, fresh);
     await page.goto(`/dashboard/jobs/${jobId}`);
     await expect(page.getByRole("listitem").filter({ hasText: who.email }).getByRole("button", { name: "New link" })).toHaveCount(0);
   });

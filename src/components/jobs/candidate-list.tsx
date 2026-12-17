@@ -1,8 +1,7 @@
-import { setAllowText } from "@/app/dashboard/actions";
 import { AdjustInvite } from "@/components/jobs/adjust-invite";
 import { RegenerateLink } from "@/components/review/regenerate-link";
 import { ReopenInterview } from "@/components/review/reopen-interview";
-import { Button, LinkButton } from "@/components/ui/button";
+import { LinkButton } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { ListRow } from "@/components/ui/list-row";
 import { StatusChip, type StatusKey } from "@/components/ui/status-chip";
@@ -31,7 +30,7 @@ function endNote(c: Candidate): string | null {
 /**
  * One candidate on a job: name and email, status chips, and visible actions named for the person.
  * Which actions exist depends on the state, as before: review or view, a new link for an unused or expired
- * link, typed answers and adjustments for an unused AI link, reopen for a lost connection. No AI band or
+ * link, extra time for an unused AI link, reopen for a lost connection. No AI band or
  * score is shown here; a reviewer reads those on the candidate page, under the job's review mode.
  */
 function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean; blind: boolean; primary: boolean }) {
@@ -45,7 +44,8 @@ function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean
   const when =
     status === "invited" ? `Link made, not opened yet. Expires ${formatDay(c.tokenExpiresAt)}` : status === "expired" ? `Expired ${formatDay(c.tokenExpiresAt)}` : status === "completed" ? formatDay(c.completedAt) : null;
   const statusKey: StatusKey = lost ? "connection_lost" : status;
-  const askedToType = !deleted && status === "invited" && c.kind !== "meeting" && Boolean(c.adjustmentRequestedAt) && !c.allowText;
+  // Asked before typed answers were retired. Nothing can grant it now, and the candidate may still be waiting, so the recruiter sees it and can get in touch.
+  const askedToType = !deleted && status === "invited" && c.kind !== "meeting" && Boolean(c.adjustmentRequestedAt);
 
   const label = (verb: string) => `${verb} ${c.name}`;
   return (
@@ -62,7 +62,7 @@ function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean
               Human-led on {MEETING_LABELS[c.meetingProvider]} · {c.consentDeclinedAt ? "declined transcript use" : c.consentAt ? "agreed to transcript use" : "not agreed yet"}
             </span>
           )}
-          {!deleted && status === "invited" && c.kind !== "meeting" && <AdjustInvite candidateId={c.id} name={c.name} timeFactor={c.timeFactor} allowText={c.allowText} />}
+          {!deleted && status === "invited" && c.kind !== "meeting" && <AdjustInvite candidateId={c.id} name={c.name} timeFactor={c.timeFactor} />}
         </>
       }
       meta={
@@ -104,14 +104,6 @@ function CandidateRow({ c, demo, blind, primary }: { c: Candidate; demo: boolean
             )}
             {lost && c.kind !== "meeting" && !decided && <ReopenInterview candidateId={c.id} />}
             {(status === "invited" || status === "expired") && <RegenerateLink candidateId={c.id} />}
-            {/* Once allowed, "Typed answers allowed" and Adjust above already say so and undo it: no second copy here. */}
-            {status === "invited" && c.kind !== "meeting" && !c.allowText && (
-              <form action={setAllowText.bind(null, c.id, !c.allowText)}>
-                <Button size="sm" variant="quiet" aria-label={`Allow typed answers for ${c.name}`}>
-                  Allow typed answers
-                </Button>
-              </form>
-            )}
           </>
         )
       }

@@ -3,11 +3,11 @@ import type { InviteResult } from "@/app/dashboard/actions";
 // The AI invite form is a list of people. Each row becomes one call to the existing create-invite action,
 // one after another, and a row that fails does not stop the others.
 
-export type InviteRow = { id: string; name: string; email: string; timeFactor: number; allowText: boolean; /** Date and time of the interview as a datetime-local value, in the recruiter's zone; empty when none was given. */ startsAt: string };
+export type InviteRow = { id: string; name: string; email: string; timeFactor: number; /** Date and time of the interview as a datetime-local value, in the recruiter's zone; empty when none was given. */ startsAt: string };
 export type Created = { row: InviteRow; result: Extract<InviteResult, { ok: true }> };
 export type Failed = { row: InviteRow; error: string };
 
-export const blankRow = (id: string): InviteRow => ({ id, name: "", email: "", timeFactor: 100, allowText: false, startsAt: "" });
+export const blankRow = (id: string): InviteRow => ({ id, name: "", email: "", timeFactor: 100, startsAt: "" });
 
 // Same bar as the server's schema: a name of two characters, and something that looks like an address.
 // The server stays the judge (z.email); this only decides whether the button is ready.
@@ -37,7 +37,7 @@ export function batchBlocker(rows: (Pick<InviteRow, "name" | "email"> & { starts
  * nothing about time is sent, so the result is exactly the link-only invite.
  */
 export function aiInviteInput(row: InviteRow, sendInvitation: boolean, timeZone: string) {
-  const base = { name: row.name.trim(), email: row.email.trim(), timeFactor: row.timeFactor, allowText: row.allowText, kind: "ai" as const };
+  const base = { name: row.name.trim(), email: row.email.trim(), timeFactor: row.timeFactor, kind: "ai" as const };
   if (!sendInvitation || !row.startsAt) return base;
   const when = new Date(row.startsAt);
   if (Number.isNaN(when.getTime())) return base;

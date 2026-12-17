@@ -6,6 +6,7 @@
 //   disk: files under data/recordings (Docker with a volume, and development). The browser uploads to our own route.
 // Paths are always of the form rec/<candidateId>/... and are built by this server, never taken from a client.
 
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -46,6 +47,20 @@ export function assertPath(p: string): string {
 export const pieceRawPath = (candidateId: string, pieceId: string, ext: string) => assertPath(`rec/${candidateId}/raw/${pieceId}.${ext}`);
 export const pieceFilePath = (candidateId: string, pieceId: string) => assertPath(`rec/${candidateId}/${pieceId}.m4s`);
 export const candidatePrefix = (candidateId: string) => assertPath(`rec/${candidateId}/`);
+
+/** Part of the whole file's name. Bump it when the way the file is made changes: every recording then gets a new one. */
+export const WHOLE_FORMAT = 1;
+
+/**
+ * The whole interview as one MP4 (lib/recording/whole.ts), named by the set of ready pieces it holds. A file under the
+ * current name is therefore complete and current: the store writes a file whole or not at all, so the name is the only
+ * record needed. A piece that becomes ready later gives a new name, and the old file is deleted.
+ */
+export function wholeFilePath(candidateId: string, readyPieceIds: string[]): string {
+  const digest = createHash("sha256").update(`v${WHOLE_FORMAT}:${[...readyPieceIds].sort().join(",")}`).digest("hex").slice(0, 16);
+  return assertPath(`rec/${candidateId}/interview-${digest}.mp4`);
+}
+export const isWholeFilePath = (p: string) => /^rec\/[A-Za-z0-9_-]+\/interview-[0-9a-f]{16}\.mp4$/.test(p);
 
 // ---------- disk ----------
 
@@ -121,10 +136,16 @@ class DiskStore implements RecordingStore {
   async write(p: string, file: string, _contentType: string, _ttlDays: number) {
     const target = diskFile(p);
     mkdirSync(path.dirname(target), { recursive: true });
-    // Write beside the target and rename, so a reader never sees half a file.
-    const tmp = `${target}.part`;
-    await pipeline(createReadStream(file), createWriteStream(tmp));
-    await rename(tmp, target);
+    // Write beside the target and rename, so a reader never sees half a file. Each writer has its own: two processes may
+    // store the same file at once (the whole-interview MP4).
+    const tmp = `${target}.${randomBytes(6).toString("hex")}.part`;
+    try {
+      await pipeline(createReadStream(file), createWriteStream(tmp));
+      await rename(tmp, target);
+    } catch (error) {
+      await unlink(tmp).catch(() => {});
+      throw error;
+    }
   }
 
   /** The browser's upload, streamed to disk with a hard size cap. */

@@ -23,11 +23,11 @@ vi.mock("@/lib/llm", () => {
 });
 
 import { openDb, type Db } from "@/lib/db";
-import { applications, candidates, jobs, turns, type Job } from "@/lib/db/schema";
+import { applications, candidates, jobs, reports, turns, type Job } from "@/lib/db/schema";
 import { allCompetencies, type Guide } from "@/lib/guide/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { runTurn } from "@/lib/interview/engine";
-import { allowedMinutes, touch } from "@/lib/interview/session";
+import { allowedMinutes, finalize, touch } from "@/lib/interview/session";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite } from "@/lib/invite";
 import { generateAndStoreReport } from "@/lib/report/generate";
@@ -68,14 +68,14 @@ async function session(plan: StageDef[] | null, stageIndex = 0, opts: { mode?: "
   n += 1;
   const appId = `app-${n}`;
   await db.insert(applications).values({ id: appId, jobId: "job1", mode: opts.mode ?? (plan && plan.length > 1 ? "gated" : "combined"), stages: plan, status: "active", createdAt: new Date() });
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${n}@example.com`, ttlDays: 7, allowText: true });
+  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${n}@example.com`, ttlDays: 7 });
   await db.update(candidates).set({ applicationId: appId, stageIndex, stageId: plan?.[stageIndex]?.id ?? null }).where(eq(candidates.id, candidate.id));
   // A later stage can only start once the earlier ones were proceeded.
   for (let i = 0; i < stageIndex; i++) {
     await db.insert(candidates).values({ id: `pre-${n}-${i}`, jobId: "job1", name: "Sam Lee", email: `sam${n}@example.com`, tokenHash: `pre-hash-${n}-${i}`, tokenExpiresAt: new Date(Date.now() + 86_400_000), createdAt: new Date(), applicationId: appId, stageIndex: i, stageId: plan?.[i]?.id ?? null, status: "completed", decision: "proceed" });
   }
   if (opts.started === false) return (await db.select().from(candidates).where(eq(candidates.id, candidate.id)))[0]!;
-  const started = await consumeInvite(db, token, { mode: "text", state: opts.state ?? initialState(), now: new Date(Date.now() - MIN) });
+  const started = await consumeInvite(db, token, { state: opts.state ?? initialState(), now: new Date(Date.now() - MIN) });
   if (!started.ok) throw new Error("could not start");
   return started.candidate;
 }
@@ -182,7 +182,7 @@ describe("a 2-stage job", () => {
     for (let i = 0; i < 40; i++) {
       row = await fresh(c.id);
       if (row.state?.done) break;
-      await drain(await runTurn(db, row, jobRow, { kind: "answer", text: "I led the migration, split the work in three parts, and we shipped it in six weeks with no incidents.", source: "text" }));
+      await drain(await runTurn(db, row, jobRow, { kind: "answer", text: "I led the migration, split the work in three parts, and we shipped it in six weeks with no incidents.", source: "voice" }));
     }
     row = await fresh(c.id);
     expect(row.state?.done).toBe(true);
@@ -205,7 +205,7 @@ describe("a 2-stage job", () => {
     await drain(await runTurn(db, c, jobRow, { kind: "continue" }));
     let row = await fresh(c.id);
     for (let i = 0; i < 60 && !row.state?.done; i++) {
-      await drain(await runTurn(db, row, jobRow, { kind: "answer", text: "We compared two options, picked the simpler one, and measured the result a month later.", source: "text" }));
+      await drain(await runTurn(db, row, jobRow, { kind: "answer", text: "We compared two options, picked the simpler one, and measured the result a month later.", source: "voice" }));
       row = await fresh(c.id);
     }
     const all = await db.select().from(turns).where(eq(turns.candidateId, c.id));
@@ -222,7 +222,7 @@ describe("a 2-stage job", () => {
       const last = sg.rounds[sg.rounds.length - 1]!;
       await db.insert(turns).values({ candidateId: c.id, seq: 1, role: "interviewer", roundId: last.id, text: "Last question?", tMs: 0 });
       await db.update(candidates).set({ startedAt: new Date(Date.now() - 60 * MIN) }).where(eq(candidates.id, c.id));
-      await drain(await runTurn(db, await fresh(c.id), jobRow, { kind: "answer", text: "That is my final answer, thank you for asking.", source: "text" }));
+      await drain(await runTurn(db, await fresh(c.id), jobRow, { kind: "answer", text: "That is my final answer, thank you for asking.", source: "voice" }));
       const all = await db.select().from(turns).where(eq(turns.candidateId, c.id));
       return all.filter((t) => t.role === "interviewer").map((t) => t.text).join("\n");
     };
@@ -254,6 +254,26 @@ describe("report, review and comparison read the stage's competencies", () => {
     const other = await stageSession(1);
     const r2 = await generateAndStoreReport(other.id, "system", db);
     expect(r2!.competencies.map((x) => x.competencyId).sort()).toEqual(compIds(guideForStage(guide, two[1]!)).sort());
+  });
+
+  it("every stage's session gets its own report when it finishes, and its reviewer sees that stage's AI assessment once they have scored it", async () => {
+    for (const idx of [0, 1, 2]) {
+      const c = await session(three, idx);
+      await finalize(db, c, "completed");
+      await vi.waitFor(async () => expect((await fresh(c.id)).reportStatus).toBe("ready"), { timeout: 5_000 });
+      const stageComps = compIds(guideForStage(guide, three[idx]!));
+      const [row] = await db.select().from(reports).where(eq(reports.candidateId, c.id));
+      expect(row!.report.competencies.map((x) => x.competencyId).sort(), `stage ${idx + 1}`).toEqual([...stageComps].sort());
+      const rater = { email: `stage-rater-${idx}@example.com` };
+      const before = (await getReviewView(db, c.id, rater))!;
+      expect(before.hasReport).toBe(true);
+      expect(before.aiVisible).toBe(false);
+      for (const competencyId of stageComps) await saveRating(db, { candidate: await fresh(c.id), competencyId, score: 3, rater, role: "first" });
+      const after = (await getReviewView(db, c.id, rater))!;
+      expect(after.aiVisible, `stage ${idx + 1}`).toBe(true);
+      expect(after.overall).toBeDefined();
+      expect(after.competencies.map((x) => x.id)).toEqual(stageComps);
+    }
   });
 
   it("requiredCompetencyIds, the review view and the 'unrated' list are the stage's", async () => {

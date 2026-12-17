@@ -51,8 +51,8 @@ export async function finalize(db: Db, candidate: Candidate, reason: EndReason, 
     jobId: candidate.jobId,
     detail: reason,
   });
-  // generateAndStoreReport records its own failures; the maintenance job retries them.
-  const run = () => generateAndStoreReport(candidate.id).catch((error) => logError("report.queue", error));
+  // Every stage's session gets its own report, on the same database. generateAndStoreReport records its own failures; the maintenance job retries them.
+  const run = () => generateAndStoreReport(candidate.id, "system", db).catch((error) => logError("report.queue", error));
   try {
     after(run); // after the response has been sent
   } catch {

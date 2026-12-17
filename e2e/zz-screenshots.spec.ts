@@ -1,5 +1,5 @@
 import path from "node:path";
-import { AUTH_FILE, createInvite, ensureCompleted, joinText, sendAnswer, test, waitForTurn } from "./support";
+import { AUTH_FILE, createInvite, ensureCompleted, joinVoice, sendAnswer, test, waitForTurn } from "./support";
 
 test.use({ storageState: AUTH_FILE });
 
@@ -26,11 +26,10 @@ test("screenshots of dashboard, lobby, meeting room and review", async ({ page, 
   const cand = await ctx.newPage();
   await cand.goto(link);
   await shot(cand, "04-lobby");
-  await joinText(cand, link);
+  await joinVoice(cand, link);
   await waitForTurn(cand);
   await sendAnswer(cand, "I have spent six years building React and TypeScript interfaces, most recently leading a design system used by 40 engineers.");
   await waitForTurn(cand);
-  await cand.locator("#answer").fill("Typing my next answer here.");
   await shot(cand, "06-meeting-room");
   await cand.getByRole("button", { name: "End", exact: true }).click();
   await shot(cand, "06-meeting-room-end-dialog");

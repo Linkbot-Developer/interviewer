@@ -234,11 +234,11 @@ function nextStageInsert(db: Db, l: Loaded, now: Date, actor: string, mine: SQL)
   const throwaway = hashToken(generateToken());
   const id = newId();
   return db.run(sql`
-    INSERT INTO candidates (id, job_id, name, email, token_hash, token_expires_at, status, kind, meeting_provider, time_factor, allow_text, created_at,
+    INSERT INTO candidates (id, job_id, name, email, token_hash, token_expires_at, status, kind, meeting_provider, time_factor, created_at,
                             application_id, stage_index, stage_id, open_at, close_at, unlocked_at, unlocked_by, purge_after)
     SELECT ${id}, c.job_id, c.name, c.email, ${throwaway},
            MAX(${expires}, COALESCE((SELECT x.close_at FROM candidates x WHERE x.application_id = c.application_id AND x.stage_index = ${idx} AND x.cancelled_at IS NOT NULL ORDER BY x.cancelled_at DESC LIMIT 1), 0) + ${TOKEN_GRACE_MS}),
-           'invited', ${def.kind}, ${def.kind === "meeting" ? (def.provider ?? null) : null}, c.time_factor, c.allow_text, ${t},
+           'invited', ${def.kind}, ${def.kind === "meeting" ? (def.provider ?? null) : null}, c.time_factor, ${t},
            c.application_id, ${idx}, ${def.id},
            (SELECT x.open_at FROM candidates x WHERE x.application_id = c.application_id AND x.stage_index = ${idx} AND x.cancelled_at IS NOT NULL ORDER BY x.cancelled_at DESC LIMIT 1),
            (SELECT x.close_at FROM candidates x WHERE x.application_id = c.application_id AND x.stage_index = ${idx} AND x.cancelled_at IS NOT NULL ORDER BY x.cancelled_at DESC LIMIT 1),

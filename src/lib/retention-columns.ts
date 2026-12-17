@@ -32,7 +32,7 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   sessionHash: { treatment: "cleared" },
   status: { treatment: "kept", reason: "The job's candidate list and funnel counts read it; it says how far the link got, not what the person said." },
   consentAt: { treatment: "cleared" },
-  mode: { treatment: "cleared" }, // "text" shows the candidate answered by typing, which can reveal an adjustment
+  mode: { treatment: "cleared" }, // "text" (old interviews only) shows the candidate answered by typing, which can reveal an adjustment
   startedAt: { treatment: "cleared" },
   lastSeenAt: { treatment: "cleared" },
   pausedMs: { treatment: "cleared" },
@@ -57,7 +57,7 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   reportRequestedAt: { treatment: "cleared" },
   reopenedCount: { treatment: "cleared" },
   timeFactor: { treatment: "cleared" }, // extra time is an adjustment
-  allowText: { treatment: "cleared" }, // typed answers are an adjustment
+  allowText: { treatment: "cleared" }, // retired typed-answers adjustment; old rows may still hold true
   adjustmentRequestedAt: { treatment: "cleared" },
   noticeVersion: { treatment: "cleared" },
   kind: { treatment: "kept", reason: "AI or meeting interview: the job's candidate list shows it, and it describes the invite, not the person." },
@@ -81,7 +81,7 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   unlockedAt: { treatment: "cleared" },
   linkIssuedAt: { treatment: "cleared" },
   unlockedBy: { treatment: "kept", reason: "Staff email that unlocked the stage: part of the decision record, like decisionBy." },
-  recording: { treatment: "cleared" }, // "audio_only" can reveal a camera-off adjustment
+  recording: { treatment: "cleared" }, // what the person agreed to at Join; cleared with the rest of the session
 };
 
 type ApplicationRow = typeof schema.applications.$inferSelect;

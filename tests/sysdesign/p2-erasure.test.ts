@@ -36,11 +36,14 @@ const auditFor = (id: string) => db.select().from(auditLog).where(eq(auditLog.ca
 
 /** A candidate with every personal and adjustment-revealing field filled in. */
 async function fullCandidate(name: string) {
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name, email: `${name.toLowerCase().replace(/\s/g, ".")}@example.com`, ttlDays: 7, now: t0, timeFactor: 150, allowText: true });
-  await consumeInvite(db, token, { mode: "text", state: initialState(), now: t0, noticeVersion: "2026-12-13" });
+  const { candidate, token } = await createInvite(db, { jobId: "job1", name, email: `${name.toLowerCase().replace(/\s/g, ".")}@example.com`, ttlDays: 7, now: t0, timeFactor: 150 });
+  await consumeInvite(db, token, { state: initialState(), now: t0, noticeVersion: "2026-12-13" });
   await db
     .update(candidates)
     .set({
+      // Retired typed answers: an interview from before then can still hold both.
+      allowText: true,
+      mode: "text",
       status: "completed",
       completedAt: t0,
       endedReason: "finished",
@@ -117,7 +120,7 @@ describe("complete deletion", () => {
   it("keeps the tombstone usable: the old link no longer resolves", async () => {
     const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Link Person", email: "link@example.com", ttlDays: 7, now: t0 });
     await deleteCandidateData(db, candidate.id, "recruiter", "deleted by recruiter", false);
-    expect(await consumeInvite(db, token, { mode: "voice", state: initialState(), now: t0 })).toMatchObject({ ok: false });
+    expect(await consumeInvite(db, token, { state: initialState(), now: t0 })).toMatchObject({ ok: false });
   });
 });
 

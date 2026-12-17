@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { MeetingRoom } from "@/components/candidate/room";
+import type { CandidateConfig, JoinResult } from "@/components/candidate/types";
 
 // Static checks on the room (the component needs a browser to run). They pin the four r1-f4 fixes so a later edit cannot undo them.
 const root = path.join(import.meta.dirname, "..", "..");
@@ -21,25 +25,79 @@ describe("a 409 on a voice answer (r1-f4 S1)", () => {
 });
 
 describe("a held answer whose receipt has run out (r1-f4 S2)", () => {
-  it("keeps the words in the answer box when typing is allowed, and never resends them as spoken", () => {
+  it("asks the candidate to say it again, and never resends the words as spoken", () => {
     const branch = /if \(receiptRefused && body\.kind === "answer"\) \{([\s\S]*?)\n    \}\n/.exec(room)?.[1] ?? "";
-    expect(branch).toContain("if (canType && body.text)");
-    expect(branch).toContain("setDraft(body.text)");
-    expect(branch).toContain("setTyping(true)");
+    expect(branch).toContain('setNotice("We could not use that answer. Please say it again.")');
+    expect(branch).toContain("return listen();");
     expect(branch).not.toMatch(/runTurn\(/);
     expect(branch).not.toMatch(/receipt:/);
   });
 });
 
-describe("sending and holding are announced once (r1-f4 S3)", () => {
-  it("has one status line for them, with the same text on every countdown tick", () => {
-    expect(room).not.toContain("sendAnnouncement");
-    expect(room).toContain('"Sending your answer. Press Keep talking to add more."');
-    expect(room).toContain('"Your answer is waiting. Press Send now when you finish."');
-    // The ticking number is hidden from screen readers.
-    // Wave 5: the row no longer repeats the sentence; it keeps the two buttons and a hidden "Sending in N s".
-    expect(room).toMatch(/sendIn !== null && <span[^>]*aria-hidden>\{`Sending in \$\{sendIn\} s`\}/);
-    expect(room).not.toContain("Auto-send is off. Press Send now when you finish.");
+// The candidate room is voice and video only: nothing lets a candidate type an answer.
+describe("the room is voice and video only", () => {
+  const config: CandidateConfig = {
+    token: "t".repeat(32),
+    agencyName: "Harbour & Finch Recruitment",
+    logo: null,
+    jobTitle: "Senior Frontend Engineer",
+    lengthMinutes: 30,
+    timeFactor: 100,
+    roundCount: 6,
+    language: "en-US",
+    languageLabel: "English",
+    firstName: "Priya",
+    retentionDays: 30,
+    privacyContact: null,
+    processors: [],
+    caps: { ai: true, serverTts: false, serverStt: false, avatar: "local" },
+    noticeVersion: "test-version",
+  };
+  const track = {} as MediaStreamTrack;
+  const stream = { getAudioTracks: () => [track], getVideoTracks: () => [track], getTracks: () => [track, track] } as unknown as MediaStream;
+  const render = (join: JoinResult | null) => renderToStaticMarkup(h(MeetingRoom, { config, join, brand: null, onEnded: () => {} }));
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, "").trim());
+
+  it("has no text field and no Send or Type instead button in the room", () => {
+    const html = render({ stream, audioContext: {} as AudioContext });
+    expect(html).not.toMatch(/<textarea|<input|<form|contenteditable/);
+    expect(buttons(html)).toEqual(["Mute", "Turn camera off", "Turn sound off", "End"]);
+    expect(html).not.toMatch(/Type your answer|Type instead|Use voice/);
+  });
+
+  it("keeps captions, so a candidate with the sound off still reads each question", () => {
+    expect(render({ stream, audioContext: {} as AudioContext })).toContain('aria-label="Live captions"');
+  });
+
+  it("offers only Rejoin after a reload, with no way to continue by typing", () => {
+    const html = render(null);
+    expect(buttons(html)).toEqual(["Rejoin interview"]);
+    expect(html).not.toMatch(/<textarea|<input|<form/);
+  });
+
+  it("never sends a typed answer", () => {
+    expect(room).not.toMatch(/source: "text"|"text"\s*\|\s*"voice"|"voice"\s*\|\s*"text"/);
+    expect(room).not.toContain("allowText");
+  });
+
+  it("stops at a fix-it alert, not a typing fallback, when recognition or the microphone fails", () => {
+    expect(room).toContain('onError: () => block("recognition")');
+    expect(room).toContain('else block("recognition");');
+    expect(room).toContain('const onMicEnded = () => block("microphone");');
+    // A rejoin without a microphone stays on the rejoin screen; the room never opens without one.
+    expect(room).not.toMatch(/setSession\(\{[^}]*stream: null/);
+  });
+});
+
+describe("a spoken answer is sent by the pause that ends it", () => {
+  it("offers nothing to confirm: no countdown, no hold, no Done answering, no opt-out", () => {
+    for (const gone of ["Keep talking", "Send now", "Done answering", "Sending in", "Send myself", "Your answer is waiting", "Sending your answer"]) expect(room, gone).not.toContain(gone);
+    expect(room).toMatch(/onFinal: \(text: string, durationMs: number, receipt\?: string\) => void runTurn\(\{ kind: "answer", text, durationMs, source: "voice", receipt \}\)/);
+  });
+  it("gives both speech engines the pause scaled by the candidate's extra time", () => {
+    expect(room).toContain("const pauseMs = endOfSpeechMs(config.timeFactor);");
+    expect(room).toContain("new ServerStt(stream, ctx, handlers, pauseMs)");
+    expect(room).toMatch(/new WebSpeechStt\(config\.language, handlers, \{[^}]*pauseMs \}\)/);
   });
 });
 
@@ -79,8 +137,6 @@ describe("the room, simplified (wave 5)", () => {
     expect(room).not.toContain("ui-btn-sm");
     expect(readFileSync(path.join(root, "src/components/candidate/notice-parts.tsx"), "utf8")).not.toMatch(/size="sm"/);
     expect(room).toMatch(/function RoomButton[\s\S]*className="ui-btn contrast-more:border-room-edge"/);
-    expect(room).toMatch(/Keep talking<\/button>/);
-    expect(/className="([^"]*)" onClick=\{keepTalking\}/.exec(room)?.[1]).toContain("contrast-more:border-room-edge");
   });
 
   it("keeps End at the right edge even when the controls wrap (r1 w5 S2)", () => {

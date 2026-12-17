@@ -213,7 +213,7 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 
 ### Highlighter
 - **Mark** (#fbe98b): the evidence wash. Used only behind the words the AI quoted as evidence, in the evidence quote and the matching words in the transcript turn. Never on a control, a status, a transcript search hit, a text selection or the evidence-jump flash. Ink on Mark is 13.7:1. Never set accent text on it.
-- The wash alone is far under 3:1 against the surface, so it is never the only cue (WCAG 1.4.1). Each scorecard carries one legend line: "Serif text is what the candidate said or typed, as the transcript has it. Yellow marks words the AI quoted as evidence." In forced-colors mode the wash becomes a 2px underline.
+- The wash alone is far under 3:1 against the surface, so it is never the only cue (WCAG 1.4.1). Each assessment carries one legend line: "Serif text is what the candidate said or typed, as the transcript has it. Yellow marks words the AI quoted as evidence." In forced-colors mode the wash becomes a 2px underline.
 - A transcript search hit is an ink underline on a tint. The evidence jump outlines the target turn in Ink for 1.4s and fades (tint, outline); under reduced motion the outline stays.
 
 ### Meaning (each pairs an icon and a word; text in the tone, a faint 8% tint behind a note)
@@ -275,6 +275,7 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 | Card grid (`.ui-tiles`) | columns of 20rem or more, as many as fit | job cards, summaries |
 | Two columns (`.ui-split`) | from 64rem: 3fr and 2fr | dashboard: queue and jobs |
 | Main and aside (`.ui-main-aside`, `.ui-sticky`) | from 80rem: main and a 20 to 24rem aside, the aside sticky under the 3.25rem app bar | review: transcript and rating and decision |
+| Main and media aside (add `.ui-main-aside-media`) | from 80rem: 6 parts main and 5 parts aside (at least 24rem), the aside sticky | review of a recorded interview: transcript and rating, then the recording beside them |
 | Candidate side (outside `.ui-app`) | centred 40rem column (`PageShell width="narrow"`) | login, lobby, closing, interview pages |
 
 Every page starts with `PageHeader` (title, optional "Back to X", at most one primary action at the right), with 2rem between regions.
@@ -347,10 +348,13 @@ Every interactive component has default, hover, focus, active, disabled, loading
 ### List and table rows
 - `ListRow`: one-line primary (body, 500), a secondary caption line, meta at the right, and a trailing chevron when the whole row navigates. 56px minimum; hover tint; press scale 0.99 (wide rows; 0.97 would shift too much). Row actions are visible buttons named for the person (`aria-label="Review Priya Raman"`): at most one primary plus one quiet. A secondary or destructive action lives one level deeper, in the row's disclosure (the Users page). Rows stack under 640 to 1000px depending on the table, by container query.
 
-### Score display (with and without a band or number, D6, D14 M1)
-- **Default: no AI number and no band.** A competency row is: name and weight (caption); evidence quotes; the AI's rationale in sans with an "AI draft" tag and a provenance caption; then the reviewer's own segmented 1 to 5 control. Showing the AI figure beside the reviewer's control would anchor the human score, so it is hidden by default. The component prop is `aiScore: "hidden" | "afterRating" | "always"`; `hidden` is the default, `afterRating` is a setting that reveals each competency's AI figure ("AI draft: 4 of 5", filled and empty squares, not colour) once the reviewer has scored that competency.
-- **Commit.** The score commits after 600 ms idle or when focus leaves the group (arrow keys through 1 to 5 do not save four times), with one announcement ("Saved hh:mm", `role=status`). A visible **Clear score** button unsets it.
-- **Summary block.** "AI-prepared summary" chip plus the sentence and a provenance caption. The band ("Mixed evidence") and the weighted number appear only when the setting reveals them, in Ink, never green or red.
+### Assessment (`AssessmentPanel`, D6, D14 M1)
+- **One panel per interview.** The review page has one "Assessment" sheet: the AI's overall view on top, then each competency once. It sits in the side column when the interview has no recording, and in the main column under the recording when it has one. Both widths work because the panel lays itself out by container query (`@lg` in the overview, `@xl` in a row), not by viewport.
+- **Overall view.** An "AI draft" tag and a provenance caption with the date it was prepared; the fit as a Title 3 line ("Strong fit", "Good fit", "Possible fit", "Weak fit", "Not enough evidence", from `BAND_LABELS`), its hint, the weighted score, and the share of the rubric weight behind it when that share is under 100%; the AI's summary in prose; Strengths and Concerns as two short lists, side by side when the panel is wide. It closes with one caption: the fit comes from the competency scores and the guide's weights, and you make the decision. Ink only, never green or red.
+- **Competency row** (`ScoreRow`). Name and weight (caption); then two columns when the panel is wide: on the left the AI's score ("AI draft", filled and empty squares, "4 of 5", or "Not enough evidence to score" in words), its rationale in sans, and the evidence quotes; on the right the reviewer's own segmented 1 to 5 control ("Your score"). The row gets `ai` only when the loader's view allows it.
+- **When the AI part shows** (`aiAccess` in `src/lib/review/visibility.ts`, the one rule for the review page, compare and exports). Assisted: from the start. Rate first: once this reviewer has scored every competency, because the AI's figure beside an empty control would anchor the human score. Until then the overall view is a closed state ("The AI's assessment opens when you have scored every competency", with squares for how many are scored) and the rows show quotes and controls only. A person who may still give the blind second rating sees neither, in either mode.
+- **States.** Being prepared: a clock icon and one line (`role=status`). Failed: a Problem note with the reason in words and **Try again**; the last good assessment stays below it. Demo scoring: an Attention note inside the panel. A blind second rater gets "Assessment, second rating", no AI view, no quotes and no Regenerate.
+- **Commit.** The score commits after 600 ms idle or when focus leaves the group (arrow keys through 1 to 5 do not save four times), with one announcement ("Saved hh:mm", `role=status`). A visible **Clear score** button unsets it, and a cleared score counts as not scored.
 - **Compare** works without any AI figure: each cell is the reviewer's own score (or a blank "Not scored yet") plus the count of quotes found word for word; decision chip; no ranking, no totals.
 
 ### Evidence quote and transcript (signature)
@@ -392,7 +396,7 @@ Every interactive component has default, hover, focus, active, disabled, loading
 - **Do** respect `prefers-reduced-motion` (opacity only, no transform animation), `prefers-reduced-transparency` and `prefers-contrast: more`.
 
 ### Don't:
-- **Don't** use the raw agency accent as text, a ring, a progress line or a border; use `--accent-ink` and `--accent-on-dark`. **Don't** put accent text on the highlighter wash. **Don't** override text selection, reuse the wash for search or flash, or show the AI figure next to the reviewer's control by default.
+- **Don't** use the raw agency accent as text, a ring, a progress line or a border; use `--accent-ink` and `--accent-on-dark`. **Don't** put accent text on the highlighter wash. **Don't** override text selection, reuse the wash for search or flash, or show a Rate first reviewer the AI's figure before they have scored every competency.
 - **Don't** put more than one primary button on a screen, or more than three chips on a row, or a banner on every page.
 - **Don't** use uppercase tracked labels, side stripes, gradient text, a drop shadow on a card, blur on anything but a sticky bar, or a letter-in-a-square logo.
 - **Don't** put a card inside a card or wrap every section in a box.
@@ -448,7 +452,7 @@ Layout accommodates these; nothing here is designed around missing data. Slots m
 6. **Processors list (delta 6).** The candidate notice and the meeting consent page must read the same entries. Version-bump order: the `NOTICE_VERSION` and `MEETING_NOTICE_VERSION` bumps land in the same build as the approved wording, so no candidate consents to a new version with old text.
 7. **Deletion text lists what is kept (delta 7).** The ConfirmAction consequence slot carries it ("Delete the transcript, scores, flags and personal details. The decision and audit entries stay. This cannot be undone.").
 8. **Stage control (R6), per-person account extras, structured notice (R8):** hidden.
-9. **Score or band optional (D6):** see the score component; the default is hidden.
+9. **Score or band optional (D6):** see "Assessment"; the job's review mode decides when the AI part shows.
 
 ## Contrast
 

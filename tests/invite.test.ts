@@ -11,7 +11,7 @@ import { candidateFromSession, consumeInvite, createInvite, findByToken, generat
 let db: Db;
 const DAY = 24 * 60 * 60 * 1000;
 const t0 = new Date("2026-01-10T09:00:00Z");
-const start = (now: Date) => ({ mode: "text" as const, state: initialState(), now });
+const start = (now: Date) => ({ state: initialState(), now });
 
 beforeAll(async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "interviewer-test-"));
@@ -20,7 +20,7 @@ beforeAll(async () => {
   await db.insert(jobs).values({ id: "job1", ...job, language: "en-US", status: "published", guide: templateGuide(job), createdAt: t0, updatedAt: t0 });
 });
 
-const invite = () => createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0, allowText: true });
+const invite = () => createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0 });
 
 describe("invite tokens", () => {
   it("are long, unique and stored only as a hash", async () => {

@@ -3,9 +3,27 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { NAV, isCurrentSection } from "@/components/shell/main-nav";
 import { SetupList, SetupNotes, buildSetupNotes, type SetupInput } from "@/components/shell/setup-notes";
+import { recordingReadiness } from "@/lib/recording/availability";
+
+/** Every reason the server gives for not recording, from a server with nothing set up. */
+function recordingGaps() {
+  const vars = ["RECORDING_APPROVED_AT", "RECORDING_STORE", "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "ELEVENLABS_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "SESSION_SECRET", "FFMPEG_SHIPPED", "FFMPEG_PATH"];
+  const before = vars.map((k) => [k, process.env[k]] as const);
+  for (const k of vars) delete process.env[k];
+  // R2 asked for but not configured (outside production the store would otherwise default to disk).
+  process.env.RECORDING_STORE = "r2";
+  process.env.FFMPEG_PATH = "/nonexistent/ffmpeg";
+  try {
+    const gaps = recordingReadiness().missing;
+    expect(gaps).toHaveLength(5);
+    return gaps;
+  } finally {
+    for (const [k, v] of before) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
+}
 
 // The conditions are the ones dashboard/layout.tsx used for its banners; only the words changed.
-const healthy: SetupInput = { interviewsOff: false, demo: false, appUrlMissing: false, privacyContactMissing: false, serverSpeechMissing: false, avatarDegraded: false };
+const healthy: SetupInput = { interviewsOff: false, demo: false, appUrlMissing: false, privacyContactMissing: false, serverSpeechMissing: false, avatarDegraded: false, recordingMissing: [] };
 const ids = (input: Partial<SetupInput>) => buildSetupNotes({ ...healthy, ...input }).map((n) => n.id);
 
 describe("buildSetupNotes", () => {
@@ -14,8 +32,8 @@ describe("buildSetupNotes", () => {
   });
 
   it("shows one note per condition, in the order the banners had", () => {
-    const all = ids({ interviewsOff: true, appUrlMissing: true, privacyContactMissing: true, serverSpeechMissing: true, avatarDegraded: true });
-    expect(all).toEqual(["interviews-off", "app-url", "privacy-contact", "speech", "avatar"]);
+    const all = ids({ interviewsOff: true, appUrlMissing: true, privacyContactMissing: true, serverSpeechMissing: true, avatarDegraded: true, recordingMissing: ["legal sign-off is not recorded"] });
+    expect(all).toEqual(["interviews-off", "recording", "app-url", "privacy-contact", "speech", "avatar"]);
   });
 
   it("demo mode and interviews-off exclude each other (they were an if / else if)", () => {
@@ -24,7 +42,9 @@ describe("buildSetupNotes", () => {
   });
 
   it("uses the approved wording and keeps environment-variable names out of it", () => {
-    const text = buildSetupNotes({ interviewsOff: true, demo: false, appUrlMissing: true, privacyContactMissing: true, serverSpeechMissing: true, avatarDegraded: true }).map((n) => n.text).join("\n");
+    const recordingMissing = recordingGaps().map((m) => m.reason);
+    const text = buildSetupNotes({ interviewsOff: true, demo: false, appUrlMissing: true, privacyContactMissing: true, serverSpeechMissing: true, avatarDegraded: true, recordingMissing }).map((n) => n.text).join("\n");
+    expect(text).toContain("AI interviews are not being recorded: legal sign-off is not recorded; no recording storage is connected");
     expect(text).toContain("Interviews are off because no AI model is connected. You cannot invite candidates yet. Ask your administrator to connect a model or turn on demo mode.");
     expect(text).toContain("Invite links cannot be made yet because the site address is not set. Ask your administrator.");
     expect(text).toContain("No contact for candidate data requests is set. Candidates see “contact the recruiter” instead.");
@@ -39,9 +59,10 @@ describe("buildSetupNotes", () => {
     expect(notes.find((n) => n.id === "privacy-contact")?.link).toEqual({ label: "Add it in Settings", href: "/dashboard/settings" });
   });
 
-  it("ranks interviews-off as a problem, setup gaps as attention, fallbacks as info", () => {
+  it("ranks interviews-off and unrecorded interviews as problems, setup gaps as attention, fallbacks as info", () => {
     const tier = (input: Partial<SetupInput>) => buildSetupNotes({ ...healthy, ...input })[0]?.tier;
     expect(tier({ interviewsOff: true })).toBe("problem");
+    expect(tier({ recordingMissing: ["ffmpeg is not available on the server"] })).toBe("problem");
     expect(tier({ demo: true })).toBe("attention");
     expect(tier({ privacyContactMissing: true })).toBe("attention");
     expect(tier({ serverSpeechMissing: true })).toBe("info");

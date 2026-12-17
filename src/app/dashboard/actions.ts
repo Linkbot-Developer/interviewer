@@ -122,7 +122,6 @@ async function baseUrl(): Promise<string | null> {
 const inviteInput = z.object({
   name: z.string().trim().min(2, "Enter the candidate's name").max(120),
   email: z.email("Enter a valid email").max(200),
-  allowText: z.boolean().default(false),
   timeFactor: z.coerce.number().refine((n) => (TIME_FACTORS as readonly number[]).includes(n), "Pick a time allowance from the list").default(100),
   kind: z.enum(["ai", "meeting"]).default("ai"),
   meetingProvider: z.enum(["lark", "microsoft", "google", "zoom"]).optional(),
@@ -147,7 +146,7 @@ const validZone = (tz: string | undefined) => {
   }
 };
 
-export async function createInviteAction(jobId: string, input: { name: string; email: string; timeFactor?: number; allowText?: boolean; kind?: "ai" | "meeting"; meetingProvider?: MeetingProvider; meetingRef?: string; startsAt?: string; timeZone?: string; sendInvitation?: boolean }): Promise<InviteResult> {
+export async function createInviteAction(jobId: string, input: { name: string; email: string; timeFactor?: number; kind?: "ai" | "meeting"; meetingProvider?: MeetingProvider; meetingRef?: string; startsAt?: string; timeZone?: string; sendInvitation?: boolean }): Promise<InviteResult> {
   const who = await requireRecruiter();
   const parsed = inviteInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the details." };
@@ -171,8 +170,8 @@ export async function createInviteAction(jobId: string, input: { name: string; e
     if (!(cfg?.transcriptProviders ?? []).includes(d.meetingProvider)) return { ok: false, error: `Transcript import for ${MEETING_LABELS[d.meetingProvider]} is switched off in Settings.` };
     meeting = { provider: d.meetingProvider, ref: d.meetingRef || null, at: startsAt };
   }
-  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, allowText: d.allowText, timeFactor: d.timeFactor, meeting, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
-  // Action code only: extra time and typed answers are adjustments and stay out of the audit text.
+  const { candidate, token, duplicateOf } = await createInvite(db, { jobId, name: d.name, email: d.email, timeFactor: d.timeFactor, meeting, ttlDays: inviteTtlDays(), retentionDays: cfg?.retentionDays ?? 30 });
+  // Action code only: extra time is an adjustment and stays out of the audit text.
   await audit(db, { actor: who.email, action: "invite_created", candidateId: candidate.id, jobId });
   const link = `${base}/i/${token}`;
   let calendar: { ok: boolean; message: string } | undefined;
@@ -481,21 +480,6 @@ export async function runPurge(): Promise<void> {
   const who = await requireRecruiter();
   await purgeExpired(await getDb(), who.email);
   revalidatePath("/dashboard", "layout");
-}
-
-/** Allows (or stops allowing) typed answers for a candidate who has not started yet. Their existing link keeps working. */
-export async function setAllowText(candidateId: string, allow: boolean) {
-  const who = await requireRecruiter();
-  if (typeof candidateId !== "string" || typeof allow !== "boolean") return;
-  const db = await getDb();
-  const [row] = await db
-    .update(candidates)
-    .set({ allowText: allow })
-    .where(and(eq(candidates.id, candidateId), isNull(candidates.deletedAt), eq(candidates.status, "invited"), eq(candidates.kind, "ai"), isNull(candidates.startedAt)))
-    .returning();
-  if (!row) return;
-  await audit(db, { actor: who.email, action: allow ? "typed_answers_allowed" : "typed_answers_disallowed", candidateId, jobId: row.jobId });
-  revalidatePath(`/dashboard/jobs/${row.jobId}`);
 }
 
 // ---------- meeting interviews: transcript import (switched off per platform by default) ----------

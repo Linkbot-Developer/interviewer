@@ -26,12 +26,12 @@ await callAction("saveGuide", [jobId, guide, true], { cookie });
 const hostile = [...XSS.map((x) => ({ name: x, answer: "I answered with " + x })), ...CSV.map((x) => ({ name: x, answer: "plain answer with enough words to be a real answer here" }))];
 const ids = [];
 for (const [i, h] of hostile.entries()) {
-  const inv = await callAction("createInviteAction", [jobId, { name: h.name, email: `h${i}@example.com`, allowText: true }], { cookie });
+  const inv = await callAction("createInviteAction", [jobId, { name: h.name, email: `h${i}@example.com` }], { cookie });
   const token = /\/i\/([A-Za-z0-9_-]{20,})/.exec(inv.text)?.[1];
   if (!token) { console.log("  (invite refused for", JSON.stringify(h.name), ")"); continue; }
   const S = await startInterview(token);
   await post("/api/interview/turn", S.cookie, { kind: "continue" });
-  await post("/api/interview/turn", S.cookie, { kind: "answer", text: h.answer, source: "text" });
+  await post("/api/interview/turn", S.cookie, { kind: "answer", text: h.answer, source: "voice" });
   await post("/api/interview/events", S.cookie, { type: ["paste", "typed_text", "shortcut", "copy", "tab_hidden", "window_blur", "extra_display", "camera_off"][i % 8], detail: XSS[i % XSS.length] }); // wave 7: all signal types
   await post("/api/interview/end", S.cookie, {});
   const id = S.cookie.split("=")[1].split(".")[0];
@@ -75,7 +75,7 @@ const storedNotes = (await c.execute({ sql: `select count(*) n from candidates w
 check("X3b", "precondition: the hostile reviewer notes were really stored (a note helper that silently saves nothing would make X4 and X6 vacuous for notes)", Number(storedNotes) === ids.length, `${storedNotes} of ${ids.length} candidates have a stored note containing markup`);
 check("X4", `hostile names, job title/description, answers, notes, agency name and event detail render escaped on ${pages.length} recruiter pages (${ids.length} candidates)`, rawHits.length === 0 && ids.length > 0, rawHits.slice(0, 4).join("; "));
 
-const link = (await callAction("createInviteAction", [jobId, { name: XSS[0], email: "x@example.com", allowText: true }], { cookie })).text;
+const link = (await callAction("createInviteAction", [jobId, { name: XSS[0], email: "x@example.com" }], { cookie })).text;
 const t = /\/i\/([A-Za-z0-9_-]{20,})/.exec(link)?.[1];
 const candPage = await raw(`/i/${t}`);
 check("X5", "candidate lobby renders the hostile first name, job title and agency name escaped", Boolean(t) && !candPage.text.includes("<svg/onload") && !candPage.text.includes("<img src=x onerror") && candPage.text.includes("&lt;svg/onload=alert(1)&gt;") && !/<title>[^<]*<svg/.test(candPage.text));

@@ -17,7 +17,7 @@ const rows = await idOf();
 const idA = rows.find((r) => r.session_hash && A.cookie.includes(r.id))?.id;
 const idB = rows.find((r) => r.session_hash && B.cookie.includes(r.id))?.id;
 await post("/api/interview/turn", A.cookie, { kind: "continue" });
-await post("/api/interview/turn", A.cookie, { kind: "answer", text: "ALICE-SECRET-ANSWER I led the payments migration.", source: "text" });
+await post("/api/interview/turn", A.cookie, { kind: "answer", text: "ALICE-SECRET-ANSWER I led the payments migration.", source: "voice" });
 await post("/api/interview/turn", B.cookie, { kind: "continue" });
 
 // ---- 2. candidate A reaching candidate B --------------------------------------
@@ -102,7 +102,7 @@ await post("/api/interview/turn", B.cookie, { kind: "continue" });
   }
   const n = (await f.db.execute({ sql: "select count(*) n from integrity_events where candidate_id=?", args: [cid] })).rows[0].n;
   check("R2", "integrity-event storage is capped at 600 per candidate even under concurrency", Number(n) <= 600, `${n} rows stored from 900 posts (18 bursts of 50 parallel; cap 600)`);
-  const bigText = await post("/api/interview/turn", C.cookie, { kind: "answer", text: "y".repeat(6001), source: "text" });
+  const bigText = await post("/api/interview/turn", C.cookie, { kind: "answer", text: "y".repeat(6001), source: "voice" });
   check("R3", "answers over 6000 characters are rejected", bigText.status === 400);
 }
 

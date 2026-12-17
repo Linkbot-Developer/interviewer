@@ -1,11 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { ariaSnap, axe, contrast, createInvite, focusAudit, LIVE_LOG_SCRIPT, login, readSeed, save, targets, ANSWER } from "./lib";
+import { ariaSnap, axe, contrast, createInvite, focusAudit, fresh, joinVoice, login, readSeed, save, sendAnswer, targets, ANSWER } from "./lib";
 
-// Fake camera and microphone so the device step and the voice room can be audited without hardware.
-test.use({
-  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
-  permissions: ["camera", "microphone"],
-});
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 const notes: Record<string, unknown> = {};
@@ -17,9 +12,7 @@ test("device step with working devices, then the voice-mode room controls", asyn
   const link = await createInvite(rp, seed.jobId, "Candidate Voice", `voice${Date.now()}@example.com`);
   await rc.close();
 
-  const ctx = await browser.newContext({ permissions: ["camera", "microphone"] });
-  await ctx.addInitScript({ content: LIVE_LOG_SCRIPT });
-  const page = await ctx.newPage();
+  const { context: ctx, page } = await fresh(browser);
   await page.goto(link);
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Continue to device check" }).click();
@@ -64,27 +57,19 @@ test("device step with working devices, then the voice-mode room controls", asyn
   await ctx.close();
 });
 
-test("live-region volume per reply with sound off (the default in text mode)", async ({ browser }) => {
+test("live-region volume per reply with sound off", async ({ browser }) => {
   const rc = await browser.newContext();
   const rp = await rc.newPage();
   await login(rp);
   const link = await createInvite(rp, seed.jobId, "Candidate Flood", `flood${Date.now()}@example.com`);
   await rc.close();
-  const ctx = await browser.newContext();
-  await ctx.addInitScript({ content: LIVE_LOG_SCRIPT });
-  const page = await ctx.newPage();
-  await page.goto(link);
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Continue to device check" }).click();
-  await page.getByRole("button", { name: "Join in text-only mode" }).click();
-  await page.locator("#answer").waitFor();
+  const { context: ctx, page } = await fresh(browser);
+  await joinVoice(page, link);
   await page.getByText(/^Your turn/).first().waitFor();
   const perReply: object[] = [];
   for (let i = 0; i < 3; i++) {
     await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
-    await page.locator("#answer").fill(ANSWER);
-    await page.locator("#answer").press("Enter");
-    await page.waitForTimeout(400);
+    await sendAnswer(page, ANSWER);
     await page.getByText(/^Your turn/).first().waitFor();
     await page.waitForTimeout(300);
     const log = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string; t: number }[] }).__live);

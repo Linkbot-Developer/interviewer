@@ -80,7 +80,7 @@ export default async function ComparePage({ params }: { params: Promise<{ id: st
                 Candidates are listed alphabetically, not ranked.{" "}
                 {assisted
                   ? "Each cell shows your score first, marked “You”, then the AI draft score from the transcript evidence."
-                  : "“You” is your own score, 1 to 5. The AI’s scores are not shown on this job; open a candidate to read the evidence quotes."}
+                  : "“You” is your own score, 1 to 5. The AI’s scores show here once you have scored every competency of a candidate; open a candidate to read the evidence quotes."}
               </p>
               <dl className="text-caption grid gap-x-6 gap-y-3 sm:grid-cols-2">
                 {columns.map((c) => (

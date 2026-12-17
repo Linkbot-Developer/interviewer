@@ -38,7 +38,7 @@ import { REPORT_CACHE_MS, buildAgreementReport, cachedAgreementReport, collectPa
 import { MIN_PAIRS, addMoments, computeAgreement, iccFromMoments, iccInterval, interviewsNeeded, momentsOf, planPeriods, type PairRow } from "@/lib/review/agreement";
 import { DRAWN_FOR_SECOND_RATING, recordAiView, saveRating } from "@/lib/review/ledger";
 import { SECOND_RATING_SHARE, secondRatingDraw } from "@/lib/review/second-rating";
-import { ASSISTED_MODE_ALLOWED, ASSISTED_UNAVAILABLE, REVIEW_PAGES_LIVE_AT, aiVisible, assessmentView, reviewGates } from "@/lib/review/visibility";
+import { REVIEW_PAGES_LIVE_AT, reviewGates } from "@/lib/review/visibility";
 import { getReviewView } from "@/lib/review/view";
 import type { StoredReport } from "@/lib/report/schema";
 
@@ -97,11 +97,9 @@ async function signInAs(email: string, userId: string | null) {
 const month = (m: number, day = 10) => new Date(Date.UTC(2026, m - 1, day, 12));
 const open = () => {
   reviewGates.liveAt = new Date(0);
-  reviewGates.assistedAllowed = true;
 };
 const shut = () => {
   reviewGates.liveAt = null;
-  reviewGates.assistedAllowed = false;
 };
 
 beforeAll(async () => {
@@ -143,9 +141,8 @@ const clearLedger = async () => {
 };
 
 describe("item 1: nothing counts until the review pages are live", () => {
-  it("ships with the review pages live (set 2026-12-14, after uiux f2/f3) and Assisted still not allowed", () => {
+  it("ships with the review pages live (set 2026-12-14, after uiux f2/f3)", () => {
     expect(REVIEW_PAGES_LIVE_AT).toBeInstanceOf(Date);
-    expect(ASSISTED_MODE_ALLOWED).toBe(false);
   });
 
   it("while unset, collectPairs returns no pairs, writeSnapshots writes nothing, and the CSV says why", async () => {
@@ -174,44 +171,19 @@ describe("item 1: nothing counts until the review pages are live", () => {
   });
 });
 
-describe("items 1 and 8: Assisted mode is gated by the build", () => {
-  it("setReviewMode(assisted) is refused while the live-at time is unset, with the stated message", async () => {
+describe("items 1 and 8: an administrator switches a job to Assisted and back", () => {
+  it("setReviewMode(assisted) succeeds with no error, whatever the agreement live-at time, and the job's reviewers see the AI's assessment", async () => {
     await signInAs(ENV_EMAIL, null);
-    reviewGates.liveAt = null;
-    reviewGates.assistedAllowed = true;
-    const r = await setReviewMode("jobR", "assisted");
-    expect(r).toEqual({ ok: false, error: "Assisted mode becomes available when the review pages record when AI numbers are shown." });
-    expect(ASSISTED_UNAVAILABLE).toBe(r.error);
-    expect((await db.select().from(jobs).where(eq(jobs.id, "jobR")))[0]!.reviewMode).toBe("rate_first");
-  });
-
-  it("is refused unless ASSISTED_MODE_ALLOWED is true, even when the pages are live", async () => {
-    await signInAs(ENV_EMAIL, null);
-    reviewGates.liveAt = new Date(0);
-    reviewGates.assistedAllowed = false;
-    expect((await setReviewMode("jobR", "assisted")).ok).toBe(false);
-    reviewGates.assistedAllowed = true;
-    expect((await setReviewMode("jobR", "assisted")).ok).toBe(true);
-    expect((await setReviewMode("jobR", "rate_first")).ok).toBe(true); // going back is never refused
-    reviewGates.liveAt = null;
-    reviewGates.assistedAllowed = false;
-    expect((await setReviewMode("jobR", "rate_first")).ok).toBe(true);
-  });
-
-  it("a job already set to assisted shows nothing while the gate is shut: view, loader, compare and export", async () => {
-    const c = await completed("jobS");
-    shut();
-    expect(aiVisible({ reviewMode: "assisted" })).toBe(false);
-    const view = await getReviewView(db, c.id, viewerA());
-    expect(view!.aiVisible).toBe(false);
-    expect(view!.band).toBeUndefined();
-    expect(JSON.stringify(view)).not.toContain("Gave a concrete example");
-    const [job] = await db.select().from(jobs).where(eq(jobs.id, "jobS"));
-    const cmp = await comparison(db, job!, viewerA());
-    expect(cmp.rows.every((r) => r.report === null && r.cells.every((x) => x.ai === null))).toBe(true);
-    expect(assessmentView(job!, c, report(), [], viewerA()).band).toBeUndefined();
-    open();
-    expect(aiVisible({ reviewMode: "assisted" })).toBe(true);
+    shut(); // the agreement cut-off has nothing to do with the review mode
+    const c = await completed("jobR");
+    expect((await getReviewView(db, c.id, viewerA()))!.aiVisible).toBe(false);
+    expect(await setReviewMode("jobR", "assisted")).toEqual({ ok: true });
+    expect((await db.select().from(jobs).where(eq(jobs.id, "jobR")))[0]!.reviewMode).toBe("assisted");
+    const assisted = (await getReviewView(db, c.id, viewerA()))!;
+    expect(assisted.aiVisible).toBe(true);
+    expect(assisted.overall?.band).toBe("solid");
+    expect(await setReviewMode("jobR", "rate_first")).toEqual({ ok: true });
+    expect((await getReviewView(db, c.id, viewerA()))!.aiVisible).toBe(false);
   });
 });
 

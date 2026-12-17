@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ReceiptRejected, TurnConflict, runTurn, TypedAnswerRefused } from "@/lib/interview/engine";
+import { ReceiptRejected, TurnConflict, runTurn } from "@/lib/interview/engine";
 import { getCandidateSession } from "@/lib/interview/session";
 import { readJson } from "@/lib/http";
 import { logError } from "@/lib/log";
@@ -9,7 +9,8 @@ const body = z.discriminatedUnion("kind", [
     kind: z.literal("answer"),
     text: z.string().trim().min(1).max(6000),
     durationMs: z.number().int().min(0).max(30 * 60 * 1000).optional(),
-    source: z.enum(["voice", "text"]),
+    /** Interviews are spoken: a typed answer ("text") is refused here, whatever the candidate's invite says. */
+    source: z.literal("voice"),
     /** From /api/stt. Without a valid one, a "voice" answer is stored as "device". */
     receipt: z.string().max(1024).optional(),
     replyTo: z.number().int().min(1).max(100_000).optional(),
@@ -35,7 +36,6 @@ export async function POST(request: Request) {
     // "ask the server where the interview stands", and the message does not say which check failed.
     if (error instanceof ReceiptRejected) return Response.json({ error: error.message }, { status: 409 });
     if (error instanceof TurnConflict) return Response.json({ error: error.message }, { status: 409 });
-    if (error instanceof TypedAnswerRefused) return Response.json({ error: error.message }, { status: 403 });
     logError("turn", error);
     return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }

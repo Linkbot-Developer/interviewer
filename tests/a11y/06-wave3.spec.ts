@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import fs from "node:fs";
-import { activeDescription, ART, axe, createInvite, LIVE_LOG_SCRIPT, login, readSeed, save } from "./lib";
+import { activeDescription, ART, axe, createInvite, fresh, joinVoice, login, readSeed, save } from "./lib";
 
 // Wave 3 probes for the behaviours that changed after wave 2. Only meaningful against the wave-3 build.
 test.skip(!["a11y-wave3", "a11y-wave4", "a11y-wave5", "a11y-wave7"].includes(process.env.A11Y_OUT ?? ""), "wave-3/4 probes: run with A11Y_OUT=a11y-wave3|4|5");
@@ -14,25 +14,11 @@ test.afterAll(() => {
   save("note-wave3.json", { ...old, ...trail });
 });
 
-async function fresh(browser: Browser, viewport = { width: 1280, height: 800 }) {
-  const context = await browser.newContext({ viewport });
-  await context.addInitScript({ content: LIVE_LOG_SCRIPT });
-  return { context, page: await context.newPage() };
-}
-
 async function login0(browser: Browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await login(page);
   return { context, page };
-}
-
-async function join(page: Page, link: string) {
-  await page.goto(link);
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Continue to device check" }).click();
-  await page.getByRole("button", { name: "Join in text-only mode" }).click();
-  await page.locator("#answer").waitFor();
 }
 
 test("login: failed sign-in leaves focus and association in place (F24)", async ({ browser }) => {
@@ -57,31 +43,24 @@ test("login: failed sign-in leaves focus and association in place (F24)", async 
 test("invite form: time allowance select, then an interview at 150% (F11)", async ({ browser }) => {
   const { context, page } = await login0(browser);
   await page.goto(`/dashboard/jobs/${seed.jobId}`);
-  // Extra time and typed answers sit in the person's "Adjustments" disclosure (closed by default): open it first.
+  // Extra time sits in the person's "Adjustments" disclosure (closed by default): open it first.
   await page.locator("summary").filter({ hasText: /^Adjustments for / }).first().click();
   const sel = page.getByLabel("Extra time");
-  // The hints are now `<row>-time-help` / `<row>-text-help`, wired by aria-describedby. Assert that wiring, not a fixed id.
-  const hintOf = async (control: ReturnType<Page["locator"]>, kind: "time" | "text") => {
-    const ids = ((await control.getAttribute("aria-describedby")) ?? "").split(/\s+/);
-    const id = ids.find((x) => x.endsWith(`-${kind}-help`));
-    expect(id, `the ${kind} control is described by a "-${kind}-help" element`).toBeTruthy();
-    const text = (await page.locator(`[id="${id}"]`).textContent()) ?? "";
-    expect(text.trim().length, `the ${kind} hint has text`).toBeGreaterThan(0);
-    return { describedBy: ids.join(" "), hint: text };
-  };
+  // The hint is now `<row>-time-help`, wired by aria-describedby. Assert that wiring, not a fixed id.
+  const ids = ((await sel.getAttribute("aria-describedby")) ?? "").split(/\s+/);
+  const hintId = ids.find((x) => x.endsWith("-time-help"));
+  expect(hintId, 'the time control is described by a "-time-help" element').toBeTruthy();
+  const hint = (await page.locator(`[id="${hintId}"]`).textContent()) ?? "";
+  expect(hint.trim().length, "the time hint has text").toBeGreaterThan(0);
   trail.allowance = {
     options: await sel.locator("option").allTextContents(),
-    ...(await hintOf(sel, "time")),
+    describedBy: ids.join(" "),
+    hint,
   };
   await axe(page, "job-invite-form-allowance");
   await page.getByLabel("Candidate name").fill("Extra Time Candidate");
   await page.getByLabel("Email", { exact: true }).fill("extra@example.com");
   await sel.selectOption("150");
-  const allow = page.getByRole("checkbox", { name: "Allow typed answers" }); // by role: row buttons also say "Allow typed answers"; wave 5 builds only
-  if (await allow.count()) {
-    trail.allowTextCheckbox = { checkedByDefault: await allow.isChecked(), ...(await hintOf(allow, "text")) };
-    await allow.check();
-  }
   await page.getByRole("button", { name: "Create link" }).click();
   await page.getByLabel(/^Interview link for /).first().waitFor();
   (trail.allowance as Record<string, unknown>).focusAfterCreate = await activeDescription(page);
@@ -91,7 +70,7 @@ test("invite form: time allowance select, then an interview at 150% (F11)", asyn
   // Candidate side, with a controllable clock so the near-end notice can be reached.
   const c = await fresh(browser);
   await c.page.clock.install({ time: Date.now() });
-  await join(c.page, link);
+  await joinVoice(c.page, link);
   await c.page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
   const headerText = ((await c.page.locator("header").first().textContent()) ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   const notice = c.page.getByText(/About 2 minutes/);
@@ -125,7 +104,7 @@ test("long-silence threshold stretches with the allowance (F11, real time)", asy
   c.page.on("request", (r) => {
     if (r.url().includes("/api/interview/events") && r.method() === "POST") posts.push({ atSec: Math.round((Date.now() - t0) / 1000), body: r.postData() });
   });
-  await join(c.page, link);
+  await joinVoice(c.page, link);
   await c.page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
   t0 = Date.now();
   await c.page.waitForTimeout(55_000); // standard threshold is 45 s; at 150% it should be 67.5 s
@@ -136,15 +115,14 @@ test("long-silence threshold stretches with the allowance (F11, real time)", asy
   await c.context.close();
 });
 
-test("reconnect: focus returns to the answer box, notice and inert state (F18)", async ({ browser }) => {
+test("reconnect: where focus returns, notice and inert state (F18)", async ({ browser }) => {
   const { context: rc, page: rp } = await login0(browser);
   const link = await createInvite(rp, seed.jobId, "Reconnect Candidate W3", "reconnect3@example.com");
   await rc.close();
   const { context, page } = await fresh(browser);
-  await join(page, link);
+  await joinVoice(page, link);
   await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
-  await page.locator("#answer").fill("half typed answer");
-  await page.locator("#answer").focus();
+  await page.getByRole("button", { name: "Mute" }).focus();
   await context.setOffline(true);
   await page.getByText("Reconnecting…").waitFor({ timeout: 15_000 });
   const during = await page.evaluate(() => {
@@ -169,7 +147,6 @@ test("reconnect: focus returns to the answer box, notice and inert state (F18)",
     during,
     tabbedWhileOffline: tabbed,
     focusAfterReconnect: await activeDescription(page),
-    draftKept: await page.locator("#answer").inputValue(),
     liveLog,
     reconnectedEls,
     inertAfter: await page.evaluate(() => [...document.querySelectorAll("header,main,footer")].map((e) => `${e.tagName}:${(e as HTMLElement).inert}`)),
@@ -177,27 +154,27 @@ test("reconnect: focus returns to the answer box, notice and inert state (F18)",
   await context.close();
 });
 
-test("short viewports: part line and progress hide at 420 px or less; answer box stays reachable (F25)", async ({ browser }) => {
+test("short viewports: part line and progress hide at 420 px or less; room controls stay reachable (F25)", async ({ browser }) => {
   const { context: rc, page: rp } = await login0(browser);
   const link = await createInvite(rp, seed.jobId, "Short Viewport W3", "short3@example.com");
   await rc.close();
   const { context, page } = await fresh(browser);
-  await join(page, link);
+  await joinVoice(page, link);
   await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
   const rows: Record<string, unknown> = {};
   for (const [w, h] of [[320, 256], [320, 420], [360, 420], [640, 400], [640, 600]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(300);
     rows[`${w}x${h}`] = await page.evaluate(() => {
-      const ta = document.querySelector("#answer")!.getBoundingClientRect();
+      const controls = document.querySelector("footer")!.getBoundingClientRect();
       const ol = document.querySelector("ol[aria-label^='Part']") as HTMLElement | null;
       return {
         progressVisible: !!ol && ol.getBoundingClientRect().height > 0 && getComputedStyle(ol).display !== "none",
         headerH: Math.round(document.querySelector("header")!.getBoundingClientRect().height),
-        answerTop: Math.round(ta.top),
-        answerBottom: Math.round(ta.bottom),
+        controlsTop: Math.round(controls.top),
+        controlsBottom: Math.round(controls.bottom),
         viewportH: innerHeight,
-        answerFullyVisibleNoScroll: ta.top >= 0 && ta.bottom <= innerHeight,
+        controlsFullyVisibleNoScroll: controls.top >= 0 && controls.bottom <= innerHeight,
         hScroll: document.documentElement.scrollWidth > innerWidth,
       };
     });
@@ -234,9 +211,8 @@ test("compare disclosure and review labels (F21)", async ({ browser }) => {
   await context.close();
 });
 
-test("typing with a real keyboard is not interrupted by the focusing refs (room h1, guide-editor error box)", async ({ browser }) => {
+test("typing with a real keyboard is not interrupted by the guide editor's error box", async ({ browser }) => {
   const { context: rc, page: rp } = await login0(browser);
-  const link = await createInvite(rp, seed.jobId, "Typing Candidate W3", "typing3@example.com");
   // Guide editor with the error box showing: type into a field and see where focus goes.
   await rp.goto(`/dashboard/jobs/${seed.draftJobId}`);
   await rp.getByRole("button", { name: /Publish guide/ }).click();
@@ -246,71 +222,6 @@ test("typing with a real keyboard is not interrupted by the focusing refs (room 
   await rp.keyboard.type("ABCDEF", { delay: 60 });
   trail.typingGuideEditorWithErrorBox = { typed: "ABCDEF", fieldValueEndsWith: (await title.inputValue()).slice(-8), focusAfter: await activeDescription(rp) };
   await rc.close();
-
-  const { context, page } = await fresh(browser);
-  await join(page, link);
-  await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
-  const answer = page.locator("#answer");
-  await answer.click();
-  await page.keyboard.type("Hello there friend", { delay: 60 });
-  trail.typingInRoom = { typed: "Hello there friend", valueInBox: await answer.inputValue(), focusAfter: await activeDescription(page) };
-  await context.close();
-});
-
-test("room typing, key by key: where do focus and the value go after each key", async ({ browser }) => {
-  const { context: rc, page: rp } = await login0(browser);
-  const link = await createInvite(rp, seed.jobId, "Typing Candidate W3b", "typing3b@example.com");
-  await rc.close();
-  const { context, page } = await fresh(browser);
-  await join(page, link);
-  await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
-  await page.waitForTimeout(2000);
-  await page.locator("#answer").click();
-  const steps: { key: string; value: string; focus: string }[] = [];
-  for (const key of "Hello") {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(150);
-    steps.push({ key, value: await page.locator("#answer").inputValue(), focus: await activeDescription(page) });
-  }
-  // Does clicking the box again help, and does a Tab from the h1 reach the box?
-  await page.locator("#answer").click();
-  await page.keyboard.press("x");
-  await page.waitForTimeout(150);
-  steps.push({ key: "x (after re-click)", value: await page.locator("#answer").inputValue(), focus: await activeDescription(page) });
-  trail.typingRoomKeyByKey = steps;
-  await context.close();
-});
-
-test("real-keyboard interview: type each answer key by key and send with Enter, three turns", async ({ browser }) => {
-  test.setTimeout(180_000);
-  const { context: rc, page: rp } = await login0(browser);
-  const link = await createInvite(rp, seed.jobId, "Keyboard Interview W4", "kbd4@example.com");
-  await rc.close();
-  const { context, page } = await fresh(browser);
-  await page.goto(link);
-  await page.getByRole("checkbox").focus();
-  await page.keyboard.press("Space");
-  await page.getByRole("button", { name: "Continue to device check" }).focus();
-  await page.keyboard.press("Enter");
-  await page.getByRole("heading", { name: /Check your camera/ }).waitFor();
-  const lobbyFocus = await activeDescription(page);
-  await page.getByRole("button", { name: "Join in text-only mode" }).focus();
-  await page.keyboard.press("Enter");
-  await page.locator("#answer").waitFor();
-  const turns: Record<string, unknown>[] = [];
-  const text = "I led the migration in stages and measured the results.";
-  for (let i = 0; i < 3; i++) {
-    await page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
-    await page.locator("#answer").click();
-    await page.keyboard.type(text, { delay: 8 });
-    const typed = await page.locator("#answer").inputValue();
-    const focusWhileTyping = await activeDescription(page);
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => (document.querySelector("#answer") as HTMLTextAreaElement | null)?.value === "", null, { timeout: 15_000 });
-    turns.push({ turn: i + 1, typedAll: typed === text, typedLength: typed.length, focusWhileTyping, sentAndCleared: true });
-  }
-  trail.keyboardInterview = { lobbyFocus, turns };
-  await context.close();
 });
 
 test("typing key by key in every text field: login, invite form, new job, settings, review note, guide editor", async ({ browser }) => {

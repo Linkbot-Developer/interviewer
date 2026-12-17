@@ -40,8 +40,8 @@ beforeAll(async () => {
   db = await openDb(":memory:");
   (globalThis as unknown as { __interviewerDb?: Promise<Db> }).__interviewerDb = Promise.resolve(db);
   await db.insert(jobs).values({ id: "job1", ...jobIn, language: "en-US", status: "published", guide: templateGuide(jobIn), createdAt: t0, updatedAt: t0 });
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0, allowText: true });
-  const started = await consumeInvite(db, token, { mode: "voice", state: initialState(), now: t0 });
+  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: "sam@example.com", ttlDays: 7, now: t0 });
+  const started = await consumeInvite(db, token, { state: initialState(), now: t0 });
   if (!started.ok) throw new Error("could not start");
   candidateId = candidate.id;
   cookieJar.value = sessionCookieValue(candidate.id, started.sessionKey);

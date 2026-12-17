@@ -1,10 +1,12 @@
 // One-off diagnostics used while auditing (not part of the suite). Run: node tests/a11y/probe.mjs
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
+import { fakeSpeechRecognition } from "../../e2e/fake-speech.ts";
 
 const seed = JSON.parse(fs.readFileSync(`.mission/prod-ready/artifacts/${process.env.A11Y_OUT ?? "a11y"}/seed.json`, "utf8"));
 const base = "http://localhost:3313";
-const browser = await chromium.launch({ channel: "chrome" });
+// The candidate room is voice only: fake camera and microphone here, fake speech recognition on the candidate context below.
+const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 const page = await ctx.newPage();
 await page.goto(`${base}/login`);
@@ -48,13 +50,14 @@ await page.getByLabel("Candidate name").fill("Candidate Probe");
 await page.getByLabel("Email", { exact: true }).fill("probe@example.com");
 await page.getByRole("button", { name: "Create link" }).click();
 const probeLink = await page.getByLabel(/^Interview link for /).first().inputValue();
-const c2 = await browser.newContext({ viewport: { width: 320, height: 256 } });
+const c2 = await browser.newContext({ viewport: { width: 320, height: 256 }, permissions: ["camera", "microphone"] });
+await c2.addInitScript(fakeSpeechRecognition);
 const rp = await c2.newPage();
 await rp.goto(probeLink);
 await rp.getByRole("checkbox").check();
 await rp.getByRole("button", { name: "Continue to device check" }).click();
-await rp.getByRole("button", { name: "Join in text-only mode" }).click();
-await rp.locator("#answer").waitFor();
+await rp.getByRole("button", { name: "Turn on camera and microphone" }).click();
+await rp.getByRole("button", { name: "Join interview" }).click();
 await rp.getByText(/^Your turn/).first().waitFor();
 const stops = [];
 for (let i = 0; i < 8; i++) {

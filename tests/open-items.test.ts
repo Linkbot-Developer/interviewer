@@ -62,36 +62,38 @@ describe("known-device marker", () => {
 });
 
 import { createInvite, consumeInvite } from "@/lib/invite";
-import { runTurn, TypedAnswerRefused } from "@/lib/interview/engine";
 import { openDb } from "@/lib/db";
-import { jobs } from "@/lib/db/schema";
+import { candidates, jobs } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 
 describe("voice-only interviews", () => {
-  async function setup(allowText: boolean) {
+  async function setup() {
     const db = await openDb(":memory:");
     await db.insert(jobs).values({ id: "j1", title: "Role", description: "A role description that is long enough.", seniority: "mid", lengthMinutes: 30, language: "en-US", guide, status: "published", createdAt: new Date(), updatedAt: new Date() } as typeof jobs.$inferInsert);
-    const { candidate, token } = await createInvite(db, { jobId: "j1", name: "Test Person", email: "t@example.com", ttlDays: 7, allowText });
-    const [job] = await db.select().from(jobs).where(eq(jobs.id, "j1"));
-    return { db, candidate, token, job: job! };
+    const { candidate, token } = await createInvite(db, { jobId: "j1", name: "Test Person", email: "t@example.com", ttlDays: 7 });
+    return { db, candidate, token };
   }
 
-  it("refuses to start in text mode unless the recruiter allowed typing, and leaves the link usable", async () => {
-    const { db, token } = await setup(false);
-    expect(await consumeInvite(db, token, { mode: "text", state: initialState() })).toEqual({ ok: false, reason: "voice_only" });
-    expect((await consumeInvite(db, token, { mode: "voice", state: initialState() })).ok).toBe(true);
+  it("never makes an invite that allows typing", async () => {
+    const { candidate } = await setup();
+    expect(candidate.allowText).toBe(false);
   });
 
-  it("starts in text mode when typing was allowed", async () => {
-    const { db, token } = await setup(true);
-    expect((await consumeInvite(db, token, { mode: "text", state: initialState() })).ok).toBe(true);
-  });
-
-  it("refuses a typed answer from a voice-only candidate", async () => {
-    const { db, token, job } = await setup(false);
-    const started = await consumeInvite(db, token, { mode: "voice", state: initialState() });
+  it("starts by voice, even for an invite that allowed typing before typed answers were retired", async () => {
+    const { db, candidate, token } = await setup();
+    await db.update(candidates).set({ allowText: true }).where(eq(candidates.id, candidate.id));
+    const started = await consumeInvite(db, token, { state: initialState() });
     if (!started.ok) throw new Error("did not start");
-    await expect(runTurn(db, started.candidate, job, { kind: "answer", text: "typed text", source: "text" })).rejects.toBeInstanceOf(TypedAnswerRefused);
+    expect(started.candidate.mode).toBe("voice");
+  });
+
+  it("resumes a reopened interview that was taken by typing in voice mode", async () => {
+    const { db, candidate, token } = await setup();
+    // An interview started by typing before typed answers were retired, then interrupted and reopened with a fresh link.
+    await db.update(candidates).set({ allowText: true, mode: "text", startedAt: new Date(Date.now() - 60_000), state: initialState() }).where(eq(candidates.id, candidate.id));
+    const resumed = await consumeInvite(db, token, { state: initialState() });
+    if (!resumed.ok) throw new Error("did not resume");
+    expect(resumed.candidate.mode).toBe("voice");
   });
 });
 

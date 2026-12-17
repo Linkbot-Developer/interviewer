@@ -45,7 +45,10 @@ export const jobs = sqliteTable("jobs", {
   stageMode: text("stage_mode", { enum: STAGE_MODES }).notNull().default("combined"),
   /** The stage plan. Null: one implicit stage holding every round. */
   stages: text("stages", { mode: "json" }).$type<StageDef[]>(),
-  /** Record the AI interview (camera, the candidate's voice and the interviewer's voice). Off unless an administrator turns it on. */
+  /**
+   * Retired: the per-job recording switch. Every AI interview is now recorded whenever the server is ready
+   * (src/lib/recording/availability.ts), and no code reads or writes this. Kept so no migration is needed; old rows may hold true.
+   */
   recordSession: integer("record_session", { mode: "boolean" }).notNull().default(false),
 });
 
@@ -85,6 +88,7 @@ export const candidates = sqliteTable(
     sessionHash: text("session_hash"),
     status: text("status", { enum: ["invited", "started", "completed"] }).notNull().default("invited"),
     consentAt: ts("consent_at"),
+    /** Always "voice" now. "text" is only on interviews taken by typing before typed answers were retired. */
     mode: text("mode", { enum: ["voice", "text"] }),
     startedAt: ts("started_at"),
     lastSeenAt: ts("last_seen_at"),
@@ -113,9 +117,9 @@ export const candidates = sqliteTable(
     reopenedCount: integer("reopened_count").notNull().default(0),
     /** Time allowance as a percentage of the planned length (100 = standard, 150 = 50% extra time). */
     timeFactor: integer("time_factor").notNull().default(100),
-    /** Interviews are voice only. A recruiter can allow typed answers for one candidate as an adjustment. */
+    /** Retired: typed answers were an adjustment a recruiter could allow. Interviews are voice and video only, and no code reads or writes it. Kept so no migration is needed; old rows may still hold true. */
     allowText: integer("allow_text", { mode: "boolean" }).notNull().default(false),
-    /** Set when the candidate asked, from the lobby, to answer by typing. */
+    /** Set when the candidate asked, from the lobby, to answer by typing. No longer written now that typed answers are retired; old rows may hold it. */
     adjustmentRequestedAt: ts("adjustment_requested_at"),
     /** Version of the candidate notice that was on screen when consent was given. */
     noticeVersion: text("notice_version"),
@@ -153,8 +157,9 @@ export const candidates = sqliteTable(
     /** When a recruiter was handed this session's link. Null: a stage row exists but its link was never issued (sendNextLink mints it once). */
     linkIssuedAt: ts("link_issued_at"),
     /**
-     * Whether this interview is recorded, frozen at Join from the job's setting and the notice the candidate accepted:
-     * "on" (camera when there is one, and both voices) or "off". Null: never joined. Each piece says whether it has video.
+     * Whether this interview is recorded, frozen at Join with the notice the candidate accepted: "on" (camera when there is
+     * one, and both voices; every AI interview while the server is ready to record) or "off". Null: never joined. Each piece
+     * says whether it has video.
      */
     recording: text("recording", { enum: ["off", "on"] }),
   },
@@ -201,7 +206,7 @@ export const turns = sqliteTable(
     text: text("text").notNull(),
     tMs: integer("t_ms").notNull(), // ms of active interview time
     durationMs: integer("duration_ms"), // spoken answer length, voice mode only
-    // voice: transcribed by the server (/api/stt receipt verified); device: transcribed in the candidate's browser, not checked by the server; text: typed.
+    // voice: transcribed by the server (/api/stt receipt verified); device: transcribed in the candidate's browser, not checked by the server; text: typed (old interviews only: typed answers are retired).
     source: text("source", { enum: ["voice", "text", "device"] }),
     /**
      * Server clock when the turn's request arrived: the end of a candidate's answer, or just before the interviewer starts
@@ -213,7 +218,12 @@ export const turns = sqliteTable(
   (t) => [uniqueIndex("turns_candidate_seq").on(t.candidateId, t.seq)],
 );
 
-export const RECORDING_PIECE_STATES = ["open", "uploaded", "ready", "lost", "failed"] as const;
+/**
+ * open: registered, upload on its way. uploaded: the file arrived. ready: processed. lost: never arrived. failed: could not
+ * be processed. unrecorded: the candidate's browser could not record from this point on (no recorder, no type it can
+ * record, or the recorder would not start); a marker with no file, so the review page can say so.
+ */
+export const RECORDING_PIECE_STATES = ["open", "uploaded", "ready", "lost", "failed", "unrecorded"] as const;
 export type RecordingPieceState = (typeof RECORDING_PIECE_STATES)[number];
 
 /** One interviewer sentence that did not reach the recording's sound (browser speech, a failed fetch): filled in by the server. */

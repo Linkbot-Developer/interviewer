@@ -19,7 +19,7 @@ import {
   type Stat,
 } from "./agreement";
 import { SECOND_RATING_SHARE } from "./second-rating";
-import { aiVisible, reviewPagesLiveAt } from "./visibility";
+import { reviewPagesLiveAt } from "./visibility";
 
 /** A pair row plus what the stored snapshots need: when it happened and who rated, in memory only. */
 export type TimedPair = PairRow & { at: Date; raters: string[] };
@@ -35,8 +35,8 @@ const monthOf = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1
  * Nothing counts until the review pages record when AI numbers are shown (REVIEW_PAGES_LIVE_AT): while
  * that is unset this returns no pairs and `gated: true`; once set, ratings created before it are left
  * out and counted. The AI score is kept only for interviews of an Assisted job: in a Rate first job the
- * AI's score is hidden from everyone, and a figure built from it would let two downloads one interview
- * apart reveal one candidate's hidden score.
+ * AI's score stays hidden until a reviewer has scored every competency, and a figure built from it would let
+ * two downloads one interview apart reveal one candidate's hidden score.
  */
 export async function collectPairs(
   db: Db,
@@ -62,7 +62,7 @@ export async function collectPairs(
   const aiByCandidate = new Map<string, Map<string, number | null>>();
   for (const r of await db.select().from(reports)) {
     const mode = modeOf.get(jobOf.get(r.candidateId) ?? "");
-    if (mode !== undefined && aiVisible({ reviewMode: mode })) aiByCandidate.set(r.candidateId, new Map(r.report.competencies.map((c) => [c.competencyId, c.score])));
+    if (mode === "assisted") aiByCandidate.set(r.candidateId, new Map(r.report.competencies.map((c) => [c.competencyId, c.score])));
   }
   const excludedAfterExposure = all.filter((r) => r.sawAiAt !== null).length;
 

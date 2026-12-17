@@ -117,16 +117,16 @@ describe("start (consumeInvite): only an open stage inside its window passes", (
   for (const v of VARIANTS) {
     it(`${v} -> ${EXPECT[v]}`, async () => {
       const { token } = await seed(v);
-      const r = await consumeInvite(db, token, { mode: "voice", state: initialState() });
+      const r = await consumeInvite(db, token, { state: initialState() });
       expect(r.ok ? "ok" : r.reason).toBe(EXPECT[v]);
       if (!r.ok && v === "early") expect(r).toMatchObject({ openAt: expect.any(Number) });
     });
   }
   it("a start is refused while another session of the application is started, then allowed once it ends", async () => {
     const { token, appId } = await seed("busy");
-    expect((await consumeInvite(db, token, { mode: "voice", state: initialState() })).ok).toBe(false);
+    expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(false);
     await db.update(candidates).set({ status: "completed" }).where(eq(candidates.applicationId, appId));
-    expect((await consumeInvite(db, token, { mode: "voice", state: initialState() })).ok).toBe(true);
+    expect((await consumeInvite(db, token, { state: initialState() })).ok).toBe(true);
   });
 });
 
@@ -294,8 +294,8 @@ describe("source scan: every token-to-session path goes through the predicate", 
   it("every route that serves a candidate session uses candidateFromSession or getCandidateSession", () => {
     const routes = files.filter((f) => /src\/app\/api\/(interview|avatar|stt|tts)\//.test(f.split(path.sep).join("/")));
     expect(routes.length).toBeGreaterThanOrEqual(10);
-    // start and adjustment take the token itself: start consumes it through the predicate, adjustment asks refusalFor.
-    const byToken: Record<string, RegExp> = { "src/app/api/interview/start/route.ts": /consumeInvite/, "src/app/api/interview/adjustment/route.ts": /refusalFor/ };
+    // start takes the token itself and consumes it through the predicate.
+    const byToken: Record<string, RegExp> = { "src/app/api/interview/start/route.ts": /consumeInvite/ };
     for (const f of routes) {
       const rel = path.relative(root, f).split(path.sep).join("/");
       const want = byToken[rel] ?? /candidateFromSession|getCandidateSession/;

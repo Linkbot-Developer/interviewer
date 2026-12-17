@@ -60,7 +60,9 @@ export const MAINTENANCE_STEPS: MaintenanceStep[] = [
   { name: "calendar", scope: "candidate", run: async (db) => (await (await import("./meetings/calendar")).retryCancellations(db)) as number },
   // Rows an erasure left behind (late writes by an interview that was still open when the candidate was deleted).
   { name: "orphans", scope: "candidate", run: (db) => sweepErasedOrphans(db) },
-  // Recording pieces a request's after() did not finish, pieces that will never arrive, and files waiting to be deleted.
+  // Recording pieces a request's after() did not finish, pieces that will never arrive, whole-interview MP4s not made yet,
+  // and files waiting to be deleted. Processing and joining need ffmpeg: from a function without it (candidate traffic on
+  // Vercel) they do nothing, and the daily cron, which ships it, does them.
   {
     name: "recording",
     scope: "candidate",
@@ -68,6 +70,7 @@ export const MAINTENANCE_STEPS: MaintenanceStep[] = [
       const rec = await import("./recording/erase");
       await rec.markLostPieces(db, now);
       const processed = await (await import("./recording/process")).processPending(db, { now, limit: 5 });
+      await (await import("./recording/whole")).saveDueWholes(db, { now });
       await rec.flushDeletions(db, { now });
       return processed;
     },

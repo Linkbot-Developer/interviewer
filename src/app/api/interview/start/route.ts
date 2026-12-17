@@ -8,10 +8,12 @@ import { ACCEPT_BARE_NOTICE_VERSION, clientNoticeMatches, effectiveNoticeVersion
 import { withinLimit } from "@/lib/rate-limit";
 import { initialState } from "@/lib/interview/state";
 import { CANDIDATE_COOKIE, consumeInvite, findByToken, sessionCookieValue } from "@/lib/invite";
-import { noticeVersionFor, sessionRecorded, STAGES_NOTICE_SUFFIX } from "@/lib/stages/notice";
+import { sessionRecords } from "@/lib/recording/availability";
+import { noticeVersionFor, STAGES_NOTICE_SUFFIX } from "@/lib/stages/notice";
 
 // noticeVersion is the version of the notice the candidate was shown. Required: a start request without it would be stored as consent to whatever notice is current.
-const body = z.object({ token: z.string().min(20).max(100), consent: z.literal(true), mode: z.enum(["voice", "text"]), noticeVersion: z.string().min(1).max(60) });
+// Interviews are spoken: mode is always "voice", and a request for the old typed mode ("text") is refused without using up the link.
+const body = z.object({ token: z.string().min(20).max(100), consent: z.literal(true), mode: z.literal("voice"), noticeVersion: z.string().min(1).max(60) });
 
 const MESSAGES = {
   not_found: "This link is not valid.",
@@ -44,15 +46,11 @@ export async function POST(request: Request) {
     return Response.json({ error: "The notice has changed. Reload the page and read it again." }, { status: 409 });
   }
 
-  // The version just checked already says whether the notice included recording, so the two always agree. Typed answers
-  // (an adjustment) use no camera or microphone: nothing is recorded then.
-  const recorded = found ? await sessionRecorded(db, found) : false;
-  const recording = recorded && parsed.data.mode === "voice" ? "on" : "off";
-  const result = await consumeInvite(db, parsed.data.token, { mode: parsed.data.mode, state: initialState(), noticeVersion, recording });
+  // Every AI interview is recorded when the server is ready. The version just checked was built from the same answer, so the
+  // notice the candidate agreed to and what is recorded always agree. Frozen on the candidate row by consumeInvite.
+  const recording = found && sessionRecords(found.kind) ? "on" : "off";
+  const result = await consumeInvite(db, parsed.data.token, { state: initialState(), noticeVersion, recording });
   if (!result.ok) {
-    if (result.reason === "voice_only") {
-      return Response.json({ error: "This interview is taken by voice. If you cannot answer by speaking, ask the recruiter for an adjustment." }, { status: 403 });
-    }
     // A valid link that is not open yet (an early click on a scheduled stage, or a stage still waiting for the recruiter) is
     // not a failed guess: answer 425 with when it opens, and never count it, so a cohort starting at 09:00 behind one network
     // address cannot lock itself out.
@@ -80,7 +78,7 @@ export async function POST(request: Request) {
     action: "interview_started",
     candidateId: result.candidate.id,
     jobId: result.candidate.jobId,
-    detail: `consent given (notice ${noticeVersion}); ${parsed.data.mode} mode${recording === "on" ? "; recorded" : ""}${result.candidate.reopenedCount > 0 ? "; resumed after reopen" : ""}`,
+    detail: `consent given (notice ${noticeVersion}); voice mode${recording === "on" ? "; recorded" : ""}${result.candidate.reopenedCount > 0 ? "; resumed after reopen" : ""}`,
   });
   return Response.json({ ok: true });
 }

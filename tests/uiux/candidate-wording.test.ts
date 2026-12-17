@@ -44,7 +44,6 @@ describe("approved wording, rev 4: the source text equals the fixture", () => {
 
   it("A10. your choices, with and without a contact", () => {
     expect(W.CHOICE_VOICE).toBe(approved["A10.voice"]);
-    expect(W.CHOICE_TYPING).toBe(approved["A10.typing"]);
     expect(W.CHOICE_STOP).toBe(approved["A10.stop"]);
     expect(W.flat(W.choiceRights(ph))).toBe(approved["A10.rights"]);
     expect(W.flat(W.choiceRights(noContact)).endsWith(approved["A10.fallback"]!)).toBe(true);
@@ -63,11 +62,9 @@ describe("approved wording, rev 4: the source text equals the fixture", () => {
     expect(W.JOIN_ONCE).toBe(approved.B);
   });
 
-  it("C. room: end dialog, delete confirmation, speech recognition, rejoin, paused", () => {
+  it("C. room: end dialog, delete confirmation, rejoin, paused", () => {
     expect(W.END_DIALOG).toBe(approved.C1);
     expect(`${W.WITHDRAW_QUESTION} ${W.WITHDRAW_CONSEQUENCE}`).toBe(approved.C2);
-    expect(W.NO_SPEECH_RECOGNITION.typingNotAllowed).toBe(approved["C3.notype"]);
-    expect(W.NO_SPEECH_RECOGNITION.typingAllowed).toBe(approved["C3.type"]);
     expect(W.REJOIN).toBe(approved["O.rejoin"]);
     expect(W.PAUSED).toBe(approved["O.paused"]);
   });
@@ -161,7 +158,6 @@ const config: CandidateConfig = {
   jobTitle: "Senior Frontend Engineer",
   lengthMinutes: 30,
   timeFactor: 100,
-  allowText: false,
   roundCount: 6,
   language: "en-US",
   languageLabel: "English",
@@ -220,6 +216,11 @@ describe("the notice step shows every disclosure before the consent checkbox (ap
   it("lists each configured processor with what it receives", () => {
     expect(text).toContain("Vercel (hosting) receives everything you send to this site.");
     expect(text).toContain("Your browser's speech service receives your microphone audio.");
+  });
+
+  it("offers no way to type the answers: the interview is voice only", () => {
+    expect(text).not.toContain(approved["A10.typing"]);
+    expect(text).not.toMatch(/type your answers|Not used if you type/i);
   });
 
   it("states the In short facts above the parts", () => {

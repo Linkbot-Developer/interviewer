@@ -9,8 +9,6 @@ export type CandidateConfig = {
   lengthMinutes: number;
   /** 100 = standard time; above 100 the candidate has extra time. */
   timeFactor: number;
-  /** False for almost everyone: the interview is voice only unless the recruiter allowed typing for this candidate. */
-  allowText: boolean;
   roundCount: number;
   language: string;
   languageLabel: string;
@@ -30,8 +28,9 @@ export type CandidateConfig = {
   /** Set only for an application with more than one stage (loadStageContext). Undefined for combined and single-stage links: those render exactly as before. */
   stage?: StageInfo;
   /**
-   * This AI interview is recorded (camera, the candidate's voice, the interviewer's voice). Before Join it follows the job's
-   * setting; after Join it is what the candidate agreed to (candidates.recording). The notice and the room both read it.
+   * This AI interview is recorded (camera, the candidate's voice, the interviewer's voice). Before Join it says whether the
+   * server will record it (sessionRecords); after Join it is what the candidate agreed to (candidates.recording). The
+   * notice and the room both read it.
    */
   recorded?: boolean;
 };
@@ -59,11 +58,13 @@ export type Stage =
   | { kind: "expired" }
   | { kind: "used" }
   | { kind: "lobby" }
-  | { kind: "room"; mode: "voice" | "text" }
+  /** The interview room. It is voice and video only: a candidate never types an answer. */
+  | { kind: "room" }
   | { kind: "closed"; reason: string | null }
   | { kind: "withdrawn" }
   | { kind: "meeting" }
   /** A stage link that cannot run yet or any more: not open yet, being confirmed, time passed, or no longer active (spec 2.10). */
   | { kind: "stage_state"; view: "not_open_yet" | "confirming" | "closed" | "cancelled" };
 
-export type JoinResult = { mode: "voice" | "text"; stream: MediaStream | null; audioContext: AudioContext | null };
+/** What the room needs to open: a stream with a working microphone (the camera is optional) and an audio context made inside a click. */
+export type JoinResult = { stream: MediaStream; audioContext: AudioContext };

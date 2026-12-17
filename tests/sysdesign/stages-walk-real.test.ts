@@ -100,7 +100,7 @@ async function check(appId: string): Promise<string[]> {
 async function candidateStart(row: Candidate): Promise<void> {
   const fresh = await issueStageLink(db, row.id, { ttlDays: 7, regenerate: true });
   if (!fresh.ok) return;
-  await consumeInvite(db, fresh.token, { mode: "voice", state: initialState() });
+  await consumeInvite(db, fresh.token, { state: initialState() });
 }
 async function candidateFinish(row: Candidate, interrupted: boolean): Promise<void> {
   await db.update(candidates).set({ status: "completed", completedAt: new Date(), endedReason: interrupted ? "connection_lost" : "completed" }).where(and(eq(candidates.id, row.id), eq(candidates.status, "started"), isNull(candidates.cancelledAt)));

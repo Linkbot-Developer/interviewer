@@ -14,7 +14,7 @@ const cpu = () => Number(execSync("ps -o %cpu= -p $(lsof -tiTCP:3312 -sTCP:LISTE
 
 const S = await startInterview(await f.invite("Nojs Probe", "nojs@example.com"));
 await post("/api/interview/turn", S.cookie, { kind: "continue" });
-await post("/api/interview/turn", S.cookie, { kind: "answer", text: "a plain answer with enough words to be a real answer", source: "text" });
+await post("/api/interview/turn", S.cookie, { kind: "answer", text: "a plain answer with enough words to be a real answer", source: "voice" });
 await post("/api/interview/end", S.cookie, {});
 const id = S.cookie.split("=")[1].split(".")[0];
 const page = await raw(`/dashboard/candidates/${id}`, { headers: { Cookie: f.cookie } });

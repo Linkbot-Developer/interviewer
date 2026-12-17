@@ -8,7 +8,7 @@
  * (meeting platform label). No JSX in this file, so the test runs it as plain data.
  */
 
-/** `recorded`: the AI interview is recorded (the job's setting). Unset or false gives exactly the approved text. */
+/** `recorded`: the AI interview is recorded (every one, once the server is ready). Unset or false gives exactly the approved text. */
 export type Ctx = { agency: string; days: number | string; contact: string | null; provider?: string; recorded?: boolean };
 /** Text with some words set in bold. `flat()` gives the plain sentence. */
 export type Rich = ReadonlyArray<string | { strong: string }>;
@@ -31,8 +31,8 @@ export const CAPTURED: ReadonlyArray<{ lead: string; text: string }> = [
 ];
 
 // ---- A-rec. A recorded interview (notice variant '#rec.1') ----
-// Approved by legal on 2026-12-16 (COMPLIANCE.md, "Interview recording"). Shown only when a job records and
-// RECORDING_APPROVED_AT is set. Each item replaces the matching sentence of the approved text: a change in meaning needs a
+// Approved by legal on 2026-12-16 (COMPLIANCE.md, "Interview recording"). Shown only when the session will be recorded
+// (sessionRecords: RECORDING_APPROVED_AT is set and the server is ready). Each item replaces the matching sentence of the approved text: a change in meaning needs a
 // new legal review and a bump of the '#rec' revision.
 
 export const RECORDING_ON = "Recording";
@@ -104,11 +104,9 @@ export const keptFor = (ctx: Ctx) => ({
 
 export const processorsIntro = (ctx: Ctx) => `These services work on behalf of ${ctx.agency}. They may be located outside your country.`;
 export const processorsNone = (ctx: Ctx) => `None in this demonstration: the interviewer is scripted and runs on ${ctx.agency}'s own server.`;
-export const NOT_USED_IF_TYPING = "Not used if you type your answers.";
 
 export const CHOICE_VOICE =
   "The interview is spoken. You answer out loud, as in a video call. If you cannot answer by speaking, ask for a different way to answer before you start (contact details below).";
-export const CHOICE_TYPING = "The recruiter has arranged for you to type your answers if you prefer. You choose on the next step.";
 export const CHOICE_STOP =
   "You can stop at any time. Choose “Stop and delete my data”. We then delete your answers, the transcript and your personal details. We keep only the audit record described under “How long it is kept”.";
 export const CHOICE_STOP_RECORDED =
@@ -138,11 +136,6 @@ export const END_DIALOG = "If you end now, the recruiter gets the answers you ga
 /** C2, split in two so the confirmation can show the consequence in its own slot. Joined with a space it is the approved sentence. */
 export const WITHDRAW_QUESTION = "Delete your answers, the transcript and your personal details? This cannot be undone.";
 export const WITHDRAW_CONSEQUENCE = "We keep only a short audit record, without your name or your answers.";
-export const NO_SPEECH_RECOGNITION = {
-  typingNotAllowed:
-    "This browser cannot turn your speech into text. Open this link in Chrome, Edge or Safari. If that does not work, ask the recruiter for a different way to answer.",
-  typingAllowed: "This browser cannot turn your speech into text, so please type your answers.",
-} as const;
 export const REJOIN = "Rejoin to continue from the last question. The answers you already sent are saved.";
 export const PAUSED =
   "The interview is paused. If your connection comes back within 2 minutes, it continues on its own. The answers you already sent are saved. An answer you were still giving or typing may not be.";

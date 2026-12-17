@@ -1,12 +1,9 @@
 import fs from "node:fs";
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { activeDescription, ART, ariaSnap, axe, contrast, focusAudit, LIVE_LOG_SCRIPT, readSeed, save, targets } from "./lib";
+import { expect, test, type Page } from "@playwright/test";
+import { activeDescription, ART, ariaSnap, axe, contrast, expectNoTypingUi, focusAudit, fresh, readSeed, save, targets } from "./lib";
 
-// Wave 5: interviews are voice only unless the recruiter ticks "Allow typed answers" on the link.
-// These checks use the two links 01-seed made without that option ("voiceonly", "voiceonlyroom").
+// Interviews are voice only. These checks use the two links 01-seed made for them ("voiceonly", "voiceonlyroom").
 test.skip(!["a11y-wave5", "a11y-wave7"].includes(process.env.A11Y_OUT ?? ""), "voice-only checks: run with A11Y_OUT=a11y-wave5|7");
-// Fake camera and microphone so the device step and room can be audited without hardware (as in 05); the blocked state denies them explicitly.
-test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 const notes: Record<string, unknown> = {};
@@ -16,14 +13,6 @@ test.afterAll(() => {
   save("note-voiceonly.json", { ...old, ...notes });
 });
 
-async function ctxFor(browser: Browser, opts: { fakeDevices?: boolean; noSpeech?: boolean; denyDevices?: boolean } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: opts.fakeDevices ? ["camera", "microphone"] : [] });
-  await context.addInitScript({ content: LIVE_LOG_SCRIPT });
-  if (opts.denyDevices) await context.addInitScript({ content: "navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));" });
-  if (opts.noSpeech) await context.addInitScript({ content: "delete window.SpeechRecognition; delete window.webkitSpeechRecognition;" });
-  return { context, page: await context.newPage() };
-}
-
 async function toDeviceStep(page: Page, link: string) {
   await page.goto(link);
   await page.getByRole("checkbox").check();
@@ -32,11 +21,12 @@ async function toDeviceStep(page: Page, link: string) {
 }
 
 test("voice-only lobby, notice step", async ({ browser }) => {
-  const { context, page } = await ctxFor(browser);
+  const { context, page } = await fresh(browser);
   await page.goto(seed.invites.voiceonly!.link);
   await expect(page.getByRole("heading", { name: "Your interviewer is an AI" })).toBeVisible();
   const choices = await page.locator("h3", { hasText: "Your choices" }).locator("xpath=following-sibling::ul[1]").innerText();
-  notes.noticeStep = { choices, hasTypeOption: /type your answers/i.test(choices), contactShown: /Contact /.test(choices) };
+  expect.soft(choices, "the notice offers no typed answers").not.toMatch(/type your answers/i);
+  notes.noticeStep = { choices, contactShown: /Contact /.test(choices) };
   await axe(page, "voiceonly-lobby-notice");
   await ariaSnap(page, "voiceonly-lobby-notice");
   await contrast(page, "voiceonly-lobby-notice");
@@ -46,16 +36,15 @@ test("voice-only lobby, notice step", async ({ browser }) => {
 });
 
 test("voice-only device step: no devices (blocked), initial, and the dead end for someone who cannot speak", async ({ browser }) => {
-  const { context, page } = await ctxFor(browser, { denyDevices: true });
+  const { context, page } = await fresh(browser, { blockMic: true });
   await toDeviceStep(page, seed.invites.voiceonly!.link);
   const join = page.getByRole("button", { name: /Join interview|Joining/ });
   const intro = await page.locator("h2", { hasText: "Check your camera" }).locator("xpath=following-sibling::p[1]").innerText();
+  await expectNoTypingUi(page);
   notes.deviceInitial = {
     intro,
     joinDisabledAttr: await join.getAttribute("disabled"),
     joinAriaDisabled: await join.getAttribute("aria-disabled"),
-    textOnlyButton: await page.getByRole("button", { name: "Join in text-only mode" }).count(),
-    anyTextarea: await page.locator("textarea").count(),
     focusAfterLanding: await activeDescription(page),
   };
   await axe(page, "voiceonly-lobby-devices-initial");
@@ -76,9 +65,9 @@ test("voice-only device step: no devices (blocked), initial, and the dead end fo
     banners: banner,
     joinStillDisabled: await join.isDisabled(),
     reasonShownNearJoin: banner.length > 0,
-    textRouteAvailable: (await page.getByRole("button", { name: "Join in text-only mode" }).count()) > 0,
     contactVisibleOnThisStep: /Contact|recruiter|adjustment/i.test(await page.locator("body").innerText()),
   };
+  await expectNoTypingUi(page);
   await axe(page, "voiceonly-lobby-devices-blocked");
   await ariaSnap(page, "voiceonly-lobby-devices-blocked");
   await contrast(page, "voiceonly-lobby-devices-blocked");
@@ -88,14 +77,14 @@ test("voice-only device step: no devices (blocked), initial, and the dead end fo
 });
 
 test("voice-only device step: devices work (fake camera and microphone)", async ({ browser }) => {
-  const { context, page } = await ctxFor(browser, { fakeDevices: true });
+  const { context, page } = await fresh(browser);
   await toDeviceStep(page, seed.invites.voiceonly!.link);
   await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
   await expect(page.getByText("Working").first()).toBeVisible();
   await page.waitForTimeout(1500);
+  await expectNoTypingUi(page);
   notes.deviceOk = {
     joinEnabled: await page.getByRole("button", { name: "Join interview" }).isEnabled(),
-    textOnlyButton: await page.getByRole("button", { name: "Join in text-only mode" }).count(),
     meter: await page.evaluate(() => {
       const m = document.querySelector("[role=meter]");
       return m && { label: m.getAttribute("aria-label"), now: m.getAttribute("aria-valuenow") };
@@ -109,32 +98,32 @@ test("voice-only device step: devices work (fake camera and microphone)", async 
 });
 
 test("voice-only device step: browser without speech recognition", async ({ browser }) => {
-  const { context, page } = await ctxFor(browser, { fakeDevices: true, noSpeech: true });
+  const { context, page } = await fresh(browser, { noSpeech: true });
   await toDeviceStep(page, seed.invites.voiceonly!.link);
   await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
   await page.waitForTimeout(1500);
   const banners = await page.locator(".banner").allInnerTexts();
-  notes.noSpeechRecognition = { banners, joinDisabled: await page.getByRole("button", { name: /Join interview/ }).isDisabled(), textRoute: await page.getByRole("button", { name: "Join in text-only mode" }).count() };
+  await expectNoTypingUi(page);
+  notes.noSpeechRecognition = { banners, joinDisabled: await page.getByRole("button", { name: /Join interview/ }).isDisabled() };
   await axe(page, "voiceonly-lobby-no-stt");
   await contrast(page, "voiceonly-lobby-no-stt");
   await context.close();
 });
 
 test("voice-only room: no typing surface, captions and controls", async ({ browser }) => {
-  const { context, page } = await ctxFor(browser, { fakeDevices: true });
+  const { context, page } = await fresh(browser);
   await toDeviceStep(page, seed.invites.voiceonlyroom!.link);
   await page.getByRole("button", { name: "Turn on camera and microphone" }).click();
   await expect(page.getByText("Working").first()).toBeVisible();
   await page.getByRole("button", { name: "Join interview" }).click();
   await page.getByText(/^(Your turn|Anna is|Listening)/).first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(2000);
+  await expectNoTypingUi(page);
   notes.room = {
     title: await page.title(),
     focus: await activeDescription(page),
     h1: await page.locator("h1").allInnerTexts(),
-    textareas: await page.locator("textarea").count(),
     footerButtons: await page.evaluate(() => [...document.querySelectorAll("footer button")].map((b) => `${(b.textContent ?? "").trim()} | aria-pressed=${b.getAttribute("aria-pressed")}`)),
-    typeInsteadControl: await page.getByRole("button", { name: /Type instead/ }).count(),
     captionsRegion: await page.locator("[aria-label='Live captions'], [aria-label='Captions']").count(),
     captionTextSample: ((await page.locator("[aria-label='Caption text']").first().textContent().catch(() => "")) ?? "").slice(0, 120),
     hiddenPoliteRegionPresent: await page.locator(".sr-only[aria-live=polite]").count(),

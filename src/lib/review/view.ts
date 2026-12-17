@@ -14,6 +14,8 @@ export type ReviewView = AssessmentView & {
   canSecondRate: boolean;
   /** True while this viewer is doing a blind second rating: every competency's `quotes` is empty and the page shows the transcript only. */
   quotesWithheld: boolean;
+  /** When the stored report was written, or null when there is none. */
+  preparedAt: Date | null;
 };
 
 /**
@@ -44,5 +46,6 @@ export async function getReviewView(db: Db, candidateId: string, viewer: Viewer,
     myRatings: [...latestOwnRatings(all, viewer).values()].map((r) => ({ competencyId: r.competencyId, score: r.score, role: r.role, createdAt: r.createdAt })),
     secondRating: candidate.secondRating,
     canSecondRate,
+    preparedAt: reportRow?.createdAt ?? null,
   };
 }

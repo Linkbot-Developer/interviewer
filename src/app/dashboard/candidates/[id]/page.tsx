@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { asc, desc, eq } from "drizzle-orm";
 import type { ReactNode } from "react";
-import { RegenerateScorecard } from "@/components/review/regenerate-scorecard";
+import { AssessmentPanel } from "@/components/review/assessment";
 import { deleteCandidate, saveNote, setMeetingRef, trySetReviewerScore } from "@/app/dashboard/actions";
 import { trySaveSecondRating } from "@/app/dashboard/review/actions";
 import { TranscriptImport } from "@/components/meetings";
@@ -11,17 +11,15 @@ import { DecisionControls } from "@/components/review/decision-panel";
 import { SendLinkButton } from "@/components/review/next-link-sheet";
 import { STAGE_DECISION_WORD, isInterrupted, pickStage, planStages } from "@/components/review/stage-parts";
 import { StageDecisionBar } from "@/components/review/stage-decision-bar";
-import { EvidenceLegend } from "@/components/review/evidence-quote";
 import { ImportSteps } from "@/components/review/import-steps";
 import { LocalTime } from "@/components/review/local-time";
 import { NotStartedCard } from "@/components/review/not-started-card";
 import { ReopenInterview } from "@/components/review/reopen-interview";
-import { ScoreRow } from "@/components/review/score-row";
 import { DeliveryMetricsSection, IntegritySignals } from "@/components/review/signals";
 import { FocusNotice } from "@/components/shell/focus-notice";
 import { Transcript } from "@/components/transcript";
-import { RecordingReview } from "@/components/review/recording-review";
-import { recordingView } from "@/lib/recording/review";
+import { RecordingPlayer, RecordingReview } from "@/components/review/recording-review";
+import { loadRecording, recordingView } from "@/lib/recording/review";
 import { Button, LinkButton } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Field, Help } from "@/components/ui/field";
@@ -41,7 +39,7 @@ import { MEETING_LABELS } from "@/lib/meetings/import";
 import { TRANSCRIPT_SOURCES } from "@/lib/meetings/transcripts";
 import { REPORT_ERRORS } from "@/lib/report/generate";
 import { deliveryMetrics } from "@/lib/report/metrics";
-import { BAND_LABELS, REPORT_HEADER } from "@/lib/report/schema";
+import { REPORT_HEADER } from "@/lib/report/schema";
 import { getReviewView } from "@/lib/review/view";
 import { stageMeetingPlatformLine } from "@/components/candidate/wording";
 import { getApplicationView } from "@/lib/stages/api";
@@ -54,7 +52,7 @@ const ENDED = {
   candidate_ended: "The candidate ended the interview early.",
   connection_lost: "The connection was lost for more than 2 minutes, so the interview was closed. This is a technical event, not a judgement of the candidate. You can reopen the interview so they can continue.",
   time_limit: "The interview ran well past its planned length and was closed automatically.",
-  transcript_imported: "A person ran this interview on a meeting platform. The transcript was imported with the candidate's agreement; the scorecard reads only the chosen candidate speaker's words.",
+  transcript_imported: "A person ran this interview on a meeting platform. The transcript was imported with the candidate's agreement; the assessment reads only the chosen candidate speaker's words.",
 } as const;
 
 const SKIP_WHY = {
@@ -153,44 +151,73 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const evidence = view.competencies.flatMap((c) => c.quotes.filter((q) => q.verified && q.turnSeq !== null).map((q) => ({ seq: q.turnSeq!, quote: q.quote })));
   const delivery = view.hasReport && !meeting ? deliveryMetrics(history.filter((t) => t.role === "candidate")) : null;
   const skipped = candidate.state?.skipped ?? [];
-  const adjusted = candidate.timeFactor > 100 || candidate.allowText;
-  // A recorded interview: the player sits beside the transcript. A blind second rater gets sound and captions only.
+  // A recorded interview: the player takes the side column, beside the transcript. A blind second rater gets sound and captions only.
   const recorded = !meeting && candidate.recording === "on";
   const recording = recorded ? await recordingView(db, id, blind) : null;
-  const transcriptProps = {
-    interviewerLabel: meeting ? "Interviewer" : "AI interviewer",
-    candidateName: candidate.name,
-    lang: job.language,
-    defaultSource: candidate.mode === "text" ? ("text" as const) : ("voice" as const),
-    evidence,
-    lines: history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source })),
-  };
-  const transcriptView = recording ? <RecordingReview recording={recording} transcript={transcriptProps} /> : <Transcript {...transcriptProps} />;
+  const transcriptView = (
+    <Transcript
+      interviewerLabel={meeting ? "Interviewer" : "AI interviewer"}
+      candidateName={candidate.name}
+      lang={job.language}
+      defaultSource={candidate.mode === "text" ? "text" : "voice"}
+      evidence={evidence}
+      lines={history.map((t) => ({ seq: t.seq, role: t.role, text: t.text, tMs: t.tMs, round: roundTitle.get(t.roundId) ?? "Interview", source: t.source }))}
+    />
+  );
 
   // One note at a time, the most important first; the rest are listed under Details instead of stacking up.
+  // The assessment's own states (being prepared, failed, demo scoring) are shown inside the assessment, where its action is.
   const notes: PageNote[] = [];
-  if (blind) notes.push({ key: "blind", tier: "info", title: "Second rating.", body: "You are giving an independent second rating. You do not see the first rating, the decision, the note, the AI's scores or the AI's quotes. Read the transcript below and rate from what the candidate said." });
-  if (completed && reportFailed)
-    notes.push({
-      key: "failed",
-      tier: "problem",
-      title: "The scorecard could not be generated.",
-      body: `${REPORT_ERRORS[candidate.reportError ?? "failed"] ?? REPORT_ERRORS.failed} ${view.hasReport ? "The scorecard below is the last one that was generated successfully." : "The transcript below is complete and can be reviewed without it."}`,
-    });
-  if (completed && !view.hasReport && !reportFailed) notes.push({ key: "pending", tier: "info", role: "status", body: "The scorecard is being prepared. This can take a few minutes. Reload the page to check." });
-  if (candidate.status === "started") notes.push({ key: "started", tier: "info", role: "status", body: "This interview is still in progress. The scorecard appears after it finishes." });
+  if (blind) notes.push({ key: "blind", tier: "info", title: "Second rating.", body: "You are giving an independent second rating. You do not see the first rating, the decision, the note, the AI's assessment or the AI's quotes. Read the transcript below and rate from what the candidate said." });
+  if (candidate.status === "started") notes.push({ key: "started", tier: "info", role: "status", body: "This interview is still in progress. The assessment appears after it finishes." });
   if (candidate.status === "invited" && candidate.reopenedCount > 0)
-    notes.push({ key: "reopened", tier: "info", body: "This interview was reopened. The candidate can continue from where they stopped with the new link; the scorecard is prepared when they finish." });
+    notes.push({ key: "reopened", tier: "info", body: "This interview was reopened. The candidate can continue from where they stopped with the new link; the assessment is prepared when they finish." });
   if (completed && candidate.endedReason && candidate.endedReason !== "completed") notes.push({ key: "ended", tier: "info", body: ENDED[candidate.endedReason as keyof typeof ENDED] });
-  if (completed && view.hasReport && view.heuristic) notes.push({ key: "heuristic", tier: "attention", title: "Demo scoring.", body: "No AI model produced this scorecard; the numbers come from a simple heuristic over answer length and detail. Do not rely on them." });
   if (fallbackTurns > 0 && view.hasReport && !view.heuristic)
     notes.push({
       key: "fallback",
       tier: "attention",
       body: `The AI model was unavailable for ${fallbackTurns} of ${interviewerTurns} interviewer turns, so scripted questions were asked instead. Those turns did not adapt to the candidate's answers. Take that into account, or reopen the interview.`,
     });
+  // Recorded at Join, yet not one piece was registered: the candidate's browser never started recording, or never reached the server.
+  if (completed && recorded && !recording)
+    notes.push({
+      key: "unrecorded",
+      tier: "attention",
+      body: (await loadRecording(db, id)).unrecorded
+        ? "The candidate's browser could not record this interview, so there is nothing to play. The transcript is complete."
+        : "The candidate agreed to a recorded interview, but no part of the recording reached the server, so there is nothing to play. The transcript is complete.",
+    });
   if (here?.state === "missed") notes.push({ key: "missed", tier: "attention", body: "The candidate did not open this stage's link before it closed. You can reschedule it from the pipeline." });
   const [topNote, ...otherNotes] = notes;
+
+  // One assessment: the AI's overall view, then each competency once with the AI's score beside the reviewer's own.
+  // The loader decides what of the AI's assessment this person may see (view.aiVisible); a row carries `ai` only then.
+  const assessment = completed && (
+    <AssessmentPanel
+      candidateId={id}
+      view={view}
+      blind={blind}
+      report={reportFailed ? { state: "failed", reason: REPORT_ERRORS[candidate.reportError ?? "failed"] ?? REPORT_ERRORS.failed } : view.hasReport ? { state: "ready" } : { state: "pending" }}
+      rows={competencies.map((c) => {
+        const v = byId.get(c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          weight: c.weight,
+          roundTitle: c.roundTitle,
+          quotesWithheld: view.quotesWithheld,
+          quotes: (v?.quotes ?? []).map((q) => {
+            const turn = q.turnSeq !== null ? turnBySeq.get(q.turnSeq) : undefined;
+            return { text: q.quote, verified: q.verified && Boolean(turn), turnSeq: q.turnSeq, round: turn ? roundTitle.get(turn.roundId) ?? "Interview" : "Interview", time: turn ? formatClock(turn.tMs) : "" };
+          }),
+          ...(v?.ai ? { ai: v.ai } : {}),
+          yourScore: myScore.get(c.id) ?? null,
+          action: scoreAction(c.id),
+        };
+      })}
+    />
+  );
 
   return (
     <PageShell>
@@ -251,7 +278,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
                   <div className="space-y-4">
                     <p className="text-body text-ink-2">
                       {candidate.consentDeclinedAt
-                        ? `The candidate declined transcript processing on ${formatDate(candidate.consentDeclinedAt)}. Nothing can be imported. Assess the interview without a scorecard.`
+                        ? `The candidate declined transcript processing on ${formatDate(candidate.consentDeclinedAt)}. Nothing can be imported. Assess the interview without an AI assessment.`
                         : candidate.consentAt
                           ? `The candidate agreed to transcript processing on ${formatDate(candidate.consentAt)} (notice ${candidate.noticeVersion}).`
                           : "The candidate has not agreed yet. They are asked on their interview link before the meeting. Nothing can be imported until they agree."}
@@ -280,7 +307,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
                   meetingEnabled && candidate.consentAt && !candidate.consentDeclinedAt && !candidate.decision ? (
                     <>
                       {candidate.transcriptImportedAt && (
-                        <p className="text-body mb-3 text-ink-2">Transcript imported {formatDate(candidate.transcriptImportedAt)} ({candidate.transcriptSource === "file" ? "uploaded file" : MEETING_LABELS[candidate.meetingProvider]}). Importing again replaces the transcript and the scorecard.</p>
+                        <p className="text-body mb-3 text-ink-2">Transcript imported {formatDate(candidate.transcriptImportedAt)} ({candidate.transcriptSource === "file" ? "uploaded file" : MEETING_LABELS[candidate.meetingProvider]}). Importing again replaces the transcript and the assessment.</p>
                       )}
                       <TranscriptImport
                         candidateId={id}
@@ -304,75 +331,13 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         </Sheet>
       )}
 
-      <div className="ui-main-aside">
-        <div className="ui-sticky min-w-0 min-[80rem]:col-start-2 min-[80rem]:row-start-1">
-      {completed && (
-        <Sheet labelledBy="scorecard">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <h2 id="scorecard" className="text-title3 scroll-mt-4">{blind ? "Scorecard, second rating" : "Scorecard"}</h2>
-            <RegenerateScorecard candidateId={id} label={reportFailed ? "Try again" : view.hasReport ? "Regenerate" : "Generate scorecard"} />
-          </div>
-
-          {view.hasReport && (
-            <div className="text-caption space-y-1 text-ink-3">
-              {!view.aiVisible && !blind && <p>Score each competency from the evidence below. The AI scores are hidden in this job.</p>}
-              {!view.quotesWithheld && <EvidenceLegend />}
-            </div>
-          )}
-
-          {view.hasReport && (
-            <ul className="ui-divide mt-2">
-              {competencies.map((c) => {
-                const v = byId.get(c.id);
-                return (
-                  <ScoreRow
-                    key={c.id}
-                    id={c.id}
-                    name={c.name}
-                    weight={c.weight}
-                    roundTitle={c.roundTitle}
-                    quotesWithheld={view.quotesWithheld}
-                    quotes={(v?.quotes ?? []).map((q) => {
-                      const turn = q.turnSeq !== null ? turnBySeq.get(q.turnSeq) : undefined;
-                      return { text: q.quote, verified: q.verified && Boolean(turn), turnSeq: q.turnSeq, round: turn ? roundTitle.get(turn.roundId) ?? "Interview" : "Interview", time: turn ? formatClock(turn.tMs) : "" };
-                    })}
-                    rationale={view.aiVisible ? v?.rationale : undefined}
-                    yourScore={myScore.get(c.id) ?? null}
-                    aiFigure={view.aiVisible ? v?.aiScore ?? null : undefined}
-                    aiScore={view.aiVisible ? "always" : "hidden"}
-                    action={scoreAction(c.id)}
-                  />
-                );
-              })}
-            </ul>
-          )}
-
-          {view.aiVisible && view.band && (
-            <Disclosure summary="AI-prepared summary" meta={BAND_LABELS[view.band].label}>
-              <p className="text-caption font-semibold tracking-wide text-ink-3 uppercase">Overall evidence summary</p>
-              <p className="text-callout mt-1">{BAND_LABELS[view.band].label}</p>
-              <p className="text-body text-ink-2">
-                {BAND_LABELS[view.band].hint}{" "}
-                {view.weightedScore != null && view.coverage !== undefined && <span className="num">Weighted score {view.weightedScore.toFixed(2)} of 5 across {Math.round(view.coverage * 100)}% of the rubric weight.</span>}
-              </p>
-              <p className="text-caption mt-2 text-ink-3">Calculated from the competency scores below and the guide&apos;s weights. Delivery metrics and integrity flags are not part of it.</p>
-              {view.summary && <p className="text-body mt-3">{view.summary}</p>}
-              {((view.strengths?.length ?? 0) > 0 || (view.gaps?.length ?? 0) > 0) && (
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  {([["Strengths", view.strengths], ["Gaps", view.gaps]] as const).map(([title, list]) => (
-                    <div key={title}>
-                      <h3 className="text-callout">{title}</h3>
-                      {list?.length ? <ul className="text-body mt-1 list-disc space-y-1 pl-6">{list.map((s) => <li key={s}>{s}</li>)}</ul> : <p className="text-body mt-1 text-ink-3">None noted.</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Disclosure>
-          )}
-        </Sheet>
-      )}
-        </div>
+      {/* The side column stays in view while the main column scrolls: the recording when there is one, else the assessment.
+          Below 80rem the two stack, side column first. */}
+      <RecordingReview recording={recording} lang={job.language}>
+      <div className={recording && !recording.audioOnly ? "ui-main-aside ui-main-aside-media" : "ui-main-aside"}>
+        <div className="ui-sticky min-w-0 min-[80rem]:col-start-2 min-[80rem]:row-start-1">{recording ? <RecordingPlayer /> : assessment}</div>
         <div className="flex min-w-0 flex-col gap-8 min-[80rem]:col-start-1 min-[80rem]:row-start-1">
+      {recording && assessment}
 
       {here && (earlier.length > 0 || later.length > 0) && (
         <Sheet>
@@ -420,7 +385,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       </Sheet>
       ) : (
       <Sheet>
-        <Disclosure summary={<Title id="transcript">{recording ? "Recording and transcript" : "Transcript"}</Title>} meta={history.length ? `${history.length} turns` : undefined}>
+        {/* Open beside a recording: its times play the recording. */}
+        <Disclosure summary={<Title id="transcript">Transcript</Title>} meta={history.length ? `${history.length} turns` : undefined} defaultOpen={recording !== null}>
         {history.length === 0 ? <p className="text-body text-ink-3">Nothing was said yet.</p> : transcriptView}
         </Disclosure>
       </Sheet>
@@ -483,12 +449,12 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
                 <dd className="num">{roundsCovered} of {review.roundCount}</dd>
               </>
             )}
-            {adjusted && (
+            {candidate.timeFactor > 100 && (
               <>
                 <dt className="text-ink-3">Adjustments</dt>
                 <dd>
-                  {[candidate.timeFactor > 100 ? `Extra time ${candidate.timeFactor - 100}%` : null, candidate.allowText ? "Typed answers allowed" : null].filter(Boolean).join(", ")}
-                  <span className="text-caption block text-ink-3">Set when the candidate was invited. They change how the interview runs, not the scorecard.</span>
+                  {`Extra time ${candidate.timeFactor - 100}%`}
+                  <span className="text-caption block text-ink-3">Set when the candidate was invited. They change how the interview runs, not the assessment.</span>
                 </dd>
               </>
             )}
@@ -515,7 +481,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
             {/* A plain anchor: the export is a file, not a page to prefetch. */}
             <a className="ui-btn ui-btn-sm" href={`/api/candidates/${id}/export`} download>Download this candidate&apos;s data</a>
           </p>
-          <Help>A JSON file with the transcript, scorecard, signals and your review, for when a candidate asks for a copy.</Help>
+          <Help>A JSON file with the transcript, assessment, signals and your review, for when a candidate asks for a copy.</Help>
           {canReopen && (
             <div className="mt-4">
               <p className="text-body text-ink-2">Interview cut short by a technical problem? Reopen it and send the candidate a new link. Their answers so far are kept.</p>
@@ -538,6 +504,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
       </Sheet>
         </div>
       </div>
+      </RecordingReview>
 
       {/* Last in the page so the sticky bar stays pinned to the foot of the screen the whole way down. Only a click here writes a decision. */}
       {nothingYet ? null : !blind && here ? (

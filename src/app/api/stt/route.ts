@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     .set({ sttCalls: sql`${candidates.sttCalls} + 1` })
     .where(and(eq(candidates.id, candidate.id), lt(candidates.sttCalls, STT_CALL_BUDGET)))
     .returning({ id: candidates.id });
-  if (!charged) return Response.json({ error: "Transcription limit reached. Please type your answers." }, { status: 429 });
+  if (!charged) return Response.json({ error: "This interview has reached its transcription limit. Please contact the recruiter." }, { status: 429 });
 
   try {
     const result = await transcribe({ model: ttsBackend() === "elevenlabs" ? elevenlabs.transcription(models.elevenLabsStt()) : models.stt(), audio, abortSignal: AbortSignal.timeout(30_000) });

@@ -43,7 +43,7 @@ describe("meeting interviews", () => {
     const { candidate, token } = await meetingInvite();
     expect(candidate.kind).toBe("meeting");
     expect(candidate.meetingProvider).toBe("lark");
-    const r = await consumeInvite(db, token, { mode: "voice", state: initialState(), now: t0 });
+    const r = await consumeInvite(db, token, { state: initialState(), now: t0 });
     expect(r).toEqual({ ok: false, reason: "not_found" });
   });
 

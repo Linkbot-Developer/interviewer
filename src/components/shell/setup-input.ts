@@ -1,4 +1,5 @@
 import { appUrl, capabilities, interviewsEnabled, isProduction } from "@/lib/env";
+import { recordingReadiness } from "@/lib/recording/availability";
 import type { SetupInput } from "./setup-notes";
 
 /**
@@ -15,5 +16,6 @@ export function setupInput(privacyContact: string | null | undefined): SetupInpu
     privacyContactMissing: !privacyContact,
     serverSpeechMissing: !caps.serverTts,
     avatarDegraded: caps.avatarDegraded,
+    recordingMissing: recordingReadiness().missing.map((m) => m.reason),
   };
 }

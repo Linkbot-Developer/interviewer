@@ -157,9 +157,9 @@ describe.skipIf(!BASE)("the interviewer against a real model", () => {
       const db = await openDb(process.env.LIVE_DB ?? "file:./data/eval-live.db");
       const now = new Date();
       await db.insert(jobs).values({ id: "live1", ...job, language: "en-US", status: "published", guide: GUIDE, createdAt: now, updatedAt: now }).onConflictDoNothing();
-      const { candidate, token } = await createInvite(db, { jobId: "live1", name: "Sam Lee", email: `sam${Math.random().toString(36).slice(2)}@example.com`, ttlDays: 7, allowText: true });
+      const { candidate, token } = await createInvite(db, { jobId: "live1", name: "Sam Lee", email: `sam${Math.random().toString(36).slice(2)}@example.com`, ttlDays: 7 });
       const before: InterviewState = { ...initialState(), roundIndex: BEHAVIORAL, askedInRound: 1, seedIndex: 1, ...(sc.start ?? {}) };
-      const started = await consumeInvite(db, token, { mode: "text", state: before, now: new Date(Date.now() - MIN) });
+      const started = await consumeInvite(db, token, { state: before, now: new Date(Date.now() - MIN) });
       if (!started.ok) throw new Error("could not start");
       await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "interviewer", roundId: GUIDE.rounds[BEHAVIORAL]!.id, text: Q[0]!, tMs: 0 });
       const cookie = `${CANDIDATE_COOKIE}=${candidate.id}.${started.sessionKey}`;
@@ -168,7 +168,7 @@ describe.skipIf(!BASE)("the interviewer against a real model", () => {
       let state = before;
       for (const said of sc.say) {
         const last = (await db.select().from(turns).where(eq(turns.candidateId, candidate.id))).filter((t) => t.role === "interviewer").sort((a, b) => b.seq - a.seq)[0]!;
-        const res = await fetch(`${BASE}/api/interview/turn`, { method: "POST", headers: { "content-type": "application/json", cookie, origin: BASE! }, body: JSON.stringify({ kind: "answer", text: said, source: "text", replyTo: last.seq }) });
+        const res = await fetch(`${BASE}/api/interview/turn`, { method: "POST", headers: { "content-type": "application/json", cookie, origin: BASE! }, body: JSON.stringify({ kind: "answer", text: said, source: "voice", replyTo: last.seq }) });
         expect(res.status, `turn for "${said.slice(0, 30)}"`).toBe(200);
         await res.text();
         const row = (await db.select().from(turns).where(eq(turns.candidateId, candidate.id))).filter((t) => t.role === "interviewer").sort((a, b) => b.seq - a.seq)[0]!;

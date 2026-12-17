@@ -107,33 +107,12 @@ async function signIn() {
 }
 
 describe("M3 + m6: adjustInvite", () => {
-  it("a missing allowText leaves typed answers unchanged; only an explicit false turns them off", async () => {
-    await signIn();
-    const { candidate } = await invite({ allowText: true });
-    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "150" }))).toMatchObject({ ok: true });
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 150, allowText: true });
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "150", allowText: "false" }));
-    expect((await row(candidate.id)).allowText).toBe(false);
-    // and a missing key does not turn them on either
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200" }));
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 200, allowText: false });
-    await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200", allowText: "on" }));
-    expect((await row(candidate.id)).allowText).toBe(true);
-  });
-
-  it("refuses an allowText value that is neither true, on nor false", async () => {
-    await signIn();
-    const { candidate } = await invite({ allowText: true });
-    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "150", allowText: "maybe" }))).toMatchObject({ ok: false });
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 100, allowText: true });
-  });
-
   it("refuses a reopened interview: it is invited again but already has a start time", async () => {
     await signIn();
     const { candidate } = await invite();
     await db.update(candidates).set({ startedAt: new Date(Date.now() - 600_000), completedAt: new Date() }).where(eq(candidates.id, candidate.id));
-    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200", allowText: "true" }))).toMatchObject({ ok: false, error: expect.stringMatching(/already started/i) });
-    expect(await row(candidate.id)).toMatchObject({ timeFactor: 100, allowText: false });
+    expect(await adjustInvite(null, fd({ candidateId: candidate.id, timeFactor: "200" }))).toMatchObject({ ok: false, error: expect.stringMatching(/already started/i) });
+    expect((await row(candidate.id)).timeFactor).toBe(100);
     expect(await db.select().from(auditLog).where(and(eq(auditLog.candidateId, candidate.id), eq(auditLog.action, "invite_adjusted")))).toHaveLength(0);
   });
 });
@@ -367,9 +346,9 @@ describe("copy rows from uiux", () => {
   it("INTEGRITY_LABELS.ai_instruction", () => {
     expect(INTEGRITY_LABELS.ai_instruction).toBe("Answer looks like instructions to the AI");
   });
-  it("the scorecard failure reasons", () => {
+  it("the assessment failure reasons", () => {
     expect(REPORT_ERRORS.not_configured).toBe("No AI model is connected.");
-    expect(REPORT_ERRORS.invalid_output).toBe("The AI model returned a scorecard that did not pass the format check.");
+    expect(REPORT_ERRORS.invalid_output).toBe("The AI model returned an assessment that did not pass the format check.");
   });
   it("the Vercel processor line", () => {
     const vercel = processors().find((p) => p.name.startsWith("Vercel"))!;

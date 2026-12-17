@@ -133,9 +133,8 @@ export async function fixture() {
   const row = (await c.execute({ sql: "select guide from jobs where id=?", args: [jobId] })).rows[0];
   const pub = await callAction("saveGuide", [jobId, JSON.parse(row.guide), true], { cookie });
   if (!pub.text.includes('"ok":true')) throw new Error("publish failed: " + pub.text.slice(0, 300));
-  async function invite(name = "Test Candidate", email = "cand@example.com", allowText = true) {
-    // wave 5: interviews are voice-only unless the recruiter ticks "Allow typed answers"; most checks drive the interview by typing
-    const res = await callAction("createInviteAction", [jobId, { name, email, allowText }], { cookie });
+  async function invite(name = "Test Candidate", email = "cand@example.com") {
+    const res = await callAction("createInviteAction", [jobId, { name, email }], { cookie });
     const token = /\/i\/([A-Za-z0-9_-]{20,})/.exec(res.text)?.[1];
     if (!token) throw new Error("invite failed: " + res.text.slice(0, 300));
     return token;
@@ -144,7 +143,7 @@ export async function fixture() {
 }
 
 /** Starts an interview with a token; returns the iv_session cookie. */
-export async function startInterview(token, mode = "text") {
+export async function startInterview(token, mode = "voice") {
   const res = await raw("/api/interview/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

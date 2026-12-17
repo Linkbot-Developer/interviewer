@@ -16,6 +16,8 @@ export type RecordingSummary = {
   pending: number;
   /** Pieces that never arrived or could not be processed. Their time shows as a gap. */
   missing: number;
+  /** The candidate's browser said it could not record (from the start, or from some point on). */
+  unrecorded: boolean;
 };
 
 export async function loadRecording(db: Db, candidateId: string): Promise<RecordingSummary> {
@@ -29,6 +31,7 @@ export async function loadRecording(db: Db, candidateId: string): Promise<Record
     totalS,
     pending: rows.filter((r) => r.state === "open" || r.state === "uploaded").length,
     missing: rows.filter((r) => r.state === "lost" || r.state === "failed").length,
+    unrecorded: rows.some((r) => r.state === "unrecorded"),
   };
 }
 
@@ -69,6 +72,8 @@ export async function auditOncePerDay(db: Db, actor: string, candidate: Candidat
 /** What the review page's player needs. Null when nothing has been recorded or is on its way. */
 export async function recordingView(db: Db, candidateId: string, blind: boolean) {
   const rec = await loadRecording(db, candidateId);
+  // Nothing recorded at all (the browser could not record, or never reached the server): the review page keeps its usual
+  // layout and says so in a note. A browser that stopped partway is shown with the player.
   if (rec.placed.length === 0 && rec.pending === 0 && rec.missing === 0) return null;
   const { starts } = await loadTurnStarts(db, candidateId, rec.placed);
   const base = `/api/candidates/${encodeURIComponent(candidateId)}/recording`;
@@ -82,6 +87,7 @@ export async function recordingView(db: Db, candidateId: string, blind: boolean)
     totalS: rec.totalS,
     pending: rec.pending,
     missing: rec.missing,
+    unrecorded: rec.unrecorded,
     recreated: rec.placed.some((p) => p.filled > 0),
     audioOnly: blind,
   };

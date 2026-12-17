@@ -105,7 +105,6 @@ const rateAll = async (candidateId: string, score = "3") => {
 beforeAll(async () => {
   // This file tests the behaviour with the review gates open; p2-review-fix1.test.ts covers them shut.
   reviewGates.liveAt = new Date(0);
-  reviewGates.assistedAllowed = true;
   process.env.RECRUITER_EMAIL = ENV_EMAIL;
   process.env.RECRUITER_PASSWORD_HASH = saltHash("bootstrap-password-1");
   process.env.SESSION_SECRET = "x".repeat(40);
@@ -130,41 +129,65 @@ beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", "x".repeat(40));
 });
 
-describe("assessmentView: Rate first never returns AI numbers (D7)", () => {
-  it("returns quotes only, before and after the viewer has rated every competency", async () => {
-    const c = await completed();
+describe("assessmentView: Rate first opens the AI's assessment once the viewer has scored every competency", () => {
+  const hidden = (v: NonNullable<Awaited<ReturnType<typeof getReviewView>>>) => {
+    expect(v.aiVisible).toBe(false);
+    expect(v).not.toHaveProperty("overall");
+    expect(v.competencies).toHaveLength(compIds.length);
+    for (const comp of v.competencies) {
+      expect(comp).not.toHaveProperty("ai");
+      expect(comp.quotes[0]?.quote).toBe("I led the migration");
+    }
+    expect(JSON.stringify(v)).not.toContain("3.62");
+    expect(JSON.stringify(v)).not.toContain("Gave a concrete example");
+  };
+
+  it("returns quotes only until the last competency is scored, then the fit, narrative, scores and rationales", async () => {
+    let c = await completed();
+    while (secondRatingDraw(c.id) < SECOND_RATING_SHARE) c = await completed(); // a drawn interview is covered by the second-rater test
     await signInAs(userA.email, userA.id);
-    const check = (v: NonNullable<Awaited<ReturnType<typeof getReviewView>>>) => {
-      expect(v.aiVisible).toBe(false);
-      expect(v).not.toHaveProperty("band");
-      expect(v).not.toHaveProperty("weightedScore");
-      expect(v.summary).toBeUndefined();
-      expect(v.competencies).toHaveLength(compIds.length);
-      for (const comp of v.competencies) {
-        expect(comp).not.toHaveProperty("aiScore");
-        expect(comp.rationale).toBeUndefined();
-        expect(comp.quotes[0]?.quote).toBe("I led the migration");
-      }
-      expect(JSON.stringify(v)).not.toContain("3.62");
-    };
     let v = (await getReviewView(db, c.id, viewerA()))!;
-    check(v);
+    hidden(v);
     expect(v.unrated).toEqual(compIds);
-    await rateAll(c.id, "4");
+    for (const id of compIds.slice(0, -1)) await setReviewerScore(c.id, id, fd({ score: "4" }));
     v = (await getReviewView(db, c.id, viewerA()))!;
-    check(v);
-    expect(v.unrated).toEqual([]);
+    hidden(v);
+    expect(v.unrated).toEqual([compIds.at(-1)]);
     expect(await db.select().from(aiViews).where(eq(aiViews.candidateId, c.id))).toHaveLength(0);
+    await setReviewerScore(c.id, compIds.at(-1)!, fd({ score: "4" }));
+    v = (await getReviewView(db, c.id, viewerA()))!;
+    expect(v.unrated).toEqual([]);
+    expect(v.aiVisible).toBe(true);
+    expect(v.overall).toMatchObject({ band: "solid", weightedScore: 3.62, coverage: 1, strengths: ["Clear examples"], gaps: ["Little on stakeholders"] });
+    expect(v.overall?.summary).toMatch(/summary/);
+    expect(v.competencies.map((x) => x.ai?.score)).toEqual(report().competencies.map((x) => x.score));
+    expect(v.competencies.every((x) => x.ai?.rationale === "Gave a concrete example.")).toBe(true);
+    // Revealing it is an exposure: the first time is recorded, so later ratings are told apart in the agreement figures.
+    expect(await db.select().from(aiViews).where(eq(aiViews.candidateId, c.id))).toHaveLength(1);
+    // Another reviewer who has scored nothing still sees no AI numbers.
+    hidden((await getReviewView(db, c.id, viewerB()))!);
   });
 
-  it("Assisted shows the numbers at once, to anyone", async () => {
+  it("a cleared score counts as not scored, so the assessment closes again until it is scored", async () => {
+    let c = await completed();
+    while (secondRatingDraw(c.id) < SECOND_RATING_SHARE) c = await completed();
+    await signInAs(userA.email, userA.id);
+    await rateAll(c.id, "3");
+    expect((await getReviewView(db, c.id, viewerA()))!.aiVisible).toBe(true);
+    await setReviewerScore(c.id, compIds[0]!, fd({ score: "" }));
+    const v = (await getReviewView(db, c.id, viewerA()))!;
+    expect(v.unrated).toEqual([compIds[0]]);
+    hidden(v);
+  });
+
+  it("Assisted shows the AI's assessment at once, to anyone", async () => {
     const c = await completed("jobA");
     const v = (await getReviewView(db, c.id, viewerB()))!;
     expect(v.aiVisible).toBe(true);
-    expect(v.band).toBe("solid");
-    expect(v.weightedScore).toBe(3.62);
-    expect(v.competencies.map((x) => x.aiScore)).toEqual(report().competencies.map((x) => x.score));
-    expect(v.summary).toMatch(/summary/);
+    expect(v.overall?.band).toBe("solid");
+    expect(v.overall?.weightedScore).toBe(3.62);
+    expect(v.competencies.map((x) => x.ai?.score)).toEqual(report().competencies.map((x) => x.score));
+    expect(v.overall?.summary).toMatch(/summary/);
   });
 
   it("every existing and new job defaults to rate_first", async () => {
@@ -179,7 +202,17 @@ describe("assessmentView: Rate first never returns AI numbers (D7)", () => {
     expect(view.aiVisible).toBe(false);
     expect(JSON.stringify(view)).not.toContain("3.62");
     expect(JSON.stringify(view)).not.toContain("solid");
-    expect(assessmentView({ ...job!, reviewMode: "assisted" }, c, report(), [], viewerA()).band).toBe("solid");
+    expect(assessmentView({ ...job!, reviewMode: "assisted" }, c, report(), [], viewerA()).overall?.band).toBe("solid");
+    // Rate first: every competency scored by this viewer opens it; the same scores from someone else do not.
+    const rows = (who: { email: string; userId: string | null }, role: "first" | "second" = "first") =>
+      compIds.map((competencyId, i) => ({ id: `r${i}${role}`, competencyId, score: 3, raterEmail: who.email, raterUserId: who.userId, role, createdAt: t0 }));
+    expect(assessmentView(job!, c, report(), rows(viewerA()), viewerA()).overall?.band).toBe("solid");
+    expect(assessmentView(job!, c, report(), rows(viewerB()), viewerA()).aiVisible).toBe(false);
+    // Whoever may still give the blind second rating sees nothing, in either mode; the first rater does.
+    const drawn = { ...c, secondRating: "requested" as const };
+    expect(assessmentView({ ...job!, reviewMode: "assisted" }, drawn, report(), rows(viewerA()), viewerB()).aiVisible).toBe(false);
+    expect(assessmentView({ ...job!, reviewMode: "assisted" }, drawn, report(), [...rows(viewerA()), ...rows(viewerB(), "second")], viewerB()).aiVisible).toBe(false);
+    expect(assessmentView({ ...job!, reviewMode: "assisted" }, drawn, report(), rows(viewerA()), viewerA()).aiVisible).toBe(true);
   });
 
   it("records sawAiAt once, the first time numbers are returned; later ratings carry it, earlier ones do not", async () => {
@@ -310,8 +343,10 @@ describe("blind second rating", () => {
     expect(v.secondRating).toBe("requested");
     await saveSecondRating(c.id, compIds.at(-1)!, fd({ score: "5" }));
     v = (await getReviewView(db, c.id, viewerB()))!;
-    expect(v.aiVisible).toBe(false); // Rate first: never, even after rating
+    // The second rating is done and every competency carries this person's score: Rate first opens the AI's assessment.
     expect(v.secondRating).toBe("done");
+    expect(v.aiVisible).toBe(true);
+    expect(v.overall?.band).toBe("solid");
     // The first rater's numbers are never in the second rater's view.
     expect(v.myRatings.some((r) => r.score === 2)).toBe(false);
     const rows = await db.select().from(ratings).where(eq(ratings.candidateId, c.id));
@@ -382,9 +417,10 @@ describe("review mode", () => {
 });
 
 describe("compare data respects the rule", () => {
-  it("returns no AI number in Rate first, before and after rating, and a viewer's own ratings only", async () => {
+  it("in Rate first returns AI numbers only for an interview this viewer has scored in full, and a viewer's own ratings only", async () => {
     const [job] = await db.select().from(jobs).where(eq(jobs.id, "job1"));
-    const c = await completed();
+    let c = await completed();
+    while (secondRatingDraw(c.id) < SECOND_RATING_SHARE) c = await completed();
     await signInAs(userA.email, userA.id);
     const rowOf = async (viewer: { email: string; userId: string }) => (await comparison(db, job!, viewer)).rows.find((r) => r.candidate.id === c.id)!;
     let row = await rowOf(viewerA());
@@ -394,12 +430,13 @@ describe("compare data respects the rule", () => {
     expect(row.cells.every((x) => x.ai === null && x.reviewer === null)).toBe(true);
     await rateAll(c.id, "2");
     row = await rowOf(viewerA());
-    expect(row.aiVisible).toBe(false);
-    expect(row.report).toBeNull();
-    expect(row.cells.every((x) => x.ai === null)).toBe(true);
+    expect(row.aiVisible).toBe(true);
+    expect(row.report?.band).toBe("solid");
+    expect(row.cells.map((x) => x.ai)).toEqual(report().competencies.map((x) => x.score));
     expect(row.cells.every((x) => x.reviewer === 2)).toBe(true);
-    // B has rated nothing: sees none of A's ratings.
+    // B has rated nothing: sees neither A's ratings nor the AI's numbers.
     const other = await rowOf(viewerB());
+    expect(other.aiVisible).toBe(false);
     expect(other.cells.every((x) => x.ai === null && x.reviewer === null)).toBe(true);
   });
 
@@ -418,9 +455,12 @@ describe("compare data respects the rule", () => {
     const { rows } = await comparison(db, job!, viewerB());
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) {
-      expect(r.aiVisible).toBe(true);
-      expect(r.report?.band).toBe("solid");
+      // B rated none of these first, so an interview waiting for its blind second rating stays blind to B, as on the review page.
+      const blind = r.candidate.secondRating === "requested";
+      expect(r.aiVisible, r.candidate.name).toBe(!blind);
+      expect(r.report?.band).toBe(blind ? undefined : "solid");
     }
+    expect(rows.find((r) => r.candidate.id === c.id)!.aiVisible).toBe(true);
     expect(await db.select().from(aiViews).where(eq(aiViews.candidateId, c.id))).toHaveLength(1);
   });
 });
@@ -477,7 +517,7 @@ describe("exports respect the rule", () => {
   const csv = async (jobId: string) => (await jobExport(new Request("http://x"), params(jobId))).text();
   const rowFor = (text: string, name: string) => text.split("\n").find((l) => l.startsWith(name)) ?? "";
 
-  it("job export: band, weighted score and AI scores are blank per candidate in Rate first, rated or not", async () => {
+  it("job export in Rate first: fit, weighted score and AI scores are blank until the exporting person has scored that candidate in full", async () => {
     const c = await completed();
     await signInAs(userA.email, userA.id);
     let line = rowFor(await csv("job1"), c.name);
@@ -486,12 +526,14 @@ describe("exports respect the rule", () => {
     expect(line).not.toContain(BAND_LABELS.solid.label);
     await rateAll(c.id, "2");
     line = rowFor(await csv("job1"), c.name);
-    expect(line).not.toContain("3.62");
-    expect(line).not.toContain(BAND_LABELS.solid.label);
-    // The exporting person's own ratings are there; B's file has none of them.
+    expect(line).toContain("3.62");
+    expect(line).toContain(BAND_LABELS.solid.label);
+    // The exporting person's own ratings are there; B's file has none of them, and no AI numbers either.
     expect(line.split(",").filter((x) => x === "2").length).toBe(compIds.length);
     await signInAs(userB.email, userB.id);
-    expect(rowFor(await csv("job1"), c.name).split(",").filter((x) => x === "2")).toHaveLength(0);
+    const other = rowFor(await csv("job1"), c.name);
+    expect(other.split(",").filter((x) => x === "2")).toHaveLength(0);
+    expect(other).not.toContain("3.62");
   });
 
   it("job export keeps a scorecard-source column that does not depend on visibility", async () => {
@@ -508,13 +550,13 @@ describe("exports respect the rule", () => {
     expect(line).toContain(BAND_LABELS.solid.label);
   });
 
-  it("candidate export in Rate first: no AI numbers or rationale ever, quotes always; own ratings only", async () => {
+  it("candidate export in Rate first: AI numbers and rationale only once the exporting person has scored every competency, quotes always; own ratings only", async () => {
     // An interview not drawn for a blind second rating: for a drawn one the second rater's copy has no quotes (item 9, p2-review-fix1.test.ts).
     let c = await completed();
     while (secondRatingDraw(c.id) < SECOND_RATING_SHARE) c = await completed();
     await signInAs(userA.email, userA.id);
     const body = async () => JSON.parse(await (await candidateExport(new Request("http://x"), params(c.id))).text());
-    const check = (packet: { aiAssessment: unknown }) => {
+    const withheld = (packet: { aiAssessment: unknown }) => {
       const text = JSON.stringify(packet.aiAssessment);
       expect(text).not.toContain("3.62");
       expect(text).not.toContain("solid");
@@ -522,15 +564,17 @@ describe("exports respect the rule", () => {
       expect(text).toContain("I led the migration");
     };
     let packet = await body();
-    check(packet);
+    withheld(packet);
     expect(packet.aiAssessment.producedBy).toBe("test-model");
     await rateAll(c.id, "5");
     packet = await body();
-    check(packet);
+    expect(packet.aiAssessment.band).toBe("solid");
+    expect(packet.aiAssessment.weightedScore).toBe(3.62);
+    expect(packet.aiAssessment.withheld).toBeUndefined();
     expect(Object.values(packet.humanReview.reviewerScores as Record<string, number>)).toEqual(compIds.map(() => 5));
     await signInAs(userB.email, userB.id);
     packet = await body();
-    check(packet);
+    withheld(packet);
     expect(packet.humanReview.reviewerScores ?? {}).toEqual({});
   });
 

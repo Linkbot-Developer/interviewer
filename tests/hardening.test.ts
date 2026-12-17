@@ -58,8 +58,8 @@ afterEach(() => {
 });
 
 async function started(name = "Sam Lee") {
-  const { token } = await createInvite(db, { jobId: "job1", name, email: "sam@example.com", ttlDays: 7, allowText: true });
-  const result = await consumeInvite(db, token, { mode: "text", state: initialState() });
+  const { token } = await createInvite(db, { jobId: "job1", name, email: "sam@example.com", ttlDays: 7 });
+  const result = await consumeInvite(db, token, { state: initialState() });
   if (!result.ok) throw new Error("invite did not start");
   return result.candidate;
 }
@@ -71,7 +71,7 @@ const drain = async (stream: ReadableStream<Uint8Array>) => {
     /* read to the end so the turn is saved */
   }
 };
-const answer = (text: string) => ({ kind: "answer" as const, text, source: "text" as const });
+const answer = (text: string) => ({ kind: "answer" as const, text, source: "voice" as const });
 
 describe("turn handling", () => {
   it("rejects an answer when the interviewer has not asked yet", async () => {
@@ -211,7 +211,7 @@ describe("reopening", () => {
     const c = await started();
     const state = { ...initialState(), roundIndex: 2, askedInRound: 1 };
     const left = new Date(c.startedAt!.getTime() + 5 * 60_000);
-    const { token } = await createInvite(db, { jobId: "job1", name: "x", email: "x@example.com", ttlDays: 7, allowText: true });
+    const { token } = await createInvite(db, { jobId: "job1", name: "x", email: "x@example.com", ttlDays: 7 });
     // What the recruiter's reopen action writes: a fresh unconsumed token on the same candidate.
     const { hashToken } = await import("@/lib/invite");
     await db
@@ -219,7 +219,7 @@ describe("reopening", () => {
       .set({ state, status: "invited", tokenHash: hashToken(`${token}x`), tokenConsumedAt: null, sessionHash: null, completedAt: left, lastSeenAt: left })
       .where(eq(candidates.id, c.id));
     const back = new Date(left.getTime() + 60 * 60_000);
-    const result = await consumeInvite(db, `${token}x`, { mode: "text", state: initialState(), now: back });
+    const result = await consumeInvite(db, `${token}x`, { state: initialState(), now: back });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.candidate.state?.roundIndex).toBe(2);
@@ -282,8 +282,8 @@ describe("recruiter sessions", () => {
 
 describe("deletion", () => {
   it("leaves no trace of the name, email or answers in the database file", async () => {
-    const { token, candidate } = await createInvite(db, { jobId: "job1", name: "Zebedee Quillfeather", email: "zebedee.quill@example.com", ttlDays: 7, allowText: true });
-    await consumeInvite(db, token, { mode: "text", state: initialState() });
+    const { token, candidate } = await createInvite(db, { jobId: "job1", name: "Zebedee Quillfeather", email: "zebedee.quill@example.com", ttlDays: 7 });
+    await consumeInvite(db, token, { state: initialState() });
     await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "candidate", roundId: "intro", text: "I studied marine xylophone engineering in Ouagadougou.", tMs: 0, source: "text" });
     const onDisk = () => [dbFile, `${dbFile}-wal`].filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
     expect(onDisk()).toContain("Quillfeather");

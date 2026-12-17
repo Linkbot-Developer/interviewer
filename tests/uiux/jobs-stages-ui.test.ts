@@ -103,14 +103,16 @@ describe("invite dialog: combined regression and staged format", () => {
     expect(gatedKey("open", { id: "r2", email: "a@x.com" })).not.toBe(a);
     // the scheduled form moves its key on after a success and when the email changes
     const src = read("src/components/jobs/stages/stage-schedule.tsx");
-    expect(src).toMatch(/setSeq\(\(n\) => n \+ 1\);\s*setTimeFactor\(100\);\s*setAllowText\(false\);\s*setName\(""\)/);
+    expect(src).toMatch(/setSeq\(\(n\) => n \+ 1\);\s*setTimeFactor\(100\);\s*setName\(""\)/);
     expect(src).toMatch(/setEmail\(e\.target\.value\); setSeq/);
   });
-  it("sends extra time and typed answers in the staged invite calls, and offers them when scheduling", () => {
-    expect(read("src/components/jobs/stages/stage-invite.tsx")).toContain("timeFactor: r.timeFactor, allowText: r.allowText");
-    expect(read("src/components/jobs/stages/stage-schedule.tsx")).toContain("timeZone: tz, timeFactor, allowText");
+  it("sends extra time, and never typed answers, in the staged invite calls, and offers extra time when scheduling", () => {
+    expect(read("src/components/jobs/stages/stage-invite.tsx")).toContain("timeFactor: r.timeFactor, idempotencyKey");
+    expect(read("src/components/jobs/stages/stage-schedule.tsx")).toContain("timeZone: tz, timeFactor, idempotencyKey");
+    for (const f of ["stage-invite.tsx", "stage-schedule.tsx"]) expect(read(`src/components/jobs/stages/${f}`)).not.toContain("allowText");
     const sched = html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "scheduled", stages } }));
     expect(sched).toContain("Adjustments");
+    expect(sched).not.toMatch(/typed answers/i);
     const ai = stages.slice(0, 2);
     expect(html(h(InviteDialog, { jobId: "j", description: "d", stageJob: { mode: "gated", stages: ai } }))).not.toContain("Meeting stages are not adjusted");
   });

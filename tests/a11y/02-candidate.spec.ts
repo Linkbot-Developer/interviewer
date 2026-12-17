@@ -1,17 +1,12 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { activeDescription, ariaSnap, axe, contrast, finishInterview, focusAudit, LIVE_LOG_SCRIPT, readSeed, save, targets, ANSWER } from "./lib";
+import { expect, test, type Page } from "@playwright/test";
+import { say } from "../../e2e/fake-speech";
+import { activeDescription, ariaSnap, axe, contrast, finishInterview, focusAudit, fresh, readSeed, save, sendAnswer, targets, ANSWER } from "./lib";
 
 test.describe.configure({ mode: "serial" });
 const seed = readSeed();
 
-async function fresh(browser: Browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await context.addInitScript({ content: LIVE_LOG_SCRIPT });
-  return { context, page: await context.newPage() };
-}
-
-/** Consent, continue and join in text mode using the keyboard only; records where focus lands after each step. */
-async function joinTextByKeyboard(page: Page, link: string, trail: Record<string, unknown>) {
+/** Consent, continue, camera and microphone, join, then sound off, using the keyboard only; records where focus lands after each step. */
+async function joinByKeyboard(page: Page, link: string, trail: Record<string, unknown>) {
   await page.goto(link);
   await page.getByRole("checkbox").focus();
   await page.keyboard.press("Space");
@@ -20,11 +15,19 @@ async function joinTextByKeyboard(page: Page, link: string, trail: Record<string
   await page.getByRole("heading", { name: /Check your camera/ }).waitFor();
   trail.focusAfterContinue = await activeDescription(page);
   trail.titleAfterContinue = await page.title();
-  await page.getByRole("button", { name: "Join in text-only mode" }).focus();
+  await page.getByRole("button", { name: "Turn on camera and microphone" }).focus();
   await page.keyboard.press("Enter");
-  await page.locator("#answer").waitFor();
+  const join = page.getByRole("button", { name: "Join interview" });
+  await expect(join).toBeEnabled();
+  trail.focusAfterTurnOn = await activeDescription(page);
+  await join.focus();
+  await page.keyboard.press("Enter");
+  const soundOff = page.getByRole("button", { name: "Turn sound off" });
+  await soundOff.waitFor();
   trail.focusAfterJoin = await activeDescription(page);
   trail.titleInRoom = await page.title();
+  await soundOff.focus();
+  await page.keyboard.press("Enter");
 }
 
 const listening = (page: Page) => page.getByText(/^Your turn/).first().waitFor({ timeout: 60_000 });
@@ -45,7 +48,7 @@ test("link-invalid and link-expired screens", async ({ browser }) => {
 });
 
 test("lobby: notice step and device step, keyboard only", async ({ browser }) => {
-  const { context, page } = await fresh(browser);
+  const { context, page } = await fresh(browser, { blockMic: true });
   const trail: Record<string, unknown> = {};
   await page.goto(seed.invites.lobby!.link);
   await expect(page.getByRole("heading", { name: "Your interviewer is an AI" })).toBeVisible();
@@ -95,10 +98,10 @@ test("lobby: notice step and device step, keyboard only", async ({ browser }) =>
   await context.close();
 });
 
-test("room in text mode: states, focus, live regions, End confirmation, closing", async ({ browser }) => {
+test("room: states, focus, live regions, End confirmation, closing", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
-  await joinTextByKeyboard(page, seed.invites.main!.link, trail);
+  await joinByKeyboard(page, seed.invites.main!.link, trail);
   await listening(page);
   trail.titleListening = await page.title();
   trail.headings = await page.evaluate(() => [...document.querySelectorAll("h1,h2,h3")].map((h) => h.tagName + " " + h.textContent));
@@ -106,8 +109,6 @@ test("room in text mode: states, focus, live regions, End confirmation, closing"
   trail.landmarks = await page.evaluate(() =>
     ["header", "main", "footer", "form", "section[aria-label]", "aside"].map((s) => ({ s, n: document.querySelectorAll(s).length })),
   );
-  trail.answerBoxOutsideMain = await page.evaluate(() => !document.querySelector("main")?.contains(document.querySelector("#answer")));
-  trail.answerBoxDescribedBy = await page.locator("#answer").getAttribute("aria-describedby");
   trail.timerMarkup = await page.evaluate(() => document.querySelector('[aria-label="Elapsed time"]')?.outerHTML.slice(0, 200));
   trail.progressMarkup = await page.evaluate(() => document.querySelector("header ol")?.outerHTML.slice(0, 600));
   trail.toggleButtons = await page.evaluate(() => [...document.querySelectorAll("footer button")].map((b) => ({ label: b.textContent, pressed: b.getAttribute("aria-pressed") })));
@@ -116,13 +117,13 @@ test("room in text mode: states, focus, live regions, End confirmation, closing"
     return { scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, tabbable: p.tabIndex >= 0, overflowY: getComputedStyle(p).overflowY };
   });
 
-  await axe(page, "room-text-listening");
-  await ariaSnap(page, "room-text-listening");
-  await contrast(page, "room-text-listening");
-  await targets(page, "room-text-listening");
-  await focusAudit(page, "room-text-listening", 30);
+  await axe(page, "room-listening");
+  await ariaSnap(page, "room-listening");
+  await contrast(page, "room-listening");
+  await targets(page, "room-listening");
+  await focusAudit(page, "room-listening", 30);
 
-  // Sound on (text mode) -> interviewer speaks; hold the "thinking" state with a delayed response.
+  // Sound on, so the interviewer speaks; hold the "thinking" state with a delayed response.
   await page.getByRole("button", { name: "Turn sound on" }).click();
   trail.soundToggleAfterClick = await page.evaluate(() => ({ label: document.querySelector("footer button:last-child")?.textContent, buttons: [...document.querySelectorAll("footer button")].map((b) => `${b.textContent}|pressed=${b.getAttribute("aria-pressed")}`) }));
   await page.route("**/api/interview/turn", async (r) => {
@@ -130,15 +131,10 @@ test("room in text mode: states, focus, live regions, End confirmation, closing"
     await r.continue();
   });
   await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
-  await page.locator("#answer").fill(ANSWER);
-  // Enter while the interviewer is busy is silently ignored: prove it by typing during thinking.
-  await page.locator("#answer").press("Enter");
+  await say(page, ANSWER);
   await page.getByText("Anna is thinking…").waitFor();
   await axe(page, "room-thinking");
   await contrast(page, "room-thinking");
-  await page.locator("#answer").fill("typed while thinking");
-  await page.locator("#answer").press("Enter");
-  trail.enterWhileThinking = { draftStillThere: await page.locator("#answer").inputValue(), feedbackShown: await page.getByRole("alert").count() };
   await page.getByText("Anna is speaking").waitFor({ timeout: 30_000 });
   trail.speakingStatusSeen = true;
   await axe(page, "room-speaking");
@@ -185,10 +181,9 @@ test("room in text mode: states, focus, live regions, End confirmation, closing"
 test("early end path and closing screen variant", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
-  await joinTextByKeyboard(page, seed.invites.early!.link, trail);
+  await joinByKeyboard(page, seed.invites.early!.link, trail);
   await listening(page);
-  await page.locator("#answer").fill(ANSWER);
-  await page.locator("#answer").press("Enter");
+  await sendAnswer(page, ANSWER);
   await listening(page);
   await page.getByRole("button", { name: "End", exact: true }).click();
   await page.getByRole("button", { name: "End interview now" }).click();
@@ -200,10 +195,10 @@ test("early end path and closing screen variant", async ({ browser }) => {
 test("reconnecting overlay", async ({ browser }) => {
   const { context, page } = await fresh(browser);
   const trail: Record<string, unknown> = {};
-  await joinTextByKeyboard(page, seed.invites.offline!.link, trail);
+  await joinByKeyboard(page, seed.invites.offline!.link, trail);
   await listening(page);
   await page.evaluate(() => ((window as unknown as { __live: unknown[] }).__live.length = 0));
-  await page.locator("#answer").focus();
+  await page.getByRole("button", { name: "Mute" }).focus();
   await context.setOffline(true);
   await page.getByText("Reconnecting…").waitFor({ timeout: 15_000 });
   trail.focusWhenOverlayAppears = await activeDescription(page);
@@ -211,13 +206,12 @@ test("reconnecting overlay", async ({ browser }) => {
   await axe(page, "room-reconnecting");
   await ariaSnap(page, "room-reconnecting");
   await contrast(page, "room-reconnecting");
-  // Can a keyboard user still reach controls while the overlay is up? Is the textarea hidden behind it?
+  // Can a keyboard user still reach controls while the overlay is up?
   trail.overlayCovers = await page.evaluate(() => {
     const ov = document.querySelector('[role="alert"]')!.getBoundingClientRect();
-    const ta = document.querySelector("#answer")!.getBoundingClientRect();
     const footer = document.querySelector("footer")!.getBoundingClientRect();
     const covers = (r: DOMRect) => r.top >= ov.top && r.bottom <= ov.bottom;
-    return { overlay: [Math.round(ov.top), Math.round(ov.bottom)], textareaCovered: covers(ta), footerCovered: covers(footer), inertOrAriaHiddenBehind: !!document.querySelector("[inert],[aria-hidden=true] #answer") };
+    return { overlay: [Math.round(ov.top), Math.round(ov.bottom)], footerCovered: covers(footer), inertBehind: !!document.querySelector("[inert]") };
   });
   await context.setOffline(false);
   await page.getByText("Reconnecting…").waitFor({ state: "detached", timeout: 30_000 });

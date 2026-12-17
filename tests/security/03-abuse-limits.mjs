@@ -57,7 +57,7 @@ await bodyTest("B2", "a 150 MB POST to /api/interview/turn (candidate session) i
 
   const bad = {};
   for (let i = 0; i < 14; i++) { // wave 3: only FAILED attempts count, cap 300 / 10 min without a trusted proxy, so send 350
-    const rs = await Promise.all(Array.from({ length: 25 }, () => raw("/api/interview/start", { method: "POST", headers: J, body: JSON.stringify({ token: "Z".repeat(43), consent: true, mode: "text" }) })));
+    const rs = await Promise.all(Array.from({ length: 25 }, () => raw("/api/interview/start", { method: "POST", headers: J, body: JSON.stringify({ token: "Z".repeat(43), consent: true, mode: "voice" }) })));
     for (const x of rs) bad[x.status] = (bad[x.status] ?? 0) + 1;
   }
   check("B4", "350 unauthenticated start attempts with random tokens are rate-limited (cap 300 failures per 10 min: expect 50 x 429)", bad[429] === 50 && bad[410] === 300, JSON.stringify(bad));

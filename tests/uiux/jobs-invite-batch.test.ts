@@ -69,18 +69,18 @@ describe("createBatch", () => {
   });
 
   it("sends each row's own adjustments and nobody else's", async () => {
-    const sent: Pick<InviteRow, "name" | "timeFactor" | "allowText">[] = [];
+    const sent: Pick<InviteRow, "name" | "timeFactor">[] = [];
     await createBatch(
-      [row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com", { timeFactor: 125 }), row("c", "Chen", "c@example.com", { allowText: true })],
+      [row("a", "Aisha", "a@example.com"), row("b", "Ben", "b@example.com", { timeFactor: 125 }), row("c", "Chen", "c@example.com", { timeFactor: 200 })],
       async (r) => {
-        sent.push({ name: r.name, timeFactor: r.timeFactor, allowText: r.allowText });
+        sent.push({ name: r.name, timeFactor: r.timeFactor });
         return ok(r.name);
       },
     );
     expect(sent).toEqual([
-      { name: "Aisha", timeFactor: 100, allowText: false },
-      { name: "Ben", timeFactor: 125, allowText: false },
-      { name: "Chen", timeFactor: 100, allowText: true },
+      { name: "Aisha", timeFactor: 100 },
+      { name: "Ben", timeFactor: 125 },
+      { name: "Chen", timeFactor: 200 },
     ]);
   });
 });
@@ -89,7 +89,7 @@ describe("calendar invitation for an AI interview", () => {
   const a = row("a", "  Aisha ", " a@example.com ", { startsAt: "2027-03-02T09:30" });
 
   it("sends nothing about time unless an invitation is asked for", () => {
-    expect(aiInviteInput(a, false, "Asia/Singapore")).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, allowText: false, kind: "ai" });
+    expect(aiInviteInput(a, false, "Asia/Singapore")).toEqual({ name: "Aisha", email: "a@example.com", timeFactor: 100, kind: "ai" });
   });
 
   it("sends the instant, the zone and the flag when it is asked for", () => {

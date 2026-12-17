@@ -22,5 +22,8 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
+    // The candidate room is voice only: Chrome's fake camera and microphone, with no permission prompt.
+    // lib.ts `fresh` adds e2e/fake-speech.ts in place of speech recognition.
+    launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
   },
 });

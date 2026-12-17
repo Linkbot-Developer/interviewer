@@ -44,12 +44,13 @@ export const reportDraftSchema = z.object({
 export const BANDS = ["strong", "solid", "mixed", "limited", "insufficient"] as const;
 export type Band = (typeof BANDS)[number];
 
+/** The band as the AI's fit for the role: a reading of the rubric scores, never a decision. */
 export const BAND_LABELS: Record<Band, { label: string; hint: string }> = {
-  strong: { label: "Strong evidence", hint: "Answers met the top of the rubric on most weighted competencies." },
-  solid: { label: "Solid evidence", hint: "Answers met the rubric on most weighted competencies." },
-  mixed: { label: "Mixed evidence", hint: "Some competencies were evidenced well, others thinly." },
-  limited: { label: "Limited evidence", hint: "Answers gave little evidence against the rubric." },
-  insufficient: { label: "Not enough evidence", hint: "Too little of the interview was completed to summarise." },
+  strong: { label: "Strong fit", hint: "Answers met the top of the rubric on most weighted competencies." },
+  solid: { label: "Good fit", hint: "Answers met the rubric on most weighted competencies." },
+  mixed: { label: "Possible fit", hint: "Some competencies were evidenced well, others thinly." },
+  limited: { label: "Weak fit", hint: "Answers gave little evidence against the rubric." },
+  insufficient: { label: "Not enough evidence", hint: "Too little of the interview was completed to judge fit." },
 };
 
 export type DeliveryMetrics = {

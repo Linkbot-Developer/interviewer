@@ -24,7 +24,7 @@ vi.mock("ai", async (importOriginal) => {
 vi.mock("@/lib/auth", () => ({ getRecruiter: async () => ({ email: "qa@example.com", sessionId: "s" }) }));
 
 import { openDb, type Db } from "@/lib/db";
-import { jobs, turns } from "@/lib/db/schema";
+import { candidates, jobs, turns } from "@/lib/db/schema";
 import { templateGuide } from "@/lib/guide/mock";
 import { initialState } from "@/lib/interview/state";
 import { consumeInvite, createInvite, sessionCookieValue } from "@/lib/invite";
@@ -37,9 +37,9 @@ const jobIn = { title: "Backend Engineer", description: "Build services.", senio
 const guideRound = () => templateGuide(jobIn).rounds[0]!.id;
 
 /** A started candidate whose interviewer has asked question seq 1. */
-async function candidateAsked(allowText = true) {
-  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, now: t0, allowText });
-  const started = await consumeInvite(db, token, { mode: "voice", state: initialState(), now: t0 });
+async function candidateAsked() {
+  const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, now: t0 });
+  const started = await consumeInvite(db, token, { state: initialState(), now: t0 });
   if (!started.ok) throw new Error("could not start");
   await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "interviewer", roundId: guideRound(), text: "Tell me about a hard project.", tMs: 0 });
   cookieJar.value = sessionCookieValue(candidate.id, started.sessionKey);
@@ -156,15 +156,16 @@ describe("/api/interview/turn provenance", () => {
     expect((await candidateTurns(c.id))[0]).toMatchObject({ source: "device", durationMs: 4200 });
   });
 
-  it("keeps typed answers as text, and still refuses them unless the invitation allows typing", async () => {
-    const allowed = await candidateAsked(true);
-    expect((await turn({ text: "Typed answer", source: "text", replyTo: 1 })).status).toBe(200);
-    expect((await candidateTurns(allowed.id))[0]?.source).toBe("text");
-
-    const refused = await candidateAsked(false);
+  it("refuses a typed answer, and stores nothing, even for an invite that allowed typing before typed answers were retired", async () => {
+    const c = await candidateAsked();
+    await db.update(candidates).set({ allowText: true }).where(eq(candidates.id, c.id));
     const res = await turn({ text: "Typed answer", source: "text", replyTo: 1 });
-    expect(res.status).toBe(403);
-    expect(await candidateTurns(refused.id)).toHaveLength(0);
+    expect(res.status).toBe(400);
+    expect(await candidateTurns(c.id)).toHaveLength(0);
+    // The same candidate can still answer by voice.
+    const { text, receipt } = await heard();
+    expect((await turn({ text, source: "voice", receipt, replyTo: 1 })).status).toBe(200);
+    expect((await candidateTurns(c.id))[0]?.source).toBe("voice");
   });
 
   it("rejects, and stores nothing, when the text was changed after transcription", async () => {
@@ -262,7 +263,8 @@ describe("candidate data export", () => {
     const { text, receipt } = await heard();
     await turn({ text, source: "voice", receipt, replyTo: 1 });
     await turn({ text: "Second answer by browser speech", source: "voice", replyTo: (await allTurns(c.id)).at(-1)!.seq });
-    await turn({ text: "Third answer typed", source: "text", replyTo: (await allTurns(c.id)).at(-1)!.seq });
+    // A typed answer can no longer be sent; one stored before typed answers were retired is still labelled.
+    await db.insert(turns).values({ candidateId: c.id, seq: (await allTurns(c.id)).at(-1)!.seq + 1, role: "candidate", roundId: guideRound(), text: "Third answer typed", tMs: 0, source: "text" });
 
     const { GET } = await import("@/app/api/candidates/[id]/export/route");
     const res = await GET(new Request("http://localhost/x"), { params: Promise.resolve({ id: c.id }) });

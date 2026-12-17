@@ -45,8 +45,8 @@ beforeAll(async () => {
 });
 
 async function start() {
-  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, allowText: true });
-  const started = await consumeInvite(db, token, { mode: "voice", state: initialState(), now: new Date(Date.now() - 60_000) });
+  const { token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
+  const started = await consumeInvite(db, token, { state: initialState(), now: new Date(Date.now() - 60_000) });
   if (!started.ok) throw new Error("could not start");
   return started.candidate;
 }

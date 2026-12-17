@@ -1,7 +1,7 @@
-// Wave 3 / 5: the "Time allowance" input (timeFactor) and the voice-only rule (allowText).
+// Wave 3 / 5: the "Time allowance" input (timeFactor) and the voice-only rule (interviews are spoken; typed answers are refused).
 //   node tests/security/08-wave3-timefactor-voiceonly.mjs     (server on :3312)
 // T*: can a recruiter-side value be tampered with, or a candidate change their own allowance?
-// V*: can a voice-only candidate get typed text accepted?  (V3 is the "how far does it go" probe.)
+// V*: is a typed answer or a typed-mode start refused for every candidate?  (V3 is the "how far does it go" probe.)
 import { callAction, check, finish, fixture, raw, startInterview } from "./lib/http.mjs";
 
 const f = await fixture();
@@ -12,6 +12,7 @@ const count = async () => Number((await sql("select count(*) n from candidates w
 const tokenOf = (r) => /\/i\/([A-Za-z0-9_-]{20,})/.exec(r.text)?.[1];
 const create = (input) => callAction("createInviteAction", [f.jobId, input], { cookie: f.cookie });
 const idOf = (s) => s.cookie.split("=")[1].split(".")[0];
+const candidateTurns = async (id) => Number((await sql("select count(*) n from turns where candidate_id=? and role='candidate'", [id]))[0].n);
 
 // ---- T1: the four allowed values are stored -------------------------------------------------------
 const stored = {};
@@ -43,67 +44,69 @@ check("T2b", "values that coerce to a list value (e.g. '150', '1e2', [150]) are 
 const outside = (await sql("select count(*) n from candidates where time_factor not in (100,125,150,200)"))[0].n;
 check("T2c", "no path stores a factor outside the list (column read across every candidate)", Number(outside) === 0, "rows outside the list: " + outside);
 
-// ---- T3: allowText is a strict boolean ---------------------------------------------------------------
-const nonBool = { "'true'": "true", "1": 1, "'on'": "on", "'1'": "1", "[]": [], "{}": {}, "null": null };
-let k = 0;
-for (const [label, v] of Object.entries(nonBool)) await create({ name: "Allow " + label, email: `allow${k++}@example.com`, allowText: v });
-const al = await sql("select name, allow_text a from candidates where job_id=? and name like 'Allow %'", [f.jobId]);
-check("T3", "allowText accepts only a real boolean: 'true', 1, 'on', '1', [], {} and null do not switch typing on", al.every((r) => Number(r.a) === 0), `created ${al.length} (allow_text values: ${al.map((r) => r.a).join(",") || "none"}; none may be 1)`);
-
 // ---- T4: a candidate cannot change their own allowance -------------------------------------------------
-const tVoice = await f.invite("Tamper Voice", "tv@example.com", false);
-const V = await startInterview(tVoice, "voice");
+const tVoice = await f.invite("Tamper Voice", "tv@example.com");
+const V = await startInterview(tVoice);
 const vid = idOf(V);
-const rows = async (id) => (await sql("select time_factor t, allow_text a from candidates where id=?", [id]))[0];
-const claims = { timeFactor: 200, allowText: true, time_factor: 200, allow_text: 1, mode: "text" };
+const factorOf = async (id) => (await sql("select time_factor t from candidates where id=?", [id]))[0].t;
+const claims = { timeFactor: 200, time_factor: 200 };
 await Promise.all([
   post("/api/interview/turn", V.cookie, { kind: "continue", ...claims }),
   post("/api/interview/events", V.cookie, { type: "paste", detail: "x", ...claims }),
-  raw("/api/interview/heartbeat?timeFactor=200&allowText=1", { method: "POST", headers: { Cookie: V.cookie + "; timeFactor=200; allowText=1", "x-time-factor": "200" } }),
-  raw(`/i/${tVoice}?timeFactor=200&allowText=true`, { headers: { Cookie: V.cookie } }),
+  raw("/api/interview/heartbeat?timeFactor=200", { method: "POST", headers: { Cookie: V.cookie + "; timeFactor=200", "x-time-factor": "200" } }),
+  raw(`/i/${tVoice}?timeFactor=200`, { headers: { Cookie: V.cookie } }),
   raw("/api/interview/state?timeFactor=200", { headers: { Cookie: V.cookie } }),
 ]);
-const afterT4 = await rows(vid);
-const tryType = await post("/api/interview/turn", V.cookie, { kind: "answer", text: "typed answer after tampering attempts", source: "text", allowText: true, timeFactor: 200 });
-check("T4", "a candidate cannot change their own allowance: extra body fields, query strings, cookies and headers carrying timeFactor/allowText change nothing", Number(afterT4.t) === 100 && Number(afterT4.a) === 0 && tryType.status === 403,
-  `after: time_factor ${afterT4.t}, allow_text ${afterT4.a}; typed answer with allowText:true in the body -> ${tryType.status}`);
-const candCall = await callAction("createInviteAction", [f.jobId, { name: "By Candidate", email: "bycand@example.com", timeFactor: 200, allowText: true }], { cookie: V.cookie });
-check("T4b", "a candidate session cannot create an invite with extra time or typing (recruiter-only action)", Number((await sql("select count(*) n from candidates where email='bycand@example.com'"))[0].n) === 0, `status ${candCall.status}`);
+const afterT4 = await factorOf(vid);
+const tryType = await post("/api/interview/turn", V.cookie, { kind: "answer", text: "typed answer after tampering attempts", source: "text", timeFactor: 200 });
+check("T4", "a candidate cannot change their own allowance: extra body fields, query strings, cookies and headers carrying timeFactor change nothing, and a typed answer sent along is still refused (400)", Number(afterT4) === 100 && tryType.status === 400,
+  `after: time_factor ${afterT4}; typed answer with timeFactor:200 in the body -> ${tryType.status}`);
+const candCall = await callAction("createInviteAction", [f.jobId, { name: "By Candidate", email: "bycand@example.com", timeFactor: 200 }], { cookie: V.cookie });
+check("T4b", "a candidate session cannot create an invite with extra time (recruiter-only action)", Number((await sql("select count(*) n from candidates where email='bycand@example.com'"))[0].n) === 0, `status ${candCall.status}`);
 
 // ---- T5: a renewed link keeps the allowance --------------------------------------------------------------
-const r150 = await create({ name: "Keep 150", email: "keep150@example.com", timeFactor: 150, allowText: true });
+const r150 = await create({ name: "Keep 150", email: "keep150@example.com", timeFactor: 150 });
 const keepId = (await sql("select id from candidates where email='keep150@example.com'"))[0].id;
 await callAction("regenerateInviteAction", [keepId], { cookie: f.cookie });
-const kept = await rows(keepId);
-check("T5", "regenerating a link keeps the recruiter's choices (time allowance 150, typing allowed); it cannot be used to change them", Number(kept.t) === 150 && Number(kept.a) === 1 && Boolean(tokenOf(r150)), `after regenerate: time_factor ${kept.t}, allow_text ${kept.a}`);
+const kept = await factorOf(keepId);
+check("T5", "regenerating a link keeps the recruiter's time allowance (150); it cannot be used to change it", Number(kept) === 150 && Boolean(tokenOf(r150)), `after regenerate: time_factor ${kept}`);
 
-// ---- V1/V2: the voice-only rule ----------------------------------------------------------------------------
-const tV = await f.invite("Voice Only", "vo@example.com", false);
+// ---- V1: a typed-mode start is refused and leaves the link usable -------------------------------------------
+const tV = await f.invite("Voice Only", "vo@example.com");
 const txt = await startInterview(tV, "text");
 const rowV = (await sql("select status, token_consumed_at c from candidates where email='vo@example.com'"))[0];
-check("V1", "start with mode text on a voice-only link is refused with 403 and does NOT consume the link", txt.status === 403 && !txt.cookie && rowV.status === "invited" && rowV.c === null, `status ${txt.status} ${txt.text.slice(0, 90)}; candidate ${rowV.status}, link consumed: ${rowV.c !== null}`);
+check("V1", "start with mode text is refused with 400 and does NOT consume the link", txt.status === 400 && !txt.cookie && rowV.status === "invited" && rowV.c === null, `status ${txt.status} ${txt.text.slice(0, 90)}; candidate ${rowV.status}, link consumed: ${rowV.c !== null}`);
 const par = await Promise.all(Array.from({ length: 25 }, () => startInterview(tV, "text")));
 const lim0 = (await sql("select coalesce(sum(count),0) n from rate_limits where key like 'start:ip:%'"))[0].n;
 for (let n = 0; n < 20; n++) await startInterview(tV, "text");
 const lim1 = (await sql("select coalesce(sum(count),0) n from rate_limits where key like 'start:ip:%'"))[0].n;
-const voice = await startInterview(tV, "voice");
-const voice2 = await startInterview(tV, "voice");
-check("V1b", "25 parallel + 20 more typed-mode starts: all 403, the link still works once in voice mode (then 410), and the refusals do not eat the failed-attempt limiter", par.every((r) => r.status === 403) && voice.status === 200 && Boolean(voice.cookie) && voice2.status === 410 && Number(lim1) === Number(lim0),
+const voice = await startInterview(tV);
+const voice2 = await startInterview(tV);
+check("V1b", "25 parallel + 20 more typed-mode starts: all 400, the link still works once in voice mode (then 410), and the refusals do not eat the failed-attempt limiter", par.every((r) => r.status === 400) && voice.status === 200 && Boolean(voice.cookie) && voice2.status === 410 && Number(lim1) === Number(lim0),
   `parallel statuses ${[...new Set(par.map((r) => r.status))]}; voice start ${voice.status}, second voice start ${voice2.status}; limiter count ${lim0} -> ${lim1}`);
+
+// ---- V2: a typed answer is refused for every candidate ------------------------------------------------------
 const vId = idOf(voice);
 await post("/api/interview/turn", voice.cookie, { kind: "continue" });
 const typed = await post("/api/interview/turn", voice.cookie, { kind: "answer", text: "I would like to type this answer please", source: "text" });
-const nTyped = (await sql("select count(*) n from turns where candidate_id=? and role='candidate'", [vId]))[0].n;
-check("V2", "a turn declared source 'text' from a voice-only candidate is refused with 403 and nothing is stored", typed.status === 403 && Number(nTyped) === 0, `status ${typed.status} ${typed.text.slice(0, 80)}; candidate turns stored: ${nTyped}`);
-const ctl = await f.invite("Typed Ok", "tok@example.com", true);
-const T = await startInterview(ctl, "text");
-await post("/api/interview/turn", T.cookie, { kind: "continue" });
-const tOk = await post("/api/interview/turn", T.cookie, { kind: "answer", text: "typed answer from a candidate the recruiter allowed to type", source: "text" });
-check("V2c", "control: the same typed answer from a candidate the recruiter allowed to type is accepted", T.status === 200 && tOk.status === 200, `start ${T.status}, answer ${tOk.status}`);
+const nTyped = await candidateTurns(vId);
+check("V2", "a turn declared source 'text' is refused with 400 and nothing is stored", typed.status === 400 && nTyped === 0, `status ${typed.status} ${typed.text.slice(0, 80)}; candidate turns stored: ${nTyped}`);
+// An invite made before typing was retired may still carry allow_text = 1. Set it directly on MY OWN test database: the flag must not matter.
+const tLegacy = await f.invite("Legacy Typed", "legacy@example.com");
+await f.db.execute("update candidates set allow_text=1 where email='legacy@example.com'");
+const legacyPage = await raw(`/i/${tLegacy}`);
+const legacyText = await startInterview(tLegacy, "text");
+const L = await startInterview(tLegacy);
+await post("/api/interview/turn", L.cookie, { kind: "continue" });
+const legacyTyped = await post("/api/interview/turn", L.cookie, { kind: "answer", text: "typed answer from an invite made before typing was retired", source: "text" });
+const nLegacy = await candidateTurns(idOf(L));
+check("V2b", "an old invite with allow_text = 1 gets the same answer: typed-mode start 400, voice start 200, typed answer 400, nothing stored", legacyText.status === 400 && L.status === 200 && legacyTyped.status === 400 && nLegacy === 0,
+  `typed-mode start ${legacyText.status}; voice start ${L.status}; typed answer ${legacyTyped.status}; candidate turns stored: ${nLegacy}`);
 
 // ---- V3: how far does "the client declares the source" go? --------------------------------------------------
-// The voice-only candidate types text and declares it as spoken.  Each variant is a separate answer, in turn.
-const typedText = "This sentence was typed on a keyboard by someone who is not allowed to type, and it is long enough to be a real answer.";
+// A typed answer is refused outright (V2), so the only way left to send keyboard text is to declare it spoken.
+// Without a receipt from /api/stt the server keeps such an answer as "device", never as "voice".  Each variant is a separate answer, in turn.
+const typedText = "This sentence was typed on a keyboard and declared as spoken, and it is long enough to be a real answer.";
 const probes = [
   ["declared voice, no durationMs", { kind: "answer", text: typedText, source: "voice" }],
   ["declared voice, durationMs 1 (impossible for this much text)", { kind: "answer", text: typedText + " second", source: "voice", durationMs: 1 }],
@@ -118,17 +121,14 @@ for (const [label, body] of probes) {
 }
 const kept2 = await sql("select source, duration_ms d, length(text) len from turns where candidate_id=? and role='candidate' order by seq", [vId]);
 const flags = await sql("select type from integrity_events where candidate_id=?", [vId]);
-check("V3", "KNOWN LIMIT: typed text declared as voice is refused or flagged by the server", kept2.length === 0 || flags.length > 0,
-  `${kept2.length} of ${probes.length} typed answers accepted and stored as ${[...new Set(kept2.map((r) => r.source))].join("/") || "none"}; integrity flags raised: ${flags.length}; ${verdicts.join(" | ")}`);
+check("V3", "text declared as voice without a receipt is never stored as 'voice': it is refused, or kept as 'device' so the review shows the server did not transcribe it", kept2.every((r) => r.source === "device"),
+  `${kept2.length} of ${probes.length} answers accepted and stored as ${[...new Set(kept2.map((r) => r.source))].join("/") || "none"}; integrity flags raised: ${flags.length}; ${verdicts.join(" | ")}`);
 const outcome = await sql("select status from candidates where id=?", [vId]);
 console.log(`        candidate status after the probes: ${outcome[0].status}; stored durations (ms): ${kept2.map((r) => r.d).join(",")}`);
 
-// ---- V4: the page does not offer typing to a voice-only candidate ------------------------------------------------
-const tPage = await f.invite("Page Voice", "pv@example.com", false);
-const page = await raw(`/i/${tPage}`);
-const pageT = await raw(`/i/${await f.invite("Page Typed", "pt@example.com", true)}`);
-const off = /allowText\\?":false/.test(page.text);
-const on = /allowText\\?":true/.test(pageT.text);
-check("V4", "the candidate page for a voice-only link carries allowText:false, and for an allowed link allowText:true (UI follows the server)", off && on, `voice-only page allowText false: ${off}; allowed page allowText true: ${on}`);
+// ---- V4: the page offers no typing ------------------------------------------------------------------------------
+const page = await raw(`/i/${await f.invite("Page Voice", "pv@example.com")}`);
+const leaks = [page, legacyPage].filter((p) => /allowText/.test(p.text)).length;
+check("V4", "the candidate page carries no allowText setting, also for an old invite with allow_text = 1 (the UI cannot switch typing on)", page.status === 200 && legacyPage.status === 200 && leaks === 0, `pages that mention allowText: ${leaks} of 2`);
 
 finish();

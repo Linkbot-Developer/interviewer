@@ -72,7 +72,9 @@ In intro, behavioral, technical and situational rounds the questions come from t
 
 ## Review
 
-Every job starts in Rate first: reviewers rate from the transcript and evidence quotes; AI scores and bands are not shown. Assisted mode (AI numbers shown from the start) exists but cannot be switched on yet: `ASSISTED_MODE_ALLOWED` in `src/lib/review/visibility.ts` stays `false` until the scoring calibration check has passed for every competency. About 20% of interviews are drawn for a blind second rating by a different person. Admins can download an agreement report (`/api/review/agreement`).
+Every completed interview gets an AI assessment: a fit for the role, a summary, strengths, concerns, and a score with quotes for each competency. The review page shows it in one "Assessment" panel beside the transcript, with the reviewer's own 1 to 5 score on each competency. The decision stays with a person.
+
+Each job has a review mode, which an administrator sets on the job page. In Rate first, the default, a reviewer scores every competency before the AI's assessment opens for them. In Assisted, it shows from the start. `aiAccess` in `src/lib/review/visibility.ts` is the one rule for the review page, the compare page and the downloads. About 20% of interviews are drawn for a blind second rating by a different person. Admins can download an agreement report (`/api/review/agreement`).
 
 ## How voice works
 
@@ -96,7 +98,7 @@ pnpm build
 
 ## What is stored
 
-Candidate name and email, transcripts with timestamps and per-answer speaking time, scores, integrity events, recruiter decisions, notes and reviewer scores, session heartbeat times, and an audit log. No video and no audio, unless interview recording is approved and switched on for a job (COMPLIANCE.md, "Interview recording"). The recording is then kept as long as the transcript and deleted with it. Candidate data is deleted automatically after the retention period in Settings (default 30 days; lowering it also brings forward deletion dates already set, never later, while raising it affects only new interviews); a recruiter can delete one candidate's data from the review page, and a candidate can delete their own from the interview.
+Candidate name and email, transcripts with timestamps and per-answer speaking time, scores, integrity events, recruiter decisions, notes and reviewer scores, session heartbeat times, and an audit log. No video and no audio, unless interview recording is approved and set up (COMPLIANCE.md, "Interview recording"). Every AI interview is then recorded, kept as long as the transcript and deleted with it. Candidate data is deleted automatically after the retention period in Settings (default 30 days; lowering it also brings forward deletion dates already set, never later, while raising it affects only new interviews); a recruiter can delete one candidate's data from the review page, and a candidate can delete their own from the interview.
 
 ## Running in production
 

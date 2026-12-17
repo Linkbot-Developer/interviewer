@@ -387,15 +387,15 @@ describe("a turn with an awkward candidate", () => {
 
   async function start(state: Partial<InterviewState> = {}, lastLine = Q()[0]!) {
     const full: InterviewState = { ...initialState(), roundIndex: BEHAVIORAL, askedInRound: 1, seedIndex: 1, ...state };
-    const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7, allowText: true });
-    const result = await consumeInvite(db, token, { mode: "text", state: full, now: new Date(Date.now() - MIN) });
+    const { candidate, token } = await createInvite(db, { jobId: "job1", name: "Sam Lee", email: `sam${Math.random()}@example.com`, ttlDays: 7 });
+    const result = await consumeInvite(db, token, { state: full, now: new Date(Date.now() - MIN) });
     if (!result.ok) throw new Error("could not start");
     const jobRow = (await db.select().from(jobs).where(eq(jobs.id, "job1")))[0]!;
     await db.insert(turns).values({ candidateId: candidate.id, seq: 1, role: "interviewer", roundId: jobRow.guide.rounds[BEHAVIORAL]!.id, text: lastLine, tMs: 0 });
     return { candidate: result.candidate, job: jobRow };
   }
   const say = async (c: Awaited<ReturnType<typeof start>>, text: string, replyTo = 1) => {
-    const stream = await runTurn(db, c.candidate, c.job, { kind: "answer", text, source: "text", replyTo });
+    const stream = await runTurn(db, c.candidate, c.job, { kind: "answer", text, source: "voice", replyTo });
     const reader = stream.getReader();
     while (!(await reader.read()).done) {
       /* to the end */

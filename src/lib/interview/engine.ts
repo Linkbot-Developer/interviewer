@@ -8,10 +8,10 @@ import { LlmUnavailable, streamReply } from "@/lib/llm";
 import { continuityPrompt } from "@/lib/stages/continuity";
 import { loadSessionContext } from "@/lib/stages/guide";
 import { verifyReceipt } from "@/lib/voice/receipt";
-import { signSentence } from "@/lib/voice/sentence";
+import { signSentence, squashSentence } from "@/lib/voice/sentence";
 import { createSentenceSplitter } from "@/lib/voice/speaker";
 import { mockReply } from "./mock";
-import { closingLine, coreLine, fallbackLead, recentOpeners, stablePrompt, stepTail, toMessages, turnPrompt } from "./prompt";
+import { closingLine, coreLine, fallbackLead, recentOpeners, sharedSentences, stablePrompt, stepTail, toMessages, turnPrompt } from "./prompt";
 import { createReplyGuard, type GuardRules } from "./reply-guard";
 import { activeMs, finalize, loadTurns, allowedMinutes } from "./session";
 import { applyAction, createTagParser, decideDirective, initialState, planStep, publicState, type Action, type Directive, type Step } from "./state";
@@ -118,10 +118,10 @@ const line = (obj: unknown) => encoder.encode(JSON.stringify(obj) + "\n");
  * Turns finished sentences into signed {"t":"s"} events. The browser speaks these (and only these) through /api/tts, so
  * speech can start while the reply is still streaming and before it is saved: the signature, not the saved turn, is the authority.
  */
-function sentenceEmitter(candidateId: string, seq: number, emit: (obj: unknown) => void) {
+function sentenceEmitter(candidateId: string, seq: number, emit: (obj: unknown) => void, shared: Set<string>) {
   let n = 0;
   return (sentence: string) => {
-    const sig = signSentence({ candidateId, seq, n, text: sentence });
+    const sig = signSentence({ candidateId, seq, n, text: sentence, shared: shared.has(squashSentence(sentence)) });
     emit(sig ? { t: "s", n, q: seq, v: sentence, sig } : { t: "s", n, q: seq, v: sentence });
     n += 1;
   };
@@ -135,12 +135,20 @@ function sentenceEmitter(candidateId: string, seq: number, emit: (obj: unknown) 
  */
 export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: TurnInput): Promise<ReadableStream<Uint8Array>> {
   // The session's own stage: its rounds, competencies and length. A combined, single-stage or legacy session gets `jobIn` back unchanged.
-  const { job, stage, app } = await loadSessionContext(db, jobIn, candidate);
+  // The three reads do not depend on each other, so they share one round trip to the database.
+  const [{ job, stage, app }, history, [cfg]] = await Promise.all([
+    loadSessionContext(db, jobIn, candidate),
+    loadTurns(db, candidate.id),
+    db.select().from(settings).where(eq(settings.id, 1)),
+  ]);
   const guide = job.guide;
   // Continuity (design-v2 D5): a later AI stage is told which topics earlier stages covered, built from verified coverage only.
   const continuity = stage && stage.n > 1 ? await continuityPrompt(db, candidate, app, jobIn) : null;
+  const agencyName = cfg?.agencyName ?? "the agency";
+  const firstName = candidate.name.trim().split(/\s+/)[0] ?? "there";
+  // Signed as shared, these sentences may be voiced from audio already made for another candidate of the job.
+  const shared = sharedSentences(guide, firstName, agencyName, stage);
   let state = candidate.state ?? initialState();
-  const history = await loadTurns(db, candidate.id);
   const last = history[history.length - 1];
   const now = Date.now();
   const elapsed = activeMs(candidate, now);
@@ -151,7 +159,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
     return new ReadableStream({
       start(controller) {
         controller.enqueue(line({ t: "d", v: last.text }));
-        const replayed = createSentenceSplitter(sentenceEmitter(candidate.id, last.seq, (obj) => controller.enqueue(line(obj))));
+        const replayed = createSentenceSplitter(sentenceEmitter(candidate.id, last.seq, (obj) => controller.enqueue(line(obj)), shared));
         replayed.push(`${last.text} `);
         replayed.flush();
         controller.enqueue(line({ t: "end", state: publicState(state, guide, elapsed, allowedMinutes(job, candidate)), demo: llmBackend() === "none", replay: true, seq: last.seq }));
@@ -212,9 +220,6 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
   // What the guide's plan says to do next. Core questions come from the guide, never from the model.
   const step = planStep({ state, guide, directive, lastAnswer, lastInterviewer: last?.role === "interviewer" ? last.text : undefined, activeMs: elapsed, lengthMinutes, timeScale });
   const recent = recentOpeners(history);
-  const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
-  const agencyName = cfg?.agencyName ?? "the agency";
-  const firstName = candidate.name.trim().split(/\s+/)[0] ?? "there";
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -230,7 +235,7 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
 
       // Visible reply text goes out as deltas (captions) and, sentence by sentence, as signed events the browser may speak.
       const interviewerSeq = (history[history.length - 1]?.seq ?? 0) + 1;
-      const sentences = createSentenceSplitter(sentenceEmitter(candidate.id, interviewerSeq, send));
+      const sentences = createSentenceSplitter(sentenceEmitter(candidate.id, interviewerSeq, send, shared));
       const sendText = (v: string) => {
         send({ t: "d", v });
         sentences.push(v);
@@ -273,7 +278,12 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
             volatile: turnPrompt(guide, state, directive, firstName, step, stage, recent),
             messages: toMessages(history),
           });
-          for await (const delta of stream) release(parser.push(delta));
+          // Once the guard has stopped, the rest of the reply would be dropped: leaving the loop closes the stream, so the
+          // provider stops writing and the guide's question below goes out now instead of after the model finishes.
+          for await (const delta of stream) {
+            release(parser.push(delta));
+            if (held.guard?.stopped) break;
+          }
           release(parser.flush());
           const unfinished = held.guard?.flush();
           if (unfinished) {

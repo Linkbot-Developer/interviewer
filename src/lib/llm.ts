@@ -3,7 +3,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { generateText, streamText, Output } from "ai";
 import type { z } from "zod";
 import { llmBackend, models } from "./env";
-import { logError } from "./log";
+import { logError, logInfo } from "./log";
 
 // One place for every text-model call. Order of preference:
 //   1. Claude API through the official Anthropic SDK
@@ -110,6 +110,16 @@ function streamWatchdog(abort: () => void) {
   };
 }
 
+type TurnUsage = { input?: number; cacheRead?: number; cacheWrite?: number; output?: number; reasoning?: number };
+
+/**
+ * One line per finished reply: the tokens it was billed for, and how long the candidate waited for its first word.
+ * Counts only, never text. It shows in production whether the cached prefix is read back and what thinking adds.
+ */
+function logTurn(model: string, startedAt: number, firstTextAt: number | null, usage: TurnUsage) {
+  logInfo("llm.turn", "reply streamed", { model, firstTextMs: firstTextAt === null ? null : firstTextAt - startedAt, totalMs: Date.now() - startedAt, ...usage });
+}
+
 /**
  * Streams one interviewer reply as text deltas.
  * `stable` is the part of the system prompt that does not change during an
@@ -155,15 +165,24 @@ export async function* streamReply(opts: {
       // The client timeout covers the wait for a response; this covers a stream
       // that opens and then goes silent, and caps the whole reply.
       const watchdog = streamWatchdog(() => stream.abort());
+      const startedAt = Date.now();
+      let firstTextAt: number | null = null;
       try {
         for await (const event of stream) {
           watchdog.beat();
           if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+            firstTextAt ??= Date.now();
             yield event.delta.text;
           }
         }
       } finally {
         watchdog.stop();
+        // A reply the engine left early (the guard stopped it) is still the message in progress, with what was billed so far.
+        const message = stream.currentMessage ?? stream.receivedMessages.at(-1);
+        if (message) {
+          const { usage } = message;
+          logTurn(message.model, startedAt, firstTextAt, { input: usage.input_tokens, cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0, output: usage.output_tokens });
+        }
       }
       const final = await stream.finalMessage();
       if (final.stop_reason === "refusal") throw new LlmUnavailable("refused");
@@ -178,24 +197,48 @@ export async function* streamReply(opts: {
   let failed = false;
   const gatewayAbort = new AbortController();
   const gatewayWatchdog = streamWatchdog(() => gatewayAbort.abort());
+  const startedAt = Date.now();
+  let firstTextAt: number | null = null;
   const result = streamText({
     model,
     instructions: `${opts.stable}\n\n${opts.volatile}`,
     messages: opts.messages,
+    // The same limits as the Claude API route above: low effort, the same output cap, and one retry, so a failing
+    // provider costs the candidate one backoff before the engine's own second attempt, not two.
+    reasoning: "low",
+    maxOutputTokens: 2000,
+    maxRetries: 1,
     abortSignal: gatewayAbort.signal,
     onError: ({ error }) => {
       failed = true;
       logFailure("streamReply(gateway)", error);
     },
   });
+  let readToEnd = false;
   try {
     for await (const delta of result.textStream) {
       gatewayWatchdog.beat();
+      firstTextAt ??= Date.now();
       yield delta;
     }
+    readToEnd = true;
   } finally {
     gatewayWatchdog.stop();
+    // Reading the count would consume the rest of a reply the engine left early, so only its timing is logged.
+    if (!readToEnd) logTurn(model, startedAt, firstTextAt, {});
   }
   if (failed) throw new LlmUnavailable("failed");
+  // Logged when the count arrives, without holding up the turn; a count that never arrives is not an error of the turn.
+  void result.usage.then(
+    (usage) =>
+      logTurn(model, startedAt, firstTextAt, {
+        input: usage.inputTokens,
+        cacheRead: usage.inputTokenDetails?.cacheReadTokens,
+        cacheWrite: usage.inputTokenDetails?.cacheWriteTokens,
+        output: usage.outputTokens,
+        reasoning: usage.outputTokenDetails?.reasoningTokens,
+      }),
+    () => {},
+  );
   return { source: model };
 }

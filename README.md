@@ -33,7 +33,7 @@ All names are in `.env.example`. Nothing is hardcoded and no secret is logged.
 | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`) | Guides, interviewer and scorecards through the Claude API (first choice) | demo mode |
 | `CLAUDE_INTERVIEW_MODEL`, `CLAUDE_ANALYSIS_MODEL` | Claude model ids | `claude-haiku-5-5` |
 | `AI_GATEWAY_API_KEY` | Text models through Vercel AI Gateway when no Claude credential is set; server speech (TTS and STT); required for the hosted avatar | browser speech |
-| `GATEWAY_INTERVIEW_MODEL`, `GATEWAY_ANALYSIS_MODEL` | Gateway model slugs | `anthropic/claude-opus-5.5` |
+| `GATEWAY_INTERVIEW_MODEL`, `GATEWAY_ANALYSIS_MODEL` | Gateway model slugs | `anthropic/claude-haiku-5.5`, `anthropic/claude-opus-5.5` |
 | `TTS_MODEL`, `TTS_VOICE`, `STT_MODEL` | Gateway speech models | `openai/tts-1`, `alloy`, `openai/gpt-4o-mini-transcribe` |
 | `AVATAR_PROVIDER`, `HOSTED_AVATAR_API_KEY`, `HOSTED_AVATAR_ID` | Hosted avatar | `local` |
 | `APP_URL` | Base URL in invite links | the request's origin |

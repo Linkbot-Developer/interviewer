@@ -135,5 +135,9 @@ export function createReplyGuard(rules: GuardRules) {
     get emitted() {
       return sent;
     },
+    /** Nothing more can pass, so the rest of the model's reply need not be read. */
+    get stopped() {
+      return stopped;
+    },
   };
 }

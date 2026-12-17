@@ -7,14 +7,10 @@ import { CandidateShell } from "./shell";
 import type { CandidateConfig } from "./types";
 import { terminalContact } from "./wording";
 
-/** Moves focus to a screen's heading when it appears, so keyboard and screen-reader users land on the new content. */
+/** Ref callback that focuses the element when it mounts. */
 export const focusHeading = (el: HTMLElement | null) => el?.focus();
 
-/**
- * One page for every state with nothing left to do here: link not valid, expired, used, data deleted, a problem on our side.
- * An icon beside the title, plain sentences, and always one next step: the agency's contact when it set one, otherwise the
- * approved fallback line. `children` are the approved sentences; `action` is an extra control (a withdrawal, a retry).
- */
+/** A page with nothing left to do: an icon, the title, the sentences in `children`, the agency contact line, and an optional `action`. */
 export function TerminalPage({
   config,
   title,
@@ -30,7 +26,6 @@ export function TerminalPage({
   icon: IconName;
   tone?: "neutral" | "ok";
   contact?: boolean;
-  /** The closing page is a hero (title1); every other terminal page is a plain title2. */
   hero?: boolean;
   action?: React.ReactNode;
   children: React.ReactNode;
@@ -40,7 +35,6 @@ export function TerminalPage({
   }, [title]);
   return (
     <CandidateShell config={config}>
-      {/* One icon above the title says the state (done, expired, not valid) at a glance; the title says it in words. */}
       <span className={tone === "ok" ? "flex text-ok" : "flex text-ink-2"}>
         <Icon name={icon} size={24} />
       </span>

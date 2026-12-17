@@ -371,13 +371,6 @@ body:has(dialog[open]) {
   .ui-icon-btn-quiet:hover {
     background: rgb(0 0 0 / 0.05);
   }
-  .ui-icon-btn-danger {
-    background: var(--color-danger);
-    color: #ffffff;
-  }
-  .ui-icon-btn-danger:hover {
-    background: #a82015;
-  }
   .ui-icon-btn[aria-disabled="true"] {
     background: var(--color-field-disabled);
     color: var(--color-ink-3);
@@ -433,9 +426,7 @@ body:has(dialog[open]) {
     background: var(--color-room-quiet);
   }
   .bg-room .ui-btn-danger,
-  [data-room] .ui-btn-danger,
-  .bg-room .ui-icon-btn-danger,
-  [data-room] .ui-icon-btn-danger {
+  [data-room] .ui-btn-danger {
     background: var(--color-danger);
     color: #ffffff;
   }

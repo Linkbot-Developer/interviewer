@@ -26,8 +26,7 @@ const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", mi
 
 /**
  * Edits a draft guide. Rounds are collapsed rows with a one-line summary. Nothing is saved until the
- * recruiter presses Save draft or Publish guide (the save checks the whole guide, so a half-edited draft
- * is usually not valid); leaving with unsaved changes asks first.
+ * recruiter presses Save draft or Publish guide; leaving with unsaved changes asks first.
  */
 export function GuideEditor({
   jobId,
@@ -39,14 +38,13 @@ export function GuideEditor({
   jobId: string;
   initial: Guide;
   lengthMinutes: number;
-  /** A staged job also edits its stage plan here; one Save covers both. A combined job is exactly as before. */
+  /** A staged job also edits its stage plan here; one Save covers both. */
   stageMode?: StageMode;
   initialStages?: StageDef[] | null;
 }) {
   const [guide, setGuide] = useState<Guide>(initial);
   const staged = stageMode !== "combined";
   const [stages, setStages] = useState<StageDef[]>(() => initialStages ?? (staged ? stagePresets(initial)[0]?.stages ?? [] : []));
-  // A combined job snapshots the guide alone, as it always did; a staged one snapshots the guide and its stages.
   const snap = (g: Guide, s: StageDef[]) => (staged ? JSON.stringify([g, s]) : JSON.stringify(g));
   const [savedJson, setSavedJson] = useState(() => snap(initial, stages));
   const [issues, setIssues] = useState<string[]>([]);
@@ -63,7 +61,6 @@ export function GuideEditor({
   const dirty = useMemo(() => snap(guide, stages) !== savedJson, [guide, stages, savedJson]);
   const { byRound, general } = issuesByRound(issues);
 
-  // Where a click on a link was headed while there were unsaved changes; null when nobody is leaving.
   const [leaving, setLeaving] = useState<string | null>(null);
   useEffect(() => {
     if (leaving) document.getElementById("leave-stay")?.focus();
@@ -75,21 +72,18 @@ export function GuideEditor({
     else window.location.assign(to);
   };
 
-  // Leaving the page with unsaved work asks first (the browser's own prompt; its wording is not ours).
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
-    // beforeunload does not fire for in-app navigation (the Dashboard link, the back link), so ask on a plain click on a link that leaves this page.
     const guard = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
       const to = new URL(a.href, window.location.href);
-      if (to.origin === window.location.origin && to.pathname === window.location.pathname) return; // an anchor on this page, such as "#round-2"
-      // Not a native dialog (it blocks automation and reads inconsistently): an in-page question with Stay / Leave.
+      if (to.origin === window.location.origin && to.pathname === window.location.pathname) return;
       e.preventDefault();
       e.stopPropagation();
       setLeaving(to.origin === window.location.origin ? to.pathname + to.search + to.hash : to.href);
@@ -102,7 +96,6 @@ export function GuideEditor({
     };
   }, [dirty]);
 
-  // After an add, remove or move, focus goes where the person was working and a polite message says what happened.
   const nextFocus = useRef<string | null>(null);
   const say = (message: string, focusId?: string) => {
     nextFocus.current = focusId ?? null;
@@ -114,7 +107,6 @@ export function GuideEditor({
     nextFocus.current = null;
   });
 
-  // Focus goes to the list of problems once, when a save or publish reports them.
   const issuesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (issues.length > 0) issuesRef.current?.focus();
@@ -122,7 +114,6 @@ export function GuideEditor({
 
   const setOpen = (id: string, open: boolean) =>
     setOpened((s) => {
-      // One round open at a time: opening one closes the others.
       if (open) return new Set([id]);
       const next = new Set(s);
       next.delete(id);
@@ -142,7 +133,6 @@ export function GuideEditor({
   };
 
   const addRound = () => {
-    // New rounds go before the wrap-up, which has to stay last.
     const fresh = blankRound();
     const at = Math.max(0, guide.rounds.length - 1);
     setGuide((g) => ({ ...g, rounds: [...g.rounds.slice(0, -1), fresh, ...g.rounds.slice(-1)] }));
@@ -163,7 +153,6 @@ export function GuideEditor({
       const sent = guide;
       try {
         if (staged) {
-          // The stage plan is saved first (the server checks it against the guide); a refusal is shown with the guide's own problems.
           const plan = await saveJobStages(jobId, stageMode, stages);
           if (!plan.ok) {
             setIssues([plan.error ?? "The stages could not be saved."]);
@@ -256,7 +245,6 @@ export function GuideEditor({
               >
                 <p className="text-caption mb-4 text-ink-2 sm:hidden">{summary}</p>
                 <RoundEditor round={round} index={i} issues={roundIssues} update={(next) => setRound(i, next)} say={say} />
-                {/* Order and removal live inside the open round, so a collapsed row is only its number, title and summary. */}
                 <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-rule pt-4">
                   <Button id={`r${i}-up`} type="button" size="sm" variant="quiet" aria-label={`Move round ${n} up`} disabled={i === 0} onClick={() => move(i, -1)}>
                     Move up
@@ -291,7 +279,6 @@ export function GuideEditor({
         {guide.rounds.length >= MAX_ROUNDS && <Help id="add-round-why">A guide can have at most {MAX_ROUNDS} rounds.</Help>}
       </div>
 
-      {/* Polite announcements for add, remove and move. */}
       <p role="status" className="sr-only">
         {said}
       </p>

@@ -217,7 +217,7 @@ test("custom accent colours: #ffd400 and #111111 (as built, then with the settin
   for (const hex of ["#ffd400", "#111111"]) {
     await setAccent(hex);
     const tag = hex.slice(1);
-    const on = hex === "#ffd400" ? "#111318" : "#ffffff"; // what readableOn() returns
+    const on = hex === "#ffd400" ? "#111318" : "#ffffff";
     const sim = `:root{--color-accent:${hex} !important;--color-on-accent:${on} !important}`;
     const res: Record<string, unknown> = { savedInSettings: true };
 

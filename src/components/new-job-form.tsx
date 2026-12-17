@@ -12,8 +12,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { LANGUAGES, LENGTHS, SENIORITIES } from "@/lib/branding";
 import type { StageMode } from "@/lib/stages/types";
 
-// The guide call is one request, so the steps are an honest estimate of where it is, by time, not a report
-// from the server. The last step stays until the page moves on.
+// Progress steps shown by elapsed time while the guide is generated. The last step stays until the page moves on.
 const STEPS = [
   { text: "Reading the description", after: 0 },
   { text: "Drafting rounds and questions", after: 8 },
@@ -47,12 +46,9 @@ function GuideProgress() {
 
 export function NewJobForm() {
   const [state, action, pending] = useActionState(createJob, null);
-  // Seniority, length and language have good defaults, so they sit one level deeper; the summary line
-  // always shows what will be used.
   const [seniority, setSeniority] = useState("Senior");
   const [length, setLength] = useState("30");
   const [language, setLanguage] = useState("en-US");
-  // How the rounds run (stages). Combined is today's behaviour and the default; the other two group rounds into stages.
   const [mode, setMode] = useState<StageMode>("combined");
   const [preset, setPreset] = useState("three");
   const languageLabel = LANGUAGES.find((l) => l.code === language)?.label ?? language;
@@ -129,7 +125,6 @@ export function NewJobForm() {
         <Button variant="primary" loading={pending}>
           {pending ? "Writing the guide…" : "Generate interview guide"}
         </Button>
-        {/* Always in the page, so the change from nothing to the first step is announced. */}
         <div role="status" className="mt-4 empty:hidden">
           {pending && <GuideProgress />}
         </div>

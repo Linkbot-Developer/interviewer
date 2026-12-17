@@ -1,10 +1,6 @@
 import type { ReactNode } from "react";
 
-/**
- * The sticky translucent bar at the foot of a long page: the one primary action (a decision, Save, Invite)
- * stays in reach. `children` is the content on the left (a status line, SaveStatus), `action` the buttons on
- * the right. One per screen. Server-safe; the buttons inside may be client components.
- */
+/** Sticky bar at the foot of a long page: `children` on the left, the `action` buttons on the right. */
 export function ActionBar({ children, action, label }: { children?: ReactNode; action: ReactNode; label?: string }) {
   return (
     <div className="ui-actionbar" role="region" aria-label={label ?? "Actions"}>

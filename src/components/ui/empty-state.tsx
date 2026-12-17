@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-/** Left-aligned: what is empty and when it fills (children), plus the one next action. No illustration. */
 export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="py-8">

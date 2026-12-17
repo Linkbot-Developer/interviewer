@@ -1,9 +1,10 @@
 import { cx } from "@/components/ui/cx";
 
-/** The journey in three steps: Notice, Device check, Interview. Words say where you are; the three segments are only decoration. Not tabs, not chips. */
-export const STEPS = ["Notice", "Device check", "Interview"] as const;
+const STEPS = ["Notice", "Device check", "Interview"] as const;
 
-export function StepLine({ step, of = STEPS.length, label }: { step: number; of?: number; label: string }) {
+export function StepLine({ step }: { step: 1 | 2 | 3 }) {
+  const of = STEPS.length;
+  const label = STEPS[step - 1];
   return (
     <p className="text-caption flex items-center gap-2 text-ink-2">
       <span aria-hidden className="flex gap-1">

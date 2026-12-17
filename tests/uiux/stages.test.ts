@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { StageTrack, stageTrack, type TrackStage } from "@/components/ui/stage-track";
 import { StatusChip, type StatusKey } from "@/components/ui/status-chip";
 import { contrast } from "@/components/ui/accent";
-import { DecisionChip } from "@/components/status";
 import type { StageDecision, StageState } from "@/lib/stages/types";
 
 // Multi-stage interviews, foundation pieces (spec .mission/uiux/artifacts/stages-ui/spec.md sections 3 and 4).
@@ -148,7 +147,7 @@ describe("StatusChip: the stage statuses", () => {
 });
 
 describe("the stored decision 'proceed'", () => {
-  const chip = (d: Parameters<typeof DecisionChip>[0]["decision"]) => html(h(DecisionChip, { decision: d }));
+  const chip = (d: "shortlist" | "hold" | "reject" | "proceed" | null) => html(h(StatusChip, { status: d ?? "no_decision" }));
   it("reads 'Advanced' with an arrow icon and the ok tone", () => {
     const out = html(h(StatusChip, { status: "proceed" }));
     expect(out).toContain("Advanced");

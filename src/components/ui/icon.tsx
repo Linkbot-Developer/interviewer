@@ -2,10 +2,9 @@ import type { ReactNode } from "react";
 import { cx } from "./cx";
 
 export type IconName =
-  | "check" | "alert" | "info" | "x" | "chev" | "back" | "next" | "mic" | "cam" | "kbd"
-  | "vol" | "clock" | "link" | "copy" | "file" | "user" | "more" | "shield" | "pause" | "send";
+  | "check" | "alert" | "info" | "x" | "chev" | "next" | "mic" | "cam"
+  | "vol" | "clock" | "link" | "copy" | "file" | "user" | "shield" | "pause" | "send";
 
-// Own drawn 24px set (direction/_src/sprite.html), inlined per use: no sprite file, no dependency.
 const PATHS: Record<IconName, ReactNode> = {
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   alert: (
@@ -24,7 +23,6 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   x: <path d="M6 6l12 12M18 6L6 18" />,
   chev: <path d="M6 9l6 6 6-6" />,
-  back: <path d="M15 5l-7 7 7 7" />,
   next: <path d="M9 5l7 7-7 7" />,
   mic: (
     <>
@@ -37,12 +35,6 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="6" width="13" height="12" rx="2" />
       <path d="M16 10l5-3v10l-5-3" />
-    </>
-  ),
-  kbd: (
-    <>
-      <rect x="3" y="6" width="18" height="12" rx="2" />
-      <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
     </>
   ),
   vol: (
@@ -81,7 +73,6 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4 21a8 8 0 0 1 16 0" />
     </>
   ),
-  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={3} />,
   shield: (
     <>
       <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />
@@ -92,15 +83,14 @@ const PATHS: Record<IconName, ReactNode> = {
   send: <path d="M4 12l16-8-6 16-3-7z" />,
 };
 
-export type IconProps = {
+type IconProps = {
   name: IconName;
   size?: 14 | 16 | 20 | 24;
-  /** Gives the icon an accessible name. Without it the icon is decorative (aria-hidden). */
+  /** Accessible name; without it the icon is aria-hidden. */
   title?: string;
   className?: string;
 };
 
-/** Stroke is 2 below 16px so small icons stay legible, 1.5 from 16px up. */
 export function Icon({ name, size = 20, title, className }: IconProps) {
   return (
     <svg

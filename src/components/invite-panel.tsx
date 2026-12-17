@@ -14,8 +14,7 @@ type Kind = "ai" | "meeting";
 
 /**
  * Two steps: what kind of interview, then who. AI interviews take several people at once; a human-led one
- * takes one person (its time and meeting link are that person's). Links made in this visit are listed below
- * the form, because a link is stored only as a hash and cannot be shown again.
+ * takes one person. Links made in this visit are listed above the form.
  */
 export function InvitePanel({
   jobId,
@@ -53,7 +52,6 @@ export function InvitePanel({
   const uncopied = created.filter((c) => !copied.has(c.link)).length;
   useEffect(() => onUncopiedChange?.(uncopied), [uncopied, onUncopiedChange]);
 
-  // A new link is the point of the visit: bring it into view and put the keyboard on its Copy button.
   const seen = useRef(0);
   useEffect(() => {
     if (created.length > seen.current) {
@@ -72,8 +70,6 @@ export function InvitePanel({
     if (kind === "meeting" && items[0]) setSaid(`Link created for ${items[0].name}.`);
   };
 
-  // A job with stages offers a format for this invitation (its default, or another). Scheduled and gated have their own forms;
-  // "all in one interview" is today's form below. A job without stages never reaches this branch.
   const staged = stageJob && fmt !== "combined" ? stageJob : null;
 
   return (

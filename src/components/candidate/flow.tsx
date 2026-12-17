@@ -6,20 +6,18 @@ import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Note } from "@/components/ui/note";
 import { AgencyMark } from "./agency-mark";
+import { DarkWithdraw } from "./dark-withdraw";
 import { Lobby } from "./lobby";
-import { MeetingConsent } from "./meeting-consent";
+import { MeetingConsent, sendMeetingChoice } from "./meeting-consent";
 import { RichText } from "./rich";
 import { MeetingRoom } from "./room";
 import { meetingPlatforms, platformLine, stageVersionOk } from "./stage-map";
 import { StageNextSteps, StageStatePage } from "./stage-pages";
 import { WITHDRAW_MESSAGE, withdrawOutcome, type WithdrawOutcome } from "./withdraw-result";
-import { TerminalPage, focusHeading } from "./terminal-page";
+import { TerminalPage } from "./terminal-page";
 import type { CandidateConfig, JoinResult, Stage } from "./types";
 import * as W from "./wording";
 
-export { focusHeading };
-
-/** On the closing page of a recorded interview: whether the last part of the recording has reached the server yet. */
 function RecordingSaveNote() {
   const status = useSyncExternalStore(recorderStatus.subscribe, recorderStatus.get, recorderStatus.get);
   const text = W.recordingSave(status.state, status.pending);
@@ -30,10 +28,8 @@ function RecordingSaveNote() {
   ) : null;
 }
 
-/** Withdraws consent: deletes the candidate's data from the closing screen or the room. Resolves with what the page may say (see withdraw-result.ts). */
+/** Deletes the candidate's data. The server identifies the candidate by session cookie, or by `token` when there is no session. */
 async function withdraw(token: string): Promise<WithdrawOutcome> {
-  // With the interview session cookie the server knows who this is; on a page with no session (a stage that has not started,
-  // the meeting consent page) the link itself says it. The server reads the body only when there is no session.
   try {
     const response = await fetch("/api/interview/withdraw", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
     return withdrawOutcome(response.status);
@@ -42,11 +38,7 @@ async function withdraw(token: string): Promise<WithdrawOutcome> {
   }
 }
 
-/**
- * "Stop and delete my data", then an inline confirmation that says what is deleted and what stays (approved C2).
- * On the light closing page it is the ConfirmAction pattern: focus moves to the question and it is announced.
- * `dark` is the same flow on the interview room's dark surface, where the light primitive would not fit.
- */
+/** "Stop and delete my data" with an inline confirmation. `stages` uses the whole-application wording; `dark` is the room's variant. */
 export function WithdrawButton({
   onDone,
   token,
@@ -57,19 +49,15 @@ export function WithdrawButton({
   onDone: () => void;
   token: string;
   dark?: boolean;
-  /** An application with more than one stage: the confirmation is the whole-application one (approved R7). */
   stages?: boolean;
-  /** The R15.3 sentence, when any stage is a meeting. */
   platformLine?: string;
 }) {
   const [error, setError] = useState<string | null>(null);
   const question = stages ? W.STAGE_WITHDRAW_QUESTION : W.WITHDRAW_QUESTION;
-  // With a meeting stage the approved R15.3 sentence ends the consequence (the platform keeps its own copy).
   const consequence = stages ? `${W.STAGE_WITHDRAW_CONSEQUENCE}${platformLine ? ` ${platformLine}` : ""}` : W.WITHDRAW_CONSEQUENCE;
   const run = async () => {
     setError(null);
     const outcome = await withdraw(token);
-    // Only "deleted" moves on. A 401 here means the application was already erased (see withdraw-result.ts), so "deleted" is true.
     if (outcome === "deleted") onDone();
     else setError(WITHDRAW_MESSAGE[outcome]);
   };
@@ -86,57 +74,11 @@ export function WithdrawButton({
   );
 }
 
-function DarkWithdraw({ onConfirm, error, question, consequence }: { onConfirm: () => Promise<void>; error: string | null; question: string; consequence: string }) {
-  const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const quiet = "ui-btn ui-btn-quiet contrast-more:border-room-edge";
-  return (
-    <div className="max-w-full">
-      {armed ? (
-        <div role="group" aria-labelledby="dark-withdraw-q" className="flex flex-col items-center gap-3 text-center">
-          <p id="dark-withdraw-q" tabIndex={-1} ref={focusHeading} className="text-callout max-w-prose outline-none">
-            {question}
-          </p>
-          <p className="text-caption max-w-prose text-room-ink-2">{consequence}</p>
-          <span className="flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              className="ui-btn ui-btn-danger"
-              aria-disabled={busy || undefined}
-              onClick={async () => {
-                if (busy) return;
-                setBusy(true);
-                await onConfirm();
-                setBusy(false);
-              }}
-            >
-              {busy ? "Deleting…" : "Yes, delete my data"}
-            </button>
-            <button type="button" className={quiet} aria-disabled={busy || undefined} onClick={() => !busy && setArmed(false)}>
-              Cancel
-            </button>
-          </span>
-        </div>
-      ) : (
-        <button type="button" className={quiet} onClick={() => setArmed(true)}>
-          Stop and delete my data
-        </button>
-      )}
-      {error && (
-        <p role="alert" className="text-caption mt-2 text-room-warn">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** The meeting consent withdrawal, for an expired link where the candidate had agreed (audit F-5). Same request as the consent page. */
+/** Withdraws an agreed meeting consent from an expired link. On a stage link it ends only this stage and says so in place. */
 function WithdrawAgreement({ config, onDeleted }: { config: CandidateConfig; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The pressed button goes away when the result shows, so focus moves to the result line and it is read out (r1 s2-dS1 S2).
   const result = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (done) result.current?.focus();
@@ -144,24 +86,16 @@ function WithdrawAgreement({ config, onDeleted }: { config: CandidateConfig; onD
   const run = async () => {
     setBusy(true);
     setError(null);
-    try {
-      const res = await fetch("/api/meeting/consent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: config.token, choice: "decline", noticeVersion: config.meeting?.noticeVersion ?? "" }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { state?: string; error?: string };
-      if (!res.ok) throw new Error(data.error ?? "failed");
-      // On a multi-stage application only this stage is deleted (D-S1), so this is not the every-stage withdrawn page.
-      if (config.stage) setDone(true);
-      else onDeleted();
-    } catch (e) {
-      setError(e instanceof Error && e.message !== "failed" ? e.message : "Your choice could not be saved. Check your connection and try again.");
+    const data = await sendMeetingChoice({ token: config.token, choice: "decline", noticeVersion: config.meeting?.noticeVersion ?? "" });
+    if (!data.ok) {
+      setError(data.error.message);
       setBusy(false);
+      return;
     }
+    if (config.stage) setDone(true);
+    else onDeleted();
   };
   if (done) {
-    // The stage has ended (approved R15.2); never an "I agree" again.
     return (
       <p ref={result} role="status" tabIndex={-1} className="mt-2 font-medium text-ink outline-none">
         {W.stageMeetingWithdrawn({ agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel })}
@@ -192,6 +126,7 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
   const [stage, setStage] = useState<Stage>(initialStage);
   const [join, setJoin] = useState<JoinResult | null>(null);
   const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel, recorded: config.recorded };
+  const toWithdrawn = () => setStage({ kind: "withdrawn" });
 
   if (stage.kind === "invalid") {
     return (
@@ -201,10 +136,8 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
     );
   }
   if (stage.kind === "expired") {
-    // A meeting stage's expired link still carries "Stop and delete my data" (approved R15.3, open item F-5): the platform-side promise depends on it.
     const eraseOnExpired = Boolean(config.stage && config.meeting);
     const withdrawn = config.stage?.meetingConsent === "withdrawn";
-    // The stage ended by withdrawal: never offer "Withdraw my agreement" beside "You withdrew", even if the consent time is still set (r1 s2-dS1 S1).
     const agreed = config.meeting?.state === "agreed" && !withdrawn;
     return (
       <TerminalPage
@@ -214,16 +147,15 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
         action={
           agreed || eraseOnExpired ? (
             <div className="space-y-6">
-              {agreed && <WithdrawAgreement config={config} onDeleted={() => setStage({ kind: "withdrawn" })} />}
-              {withdrawn && <p role="status" className="font-medium text-ink">{W.stageMeetingWithdrawn({ ...ctx, provider: config.meeting?.providerLabel })}</p>}
-              {/* The stage sentences point at this control (D-S1): "Withdraw" ends this stage, this erases every stage. */}
+              {agreed && <WithdrawAgreement config={config} onDeleted={toWithdrawn} />}
+              {withdrawn && <p role="status" className="font-medium text-ink">{W.stageMeetingWithdrawn(ctx)}</p>}
               {eraseOnExpired && (
                 <section aria-labelledby="your-data">
                   <h2 id="your-data" className="text-title3">
                     Your data
                   </h2>
                   <div className="mt-4">
-                    <WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={() => setStage({ kind: "withdrawn" })} />
+                    <WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={toWithdrawn} />
                   </div>
                 </section>
               )}
@@ -243,10 +175,9 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
     );
   }
   if (stage.kind === "stage_state") {
-    return <StageStatePage config={config} view={stage.view} withdraw={<WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={() => setStage({ kind: "withdrawn" })} />} />;
+    return <StageStatePage config={config} view={stage.view} withdraw={<WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={toWithdrawn} />} />;
   }
   if (stage.kind === "withdrawn" || (stage.kind === "closed" && stage.reason === "withdrawn")) {
-    // An application with more than one stage has its own withdrawn text (approved R7); every other link keeps today's.
     const paragraphs = config.stage ? W.withdrawnStages(ctx, meetingPlatforms(config)) : config.meeting ? W.withdrawnMeeting(ctx) : W.withdrawnAi(ctx);
     return (
       <TerminalPage config={config} title={W.WITHDRAWN_TITLE} icon="check" tone="ok" contact={false}>
@@ -262,7 +193,6 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
         {config.stage && <p className="text-callout text-ink">{W.stageFinished(config.stage.stageN, config.stage.stageM)}</p>}
         <p className="text-callout text-ink">{W.CLOSING[stage.reason ?? "completed"] ?? W.CLOSING.completed}</p>
         {config.recorded && <RecordingSaveNote />}
-        {/* Two short blocks, no rules. The rights text and the withdrawal are required here, so both stay visible. */}
         <section aria-labelledby="next-steps" className="pt-3">
           <h2 id="next-steps" className="text-title3 text-ink">
             What happens next
@@ -277,7 +207,7 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
             <RichText value={config.stage ? W.stageRetentionAndRights({ ...ctx, capDays: config.retentionCapDays }) : W.retentionAndRights(ctx)} mailto />
           </p>
           <div className="mt-4">
-            <WithdrawButton stages={Boolean(config.stage)} token={config.token} platformLine={platformLine(config)} onDone={() => setStage({ kind: "withdrawn" })} />
+            <WithdrawButton stages={Boolean(config.stage)} token={config.token} platformLine={platformLine(config)} onDone={toWithdrawn} />
           </div>
         </section>
         <p className="text-caption pt-3 text-ink-3">You can close this window now.</p>
@@ -285,7 +215,6 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
     );
   }
   if ((stage.kind === "meeting" || stage.kind === "lobby") && !stageVersionOk(config)) {
-    // Fail closed (approved R9): a stage link without its stage notice version never shows the consent, so nothing is stored against the single-stage text.
     return (
       <TerminalPage config={config} title={W.STAGE_NOT_READY.title} icon="clock">
         <p>{W.STAGE_NOT_READY.text}</p>
@@ -304,8 +233,8 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
       <MeetingConsent
         config={config}
         meeting={config.meeting}
-        onDeleted={() => setStage({ kind: "withdrawn" })}
-        erase={config.stage ? <WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={() => setStage({ kind: "withdrawn" })} /> : undefined}
+        onDeleted={toWithdrawn}
+        erase={config.stage ? <WithdrawButton stages token={config.token} platformLine={platformLine(config)} onDone={toWithdrawn} /> : undefined}
       />
     );
   }
@@ -321,6 +250,5 @@ export function CandidateFlow({ config, initialStage }: { config: CandidateConfi
       />
     );
   }
-  if (stage.kind !== "room") return null;
   return <MeetingRoom config={config} join={join} brand={<AgencyMark config={config} onDark />} onEnded={(reason) => setStage({ kind: "closed", reason })} />;
 }

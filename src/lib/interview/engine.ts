@@ -135,12 +135,16 @@ function sentenceEmitter(candidateId: string, seq: number, emit: (obj: unknown) 
  */
 export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: TurnInput): Promise<ReadableStream<Uint8Array>> {
   // The session's own stage: its rounds, competencies and length. A combined, single-stage or legacy session gets `jobIn` back unchanged.
-  const { job, stage, app } = await loadSessionContext(db, jobIn, candidate);
+  // The three reads do not depend on each other, so they share one round trip to the database.
+  const [{ job, stage, app }, history, [cfg]] = await Promise.all([
+    loadSessionContext(db, jobIn, candidate),
+    loadTurns(db, candidate.id),
+    db.select().from(settings).where(eq(settings.id, 1)),
+  ]);
   const guide = job.guide;
   // Continuity (design-v2 D5): a later AI stage is told which topics earlier stages covered, built from verified coverage only.
   const continuity = stage && stage.n > 1 ? await continuityPrompt(db, candidate, app, jobIn) : null;
   let state = candidate.state ?? initialState();
-  const history = await loadTurns(db, candidate.id);
   const last = history[history.length - 1];
   const now = Date.now();
   const elapsed = activeMs(candidate, now);
@@ -212,7 +216,6 @@ export async function runTurn(db: Db, candidate: Candidate, jobIn: Job, input: T
   // What the guide's plan says to do next. Core questions come from the guide, never from the model.
   const step = planStep({ state, guide, directive, lastAnswer, lastInterviewer: last?.role === "interviewer" ? last.text : undefined, activeMs: elapsed, lengthMinutes, timeScale });
   const recent = recentOpeners(history);
-  const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
   const agencyName = cfg?.agencyName ?? "the agency";
   const firstName = candidate.name.trim().split(/\s+/)[0] ?? "there";
 

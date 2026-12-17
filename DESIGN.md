@@ -38,6 +38,7 @@ colors:
   room-btn-active: "#d9dbe0"
   room-scrim: "#000000aa"
   room-warn: "#fde9b0"
+  room-rec: "#ff6359"
   room-ink: "#f2f3f5"
   room-ink-2: "#b9bec8"
   room-edge: "#8a92a1"
@@ -185,7 +186,7 @@ The rules behind it, each from the Apple design principles (apple-design section
 
 The idea in one rule that survives from the first system, the signature of the recruiter side: **serif means "the transcript's words for what a person said or typed"; sans means "the software says this".** The candidate's quotes, transcript turns, speaker samples and imported transcript text are set in a serif and, when they are evidence, sit on a highlighter wash with a link back to their turn. Everything the interface and the AI say (labels, summaries, rationales, questions) is sans. The serif claims no more than the data has: a transcript can be machine-made from speech, so a turn whose source is not the server's own transcript says so in a caption (see "Provenance"), and the link on a quote says "Found word for word in the transcript", which is all the check proves. **The signature is recruiter-only.** The candidate side shows no serif: the candidate's trust cues are the approved wording and the structure (one thing per step, plain facts first, reasons next to disabled buttons). No use of the serif stands alone: every one has a text cue (speaker label, source line, "AI draft" tag, the legend).
 
-Three moods share one palette. The **recruiter surfaces** are calm and even: 16px text, 44px controls (36px compact only in desktop tables and toolbars), rows divided by a hairline, one white surface per group on the canvas. The **candidate surfaces** are the same system but relaxed: 17px text, 44px controls (the pill call to action is 48px), one thing per screen, plain words, no clock shouting. The **interview room** is the one dark surface (a call, not a document): near-black, quiet controls, and a red button that appears only when the candidate confirms they want to stop.
+Three moods share one palette. The **recruiter surfaces** are calm and even: 16px text, 44px controls (36px compact only in desktop tables and toolbars), rows divided by a hairline, one white surface per group on the canvas. The **candidate surfaces** are the same system but relaxed: 17px text, 44px controls (the pill call to action is 48px), one thing per screen, plain words, no clock shouting. The **interview room** is the one dark surface (a call, not a document): near-black, round icon controls like any video call, and red kept for ending the call and for a microphone or camera that is off.
 
 **Key Characteristics:**
 - One white surface per group, rows divided by a hairline; no borders around cards, no shadow on cards.
@@ -227,7 +228,7 @@ A restrained palette: neutral canvas and white surfaces, near-black ink, one hig
 - **Accent default** (#2F67E0, Linkbot blue): the fallback when an agency has not set one; white on it is 5.1:1. Its hover is #2d61d1; `deriveAccent` gives the pressed fill, the link ink for light grounds and the on-dark value, so every use passes AA. The raw agency value is never used directly: see "Agency accent rule" for the derived tokens (`--accent-fill` with `--on-accent`, `--accent-ink`, `--accent-on-dark`). The accent appears on the primary button, links, the focus ring and a selected state. Not on headings, decorative icons, borders of cards or backgrounds.
 
 ### Interview room
-- **Room** (#0f1217), **Room Tile** (#1a1e26), **Room Quiet** (#262b35; hover #323846, pressed #3a4150), **Room Button** (#e9ebef, the light primary button of the room; 14:1 with ink text; hover #ffffff, pressed #d9dbe0, 12.2:1 with ink), **Room Scrim** (#000000aa), **Room Warn** (#fde9b0), **Room Ink** (#f2f3f5, 16.9:1), **Room Ink 2** (#b9bec8, 10.1:1), **Room Edge** (#8a92a1, 6.0:1 on room, 5.3:1 on tile). Put `bg-room` (or `data-room`) on the room's root: Button and IconButton restyle themselves and the focus ring turns white (18.8:1).
+- **Room** (#0f1217), **Room Tile** (#1a1e26), **Room Quiet** (#262b35; hover #323846, pressed #3a4150), **Room Button** (#e9ebef, the light primary button of the room; 14:1 with ink text; hover #ffffff, pressed #d9dbe0, 12.2:1 with ink), **Room Scrim** (#000000aa), **Room Warn** (#fde9b0), **Room Rec** (#ff6359, the recording dot only: 6.0:1 on room, 4.6:1 on room quiet, always beside the word "Recording"), **Room Ink** (#f2f3f5, 16.9:1), **Room Ink 2** (#b9bec8, 10.1:1), **Room Edge** (#8a92a1, 6.0:1 on room, 5.3:1 on tile). Put `bg-room` (or `data-room`) on the room's root: Button and IconButton restyle themselves and the focus ring turns white (18.8:1).
 
 ### Named Rules
 **The Highlighter Rule.** Mark is the only yellow on the page and it only means "the AI quoted these words as evidence". Search, selection and the jump use other treatments. If a second thing needs emphasis, use weight, not yellow.
@@ -284,9 +285,9 @@ Spacing is one scale in rem: `--space-1..8` = 4, 8, 12, 16, 24, 32, 48, 64px (Ta
 
 **Controls:** 44px (`--control-h`) everywhere on touch, for the candidate and on phones; 36px compact only for recruiter desktop tables and toolbars (`size="sm"`, 44px on a coarse pointer). The minimum hit area is 44px.
 
-**Interview room:** a column on phones (header, tile, captions, answer box, footer); from 900px a two-column stage (interviewer tile; 20rem aside). The header is one row plus a progress row on every width.
+**Interview room:** one column on every width, at most 72rem wide: the header (one row, then a part and progress row), the interviewer tile filling the free height with the candidate's self-view in its bottom-right corner, the status pill and captions, then the control bar. There is no answer box: the room is voice only.
 
-Breakpoints: 480 (button wrap), 640 (dialog becomes a bottom sheet), 760 (list-to-stack), 768 (candidate sheet), 900 (room two-column), 1000 (review rail). Fixed bars always reserve their height as padding.
+Breakpoints: 480 (button wrap), 640 (dialog becomes a bottom sheet; room controls grow to 56px), 760 (list-to-stack), 768 (candidate sheet), 1000 (review rail). Fixed bars always reserve their height as padding.
 
 ### Named Rules
 **The One Surface Rule.** A group is one white surface; rows inside are divided by a hairline, not boxed. Never a card inside a card.
@@ -315,7 +316,7 @@ Every interactive component has default, hover, focus, active, disabled, loading
 - **Primary:** accent fill (`--accent-fill`) with `--on-accent` text; no border. One per screen. Hover and pressed use the derived `--accent-hover` and `--accent-pressed`. On the candidate side add `ui-btn-pill` (48px, pill, automatic inside `Sheet density="candidate"`).
 - **Default (secondary):** Tint fill, no border, Ink text. The text names the control; the fill groups it.
 - **Quiet:** transparent, Ink 2 text, hover tint; for tertiary actions.
-- **Danger:** Danger Fill with white text, only as the final confirm of a destructive action. Red appears nowhere else on a button.
+- **Danger:** Danger Fill with white text, only as the final confirm of a destructive action. Red appears nowhere else on a button, except the room's call controls (see "Interview room controls").
 - **Disabled:** Field Disabled fill, Ink 3 text, `aria-disabled` (not `disabled`) so it stays in the tab order, plus a visible reason line tied by `aria-describedby`.
 - **Loading:** label changes to a progressive verb ("Saving…"), `aria-disabled`, the focus stays on the button.
 - **In the room** (`bg-room`/`data-room`): quiet = Room Quiet, primary = Room Button (light), focus ring white.
@@ -379,7 +380,12 @@ Every interactive component has default, hover, focus, active, disabled, loading
 - The agency name is set as a wordmark in sans 600. A logo, when present, is an image element with explicit `width` and `height`, max 120x28, no letter tile. On the dark room it sits on a Sheet plate with 6px padding; on light surfaces it has no plate.
 
 ### Interview room controls
-- 44px buttons, Room Quiet fill, Room Ink text. Send uses `--accent-fill` with `--on-accent` and an `--accent-on-dark` border; the speaking ring and current progress segment use `--accent-on-dark`. **End** is quiet and opens an inline confirm; the saturated red appears only on "End interview now". Camera labels are verbs ("Turn camera off"). Avatar tile keeps its existing ref and size contract (D7).
+- A centred bar of round faces, 48px and 56px from 640px, each with a caption label under it: Mute, Camera off, Sound off, a divider, then End. The icons are the room's own line glyphs in `room-parts.tsx`, not `Icon`.
+- Each toggle keeps one name and gives its state with `aria-pressed`. Its icon changes: mic to mic-off, camera to camera-off, speaker to speaker-off. A muted microphone or an off camera turns the face Danger Fill, because the interviewer can no longer hear or see the candidate. Sound off turns it Room Button, because it changes only what the candidate hears.
+- **End** is a wider Danger Fill pill with a hang-up icon. It never ends the call by itself. It opens a floating confirm above the bar: the question, the consequence, "Keep going" (focused first), "End interview now", and "Stop and delete my data" under a rule. Escape and "Keep going" close it and return focus to End.
+- A status pill above the captions says whose turn it is: "Anna is speaking" with three moving bars, "Your turn. Anna is listening." with a live microphone level, and "Anna is thinking…" with three pulsing dots. Muted and blocked use a Room Warn tint.
+- The captions follow the phase. They show the interviewer's words while she speaks, the candidate's own words while they answer, and nothing while she thinks. With the sound off, the current question stays on screen under "Anna asked".
+- The speaking ring and the current progress segment use `--accent-on-dark`. The recording dot is Room Rec. The avatar tile keeps its ref and size contract (D7).
 
 ## Do's and Don'ts
 
@@ -403,7 +409,7 @@ Every interactive component has default, hover, focus, active, disabled, loading
 - **Don't** put a card inside a card or wrap every section in a box.
 - **Don't** introduce a font download, an icon package or any runtime dependency (no animation library: the motion is CSS).
 - **Don't** colour a decision (shortlist green, reject red) as if the software had judged; decisions use the chip set above.
-- **Don't** put red anywhere except the final destructive confirm and Problem text.
+- **Don't** put red anywhere except the final destructive confirm, Problem text, and the room's End, off microphone, off camera and recording dot.
 
 ## Voice and tone
 

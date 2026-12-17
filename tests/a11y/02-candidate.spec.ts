@@ -22,7 +22,7 @@ async function joinByKeyboard(page: Page, link: string, trail: Record<string, un
   trail.focusAfterTurnOn = await activeDescription(page);
   await join.focus();
   await page.keyboard.press("Enter");
-  const soundOff = page.getByRole("button", { name: "Turn sound off" });
+  const soundOff = page.getByRole("button", { name: "Sound off" });
   await soundOff.waitFor();
   trail.focusAfterJoin = await activeDescription(page);
   trail.titleInRoom = await page.title();
@@ -124,7 +124,7 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
   await focusAudit(page, "room-listening", 30);
 
   // Sound on, so the interviewer speaks; hold the "thinking" state with a delayed response.
-  await page.getByRole("button", { name: "Turn sound on" }).click();
+  await page.getByRole("button", { name: "Sound off" }).click();
   trail.soundToggleAfterClick = await page.evaluate(() => ({ label: document.querySelector("footer button:last-child")?.textContent, buttons: [...document.querySelectorAll("footer button")].map((b) => `${b.textContent}|pressed=${b.getAttribute("aria-pressed")}`) }));
   await page.route("**/api/interview/turn", async (r) => {
     await new Promise((res) => setTimeout(res, 3500));
@@ -142,7 +142,7 @@ test("room: states, focus, live regions, End confirmation, closing", async ({ br
   await page.unroute("**/api/interview/turn");
   await listening(page);
   trail.liveAfterOneExchange = await page.evaluate(() => (window as unknown as { __live: { region: string; text: string; type: string; t: number }[] }).__live);
-  await page.getByRole("button", { name: "Turn sound off" }).click();
+  await page.getByRole("button", { name: "Sound off" }).click();
 
   // End confirmation, keyboard only.
   const endBtn = page.getByRole("button", { name: "End", exact: true });

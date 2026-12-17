@@ -340,7 +340,7 @@ export async function fresh(browser: Browser, opts: BrowserContextOptions & { bl
   return { context, page: await context.newPage() };
 }
 
-const turnOffSound = (page: Page) => page.getByRole("button", { name: "Turn sound off" }).click();
+const turnOffSound = (page: Page) => page.getByRole("button", { name: "Sound off" }).click();
 
 /** Lobby to room: consent, camera and microphone, join. Sound goes off so each question shows as a caption at once: headless Chrome has no voice to play. */
 export async function joinVoice(page: Page, link: string) {

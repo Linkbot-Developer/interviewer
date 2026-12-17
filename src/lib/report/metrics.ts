@@ -1,14 +1,14 @@
+import { wordCount } from "@/lib/interview/read-answer";
 import type { DeliveryMetrics } from "./schema";
 
 const FILLERS = /\b(um+|uh+|er+m?|you know|sort of|kind of|basically|literally|i mean)\b/gi;
-const countWords = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
-/** Coaching-only numbers. They are shown separately and never feed the recommendation band. */
+/** Answer count, length, filler rate and speaking pace over the candidate's turns. */
 export function deliveryMetrics(candidateTurns: { text: string; durationMs: number | null }[]): DeliveryMetrics {
-  const words = candidateTurns.reduce((n, t) => n + countWords(t.text), 0);
+  const words = candidateTurns.reduce((n, t) => n + wordCount(t.text), 0);
   const fillers = candidateTurns.reduce((n, t) => n + (t.text.match(FILLERS)?.length ?? 0), 0);
   const timed = candidateTurns.filter((t) => t.durationMs && t.durationMs > 2000);
-  const timedWords = timed.reduce((n, t) => n + countWords(t.text), 0);
+  const timedWords = timed.reduce((n, t) => n + wordCount(t.text), 0);
   const timedMs = timed.reduce((n, t) => n + (t.durationMs ?? 0), 0);
   return {
     answers: candidateTurns.length,

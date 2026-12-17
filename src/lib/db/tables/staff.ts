@@ -36,7 +36,7 @@ export const sessions = sqliteTable(
 
 /**
  * A recruiter's private calendar subscription: the URL /feed/<token> lists scheduled interviews in any calendar app.
- * One active link per owner email; only the token's hash is stored.
+ * One active link per owner email.
  */
 export const calendarFeeds = sqliteTable(
   "calendar_feeds",

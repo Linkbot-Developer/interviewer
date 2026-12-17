@@ -2,11 +2,11 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
 import type { Db } from "@/lib/db";
-import { applications, candidates, jobs, settings, type Candidate } from "@/lib/db/schema";
+import { applications, candidates, jobs, settings } from "@/lib/db/schema";
 import { inviteTtlDays } from "@/lib/env";
 import { newId } from "@/lib/ids";
 import { generateToken, hashToken, TIME_FACTORS } from "@/lib/invite";
-import { activeCalendar, invitationText, sendInvitation } from "@/lib/meetings/calendar";
+import { activeCalendar, invitationText, meetingInvite, sendInvitation } from "@/lib/meetings/calendar";
 import { MEETING_LABELS } from "@/lib/meetings/import";
 import type { Guide } from "@/lib/guide/schema";
 import { stageTokenExpiry } from "./links";
@@ -14,31 +14,31 @@ import { stagesMaxRetentionDays } from "@/lib/retention";
 import { validateStagePlan } from "./presets";
 import { isKnownTimeZone } from "./time";
 import type { InviteApplicantInput, InviteApplicantResult, StageDef, StageMode, StageWindow } from "./types";
+import { DAY_MS } from "@/lib/time-units";
 
-// design-v2 D9: one batch creates the application and every session it needs; a client key makes a repeat submit a no-op;
-// the duplicate-email warning ignores the application's own sessions; windows are validated as UTC milliseconds.
-
-const DAY = 86_400_000;
-const MAX_WINDOW_MS = 90 * DAY;
-/** An open time this far in the past is accepted (a recruiter who opens "now" and spends a minute filling in the form). */
+const MAX_WINDOW_MS = 90 * DAY_MS;
 const PAST_SLACK_MS = 5 * 60_000;
+const UNKNOWN_TIME_ZONE = "That time zone is not recognised. Pick one from the list.";
 
-export type InviteApplicantContext = {
+type InviteApplicantContext = {
   actor: string;
-  /** The person signed in to the calendar system on this device, when there is one: the calendar invitation goes on their calendar. */
   organizer?: { provider: "lark" | "google" | "microsoft"; id: string; name: string };
-  /** Public base URL for links, already resolved by the action. */
   base: string;
   now?: Date;
-  /** Test hook: supplies the ids, so a collision can prove the batch is all-or-nothing. */
   ids?: () => string;
 };
 
-export type WindowCheck = { ok: true; byStage: Map<string, StageWindow> } | { ok: false; error: string };
+type WindowCheck = { ok: true; byStage: Map<string, StageWindow> } | { ok: false; error: string };
 
-/** Validates the windows of a scheduled application against its plan. Everything is UTC ms; the zone is only checked, never used to guess. */
+type MeetingSetting = NonNullable<InviteApplicantInput["meeting"]>[number];
+
+type Built = { row: typeof candidates.$inferInsert; token: string; stage: StageDef | null; issued: boolean };
+
+type CalendarNote = { ok: boolean; message: string };
+
+/** Validates the windows of a scheduled application against its plan. Every time is UTC milliseconds. */
 export function checkWindows(plan: StageDef[], windows: StageWindow[] | undefined, timeZone: string | undefined, now: Date): WindowCheck {
-  if (timeZone !== undefined && !isKnownTimeZone(timeZone)) return { ok: false, error: "That time zone is not recognised. Pick one from the list." };
+  if (timeZone !== undefined && !isKnownTimeZone(timeZone)) return { ok: false, error: UNKNOWN_TIME_ZONE };
   if (!windows || windows.length === 0) return { ok: false, error: "Set a start window for every stage." };
   const byStage = new Map<string, StageWindow>();
   for (const w of windows) {
@@ -63,7 +63,8 @@ export function checkWindows(plan: StageDef[], windows: StageWindow[] | undefine
 
 const fail = (error: string): InviteApplicantResult => ({ ok: false, error });
 
-/** The shape of a stage plan sent by a form: sizes and kinds only; validateStagePlan checks it against the guide. */
+const meetingLabel = (provider: string): string => MEETING_LABELS[provider as keyof typeof MEETING_LABELS] ?? provider;
+
 const PLAN_SHAPE = z
   .array(
     z.object({
@@ -78,6 +79,12 @@ const PLAN_SHAPE = z
   .min(1)
   .max(10);
 
+async function applicationIdByKey(db: Db, jobId: string, key: string): Promise<string | undefined> {
+  const [row] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.jobId, jobId), eq(applications.idempotencyKey, key)));
+  return row?.id;
+}
+
+/** Creates the application and its first sessions in one batch, then sends the calendar invitations its meeting stages asked for. */
 export async function inviteApplicantCore(db: Db, jobId: string, input: InviteApplicantInput, ctx: InviteApplicantContext): Promise<InviteApplicantResult> {
   const now = ctx.now ?? new Date();
   const name = String(input?.name ?? "").trim();
@@ -93,14 +100,11 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
   if (!job || job.status !== "published") return fail("Publish the interview guide before inviting candidates.");
   if (job.archivedAt) return fail("This job is archived. Restore it to invite candidates.");
 
-  // A repeated submit with the same key is a no-op that names the same application (the link was shown the first time).
   if (key !== null) {
-    const [again] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.jobId, jobId), eq(applications.idempotencyKey, key)));
-    if (again) return { ok: true, applicationId: again.id };
+    const again = await applicationIdByKey(db, jobId, key);
+    if (again) return { ok: true, applicationId: again };
   }
 
-  // The job is published, so its plan is locked: a plan sent with the invite is used only when the job has none of its own
-  // (it is then validated), and is otherwise ignored unless it is the same. Nothing the form sends can change a published plan.
   const mode: StageMode = input.mode ?? job.stageMode ?? "combined";
   const plan: StageDef[] | null = job.stages && job.stages.length > 0 ? job.stages : (input.stages ?? null);
   if (!job.stages?.length && input.stages) {
@@ -119,29 +123,26 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
     const w = checkWindows(stages!, input.windows, input.timeZone, now);
     if (!w.ok) return fail(w.error);
     windows = w.byStage;
-  } else if (input.timeZone !== undefined && !isKnownTimeZone(input.timeZone)) return fail("That time zone is not recognised. Pick one from the list.");
+  } else if (input.timeZone !== undefined && !isKnownTimeZone(input.timeZone)) return fail(UNKNOWN_TIME_ZONE);
   if (input.candidateTimeZone !== undefined && !isKnownTimeZone(input.candidateTimeZone)) return fail("The candidate's time zone is not recognised.");
 
   const [cfg] = await db.select().from(settings).where(eq(settings.id, 1));
   const retentionDays = cfg?.retentionDays ?? 30;
-  // The retention cap wins: nothing is kept past created + min(6 x retention, 180) days, so a window that ends after it is refused.
   const capDays = stagesMaxRetentionDays(retentionDays);
-  if (windows) for (const w of windows.values()) if (w.closeAt > now.getTime() + capDays * DAY) return fail(`A stage window cannot end more than ${capDays} days from now: that is the longest an application is kept (the retention limit). Choose an earlier end.`);
+  if (windows) for (const w of windows.values()) if (w.closeAt > now.getTime() + capDays * DAY_MS) return fail(`A stage window cannot end more than ${capDays} days from now: that is the longest an application is kept (the retention limit). Choose an earlier end.`);
   const meetingIn = new Map((input.meeting ?? []).map((m) => [m.stageId, m]));
   for (const m of meetingIn.values()) if ((m.ref ?? "").length > 500) return fail("The meeting link is too long (500 characters at most).");
   for (const m of meetingIn.values()) if (!stages?.some((s) => s.id === m.stageId && s.kind === "meeting")) return fail("A meeting setting names a stage that is not a meeting stage.");
   for (const s of stages ?? []) {
     if (s.kind !== "meeting") continue;
-    if (!s.provider || !(cfg?.transcriptProviders ?? []).includes(s.provider as never)) return fail(`Transcript import for ${s.provider ? MEETING_LABELS[s.provider as keyof typeof MEETING_LABELS] ?? s.provider : "the meeting platform"} is switched off in Settings.`);
+    if (!s.provider || !(cfg?.transcriptProviders ?? []).includes(s.provider as never)) return fail(`Transcript import for ${s.provider ? meetingLabel(s.provider) : "the meeting platform"} is switched off in Settings.`);
   }
 
-  // Which sessions exist now: combined and gated create stage 1 only (gated creates the rest on Advance); scheduled creates all.
   const toCreate = stages ? (mode === "scheduled" ? stages.map((s, i) => ({ s, i })) : [{ s: stages[0]!, i: 0 }]) : [{ s: null as StageDef | null, i: 0 }];
   const newIds = ctx.ids ?? newId;
   const applicationId = newIds();
   const ttl = inviteTtlDays();
 
-  // Duplicate warning: other live applications of this job with the same email, once per application, never this one's own sessions.
   const emailKey = email.toLowerCase();
   const dupRows = await db
     .select({ id: candidates.id, applicationId: candidates.applicationId })
@@ -149,7 +150,6 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
     .where(and(eq(candidates.jobId, jobId), isNull(candidates.deletedAt), isNull(candidates.cancelledAt), sql`lower(trim(${candidates.email})) = ${emailKey}`, sql`(${candidates.applicationId} IS NULL OR ${candidates.applicationId} <> ${applicationId})`));
   const duplicateOf = [...new Map(dupRows.map((d) => [d.applicationId ?? d.id, d.id])).values()];
 
-  type Built = { row: typeof candidates.$inferInsert; token: string; stage: StageDef | null; issued: boolean };
   const built: Built[] = [];
   let lastMark = now.getTime();
   for (const { s, i } of toCreate) {
@@ -157,8 +157,6 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
     const closeAt = w ? new Date(w.closeAt) : null;
     const token = generateToken();
     const meetingCfg = s ? meetingIn.get(s.id) : undefined;
-    // Only the first stage's link exists at invite time. A later stage is handed out (and its calendar invitation sent) by
-    // sendNextLink once the previous stage is proceeded: a candidate must not hold a link to a stage nobody approved yet.
     const issued = i === 0;
     const tokenExpiresAt = stageTokenExpiry(now, ttl, closeAt);
     lastMark = Math.max(lastMark, tokenExpiresAt.getTime(), closeAt?.getTime() ?? 0);
@@ -188,22 +186,18 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
       },
     });
   }
-  // One date for the whole application. A single session keeps today's rule (link expiry + retention); several share the
-  // application clock, capped at created + min(6 x retention, 180) days.
-  const purgeAfter = new Date(multi ? Math.min(lastMark + retentionDays * DAY, now.getTime() + stagesMaxRetentionDays(retentionDays) * DAY) : built[0]!.row.tokenExpiresAt.getTime() + retentionDays * DAY);
+  const purgeAfter = new Date(multi ? Math.min(lastMark + retentionDays * DAY_MS, now.getTime() + capDays * DAY_MS) : built[0]!.row.tokenExpiresAt.getTime() + retentionDays * DAY_MS);
   for (const b of built) b.row.purgeAfter = purgeAfter;
 
   try {
-    // ONE batch: the application and all its sessions, or none of them.
     await db.batch([
       db.insert(applications).values({ id: applicationId, jobId, mode, stages, status: "active", purgeAfter, createdAt: now, idempotencyKey: key }),
       ...built.map((b) => db.insert(candidates).values(b.row)),
     ]);
-  } catch (error) {
-    // A parallel submit with the same key lost the race: answer with the winner.
+  } catch {
     if (key !== null) {
-      const [winner] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.jobId, jobId), eq(applications.idempotencyKey, key)));
-      if (winner) return { ok: true, applicationId: winner.id };
+      const winner = await applicationIdByKey(db, jobId, key);
+      if (winner) return { ok: true, applicationId: winner };
     }
     return fail("The invitation could not be saved. Nothing was created. Try again.");
   }
@@ -211,28 +205,43 @@ export async function inviteApplicantCore(db: Db, jobId: string, input: InviteAp
   const first = built[0]!;
   await audit(db, { actor: ctx.actor, action: "invite_created", candidateId: first.row.id!, jobId, detail: multi ? `${built.length} stage(s), ${mode}` : null });
 
-  // Calendar invitations for the meeting stages that asked for one. A failure never loses the link.
-  let calendar: { ok: boolean; message: string } | undefined;
-  const provider = activeCalendar(cfg?.calendarProvider);
-  for (const b of built) {
-    const meetingCfg = b.stage ? meetingIn.get(b.stage.id) : undefined;
+  const calendar = await sendStageInvitations(db, ctx, { built, meetingIn, windows, cfg, jobTitle: job.title, candidate: { name, email, jobId }, timeZone: input.candidateTimeZone ?? input.timeZone ?? "UTC" });
+
+  return { ok: true, applicationId, firstLink: `${ctx.base}/i/${first.token}`, ...(duplicateOf.length > 0 ? { duplicateOf } : {}), ...(calendar ? { calendar } : {}) };
+}
+
+/** Sends the calendar invitation of each first-stage meeting that asked for one and returns the note shown to the recruiter. */
+async function sendStageInvitations(
+  db: Db,
+  ctx: InviteApplicantContext,
+  o: {
+    built: Built[];
+    meetingIn: Map<string, MeetingSetting>;
+    windows: Map<string, StageWindow> | null;
+    cfg: typeof settings.$inferSelect | undefined;
+    jobTitle: string;
+    candidate: { name: string; email: string; jobId: string };
+    timeZone: string;
+  },
+): Promise<CalendarNote | undefined> {
+  let calendar: CalendarNote | undefined;
+  const provider = activeCalendar(o.cfg?.calendarProvider);
+  for (const b of o.built) {
+    const meetingCfg = b.stage ? o.meetingIn.get(b.stage.id) : undefined;
     if (!meetingCfg?.sendInvitation || !b.stage || b.stage.kind !== "meeting") continue;
     if ((b.row.stageIndex ?? 0) > 0) {
       calendar ??= { ok: true, message: "Calendar invitations for later stages are sent when each stage is advanced (Send link by calendar)." };
       continue;
     }
-    const w = windows?.get(b.stage.id);
+    const w = o.windows?.get(b.stage.id);
     if (!provider || !w) {
       calendar = { ok: false, message: !provider ? "No calendar is connected (see Settings). Send the link yourself." : "Set a time for the meeting to send a calendar invitation." };
       continue;
     }
     const minutes = b.stage.lengthMin;
-    const text = invitationText({ agencyName: cfg?.agencyName ?? "Interviewer", jobTitle: job.title, link: `${ctx.base}/i/${b.token}`, minutes, invite: { kind: "meeting", providerLabel: MEETING_LABELS[b.stage.provider as keyof typeof MEETING_LABELS] ?? String(b.stage.provider), meetingUrl: /^https:\/\/\S+$/.test(b.row.meetingRef ?? "") ? b.row.meetingRef! : null } });
-    const sent = await sendInvitation(db, { provider, candidate: { id: b.row.id!, name, email, jobId }, text, when: { start: new Date(w.openAt), end: new Date(w.openAt + (minutes + 5) * 60_000), timeZone: input.candidateTimeZone ?? input.timeZone ?? "UTC" }, actor: ctx.actor, organizer: ctx.organizer });
+    const text = invitationText({ agencyName: o.cfg?.agencyName ?? "Interviewer", jobTitle: o.jobTitle, link: `${ctx.base}/i/${b.token}`, minutes, invite: meetingInvite(meetingLabel(String(b.stage.provider)), b.row.meetingRef) });
+    const sent = await sendInvitation(db, { provider, candidate: { id: b.row.id!, ...o.candidate }, text, when: { start: new Date(w.openAt), end: new Date(w.openAt + (minutes + 5) * 60_000), timeZone: o.timeZone }, actor: ctx.actor, organizer: ctx.organizer });
     calendar = sent.ok ? { ok: true, message: "Calendar invitation sent." } : { ok: false, message: sent.error };
   }
-
-  return { ok: true, applicationId, firstLink: `${ctx.base}/i/${first.token}`, ...(duplicateOf.length > 0 ? { duplicateOf } : {}), ...(calendar ? { calendar } : {}) };
+  return calendar;
 }
-
-export type { Candidate };

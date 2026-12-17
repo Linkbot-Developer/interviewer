@@ -2,7 +2,7 @@
 
 import { Field } from "@/components/ui/field";
 
-/** Extra-time allowances, in percent of standard time: the same list as TIME_FACTORS on the server. */
+/** Extra-time allowances, in percent of standard time. */
 export const TIME_OPTIONS = [
   { value: 100, label: "None" },
   { value: 125, label: "25%" },
@@ -12,7 +12,7 @@ export const TIME_OPTIONS = [
 
 export const timeFactorLabel = (factor: number) => TIME_OPTIONS.find((o) => o.value === factor)?.label ?? `${factor - 100}%`;
 
-/** Extra time for one person, the one adjustment an AI interview takes. Controlled by its parent. Interviews are spoken: there is no typed-answers option. */
+/** The extra-time select for one person, controlled by its parent. */
 export function AdjustmentFields({ idPrefix, timeFactor, onTimeFactor }: { idPrefix: string; timeFactor: number; onTimeFactor: (factor: number) => void }) {
   return (
     <Field

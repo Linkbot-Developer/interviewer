@@ -5,7 +5,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { RichText } from "./rich";
 import { CandidateShell } from "./shell";
 import type { CandidateConfig } from "./types";
-import { terminalContact } from "./wording";
+import { terminalContact, wordingCtx } from "./wording";
 
 /** Ref callback that focuses the element when it mounts. */
 export const focusHeading = (el: HTMLElement | null) => el?.focus();
@@ -44,7 +44,7 @@ export function TerminalPage({
       <div className="mt-3 space-y-3 text-ink-2">{children}</div>
       {contact && (
         <p className="mt-6 text-ink">
-          <RichText value={terminalContact({ agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact })} mailto />
+          <RichText value={terminalContact(wordingCtx(config))} mailto />
         </p>
       )}
       {action && <div className="mt-6">{action}</div>}

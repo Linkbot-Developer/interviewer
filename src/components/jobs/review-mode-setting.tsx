@@ -6,13 +6,11 @@ import { Button } from "@/components/ui/button";
 import { FieldError, Help } from "@/components/ui/field";
 import { SaveStatus } from "@/components/ui/save-status";
 import { Segmented } from "@/components/ui/segmented";
+import { nowClock } from "@/lib/format";
 
 type Mode = "rate_first" | "assisted";
 
-/**
- * Administrators only (the server checks too). Rate first: each reviewer sees the AI's assessment once they have scored
- * every competency; Assisted: from the start. A change is explicit (Save), because it changes what every reviewer of this job sees.
- */
+/** Picks a job's review mode and saves it with an explicit button. */
 export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode: Mode }) {
   const [mode, setMode] = useState<Mode>(saved);
   const [current, setCurrent] = useState<Mode>(saved);
@@ -27,7 +25,7 @@ export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode:
         const r = await setReviewMode(jobId, mode);
         if (r.ok) {
           setCurrent(mode);
-          setState({ s: "saved", at: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) });
+          setState({ s: "saved", at: nowClock() });
         } else setState({ s: "error", text: r.error ?? "Could not save." });
       } catch {
         setState({ s: "error", text: "Could not save. Check your connection and try again." });
@@ -54,7 +52,6 @@ export function ReviewModeSetting({ jobId, mode: saved }: { jobId: string; mode:
         <SaveStatus state={state.s === "error" ? "idle" : state.s} at={state.at} />
       </div>
       {unchanged && <Help id="review-mode-why">Pick the other mode to change it.</Help>}
-      {/* A refusal (not an administrator, the job is gone) is shown in full, next to the control, and stays until the next try. */}
       {state.s === "error" && <FieldError live>{state.text}</FieldError>}
     </div>
   );

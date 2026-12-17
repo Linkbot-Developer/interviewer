@@ -6,10 +6,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { FieldError } from "@/components/ui/field";
 import { LinkBox } from "./link-box";
 
-/**
- * Reopens an interview that was cut short and shows the new link. Reopening replaces the candidate's
- * session and removes the current scorecard, so it asks first and says so. Moved here from invite-panel.tsx.
- */
+/** Reopens an interview that was cut short after a confirmation, and shows the new link. */
 export function ReopenInterview({ candidateId }: { candidateId: string }) {
   const [result, setResult] = useState<InviteResult | null>(null);
   const [pending, startTransition] = useTransition();

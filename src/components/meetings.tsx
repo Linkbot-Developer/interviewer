@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useId, useState, useTransition } from "react";
-import { importTranscriptAction, previewTranscript, saveIntegrations, type TranscriptPick, type TranscriptPreview } from "@/app/dashboard/actions";
+import { saveIntegrations } from "@/app/dashboard/actions";
+import { importTranscriptAction, previewTranscript, type TranscriptPick, type TranscriptPreview } from "@/app/dashboard/transcript-actions";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, Help } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";

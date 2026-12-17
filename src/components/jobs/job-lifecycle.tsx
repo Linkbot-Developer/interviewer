@@ -6,23 +6,21 @@ import { deleteJob, setJobArchived, type JobActionResult } from "@/app/dashboard
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { FieldError } from "@/components/ui/field";
-import { Icon } from "@/components/ui/icon";
+import { SavedMessage } from "./saved-message";
 
-/**
- * Archive, restore and delete for one job. Delete is offered only for a job nobody was invited to: once a candidate
- * exists, archiving is how a job is closed, and each candidate's data goes on its own retention date or from their page.
- */
+const FAILED: JobActionResult = { ok: false, error: "That did not work. Check your connection and try again." };
+
+/** Archive, restore and delete for one job. Delete is offered only when `deletable`. */
 export function JobLifecycle({ jobId, archived, deletable }: { jobId: string; archived: boolean; deletable: boolean }) {
   const [result, setResult] = useState<JobActionResult | null>(null);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
-  const fail = { ok: false as const, error: "That did not work. Check your connection and try again." };
   const toggle = () =>
     startTransition(async () => {
       try {
         setResult(await setJobArchived(jobId, !archived));
       } catch {
-        setResult(fail);
+        setResult(FAILED);
       }
     });
   const remove = async () => {
@@ -31,7 +29,7 @@ export function JobLifecycle({ jobId, archived, deletable }: { jobId: string; ar
       if (r.ok) router.replace("/dashboard");
       else setResult(r);
     } catch {
-      setResult(fail);
+      setResult(FAILED);
     }
   };
   return (
@@ -62,12 +60,7 @@ export function JobLifecycle({ jobId, archived, deletable }: { jobId: string; ar
         )}
       </div>
       <p role="status" className="text-caption text-ink-2">
-        {result?.ok && (
-          <span className="inline-flex items-center gap-1.5">
-            <Icon name="check" size={14} />
-            {result.message}
-          </span>
-        )}
+        {result?.ok && <SavedMessage>{result.message}</SavedMessage>}
       </p>
       {result && !result.ok && <FieldError live>{result.error}</FieldError>}
     </div>

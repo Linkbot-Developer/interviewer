@@ -1,17 +1,14 @@
-// Pure time helpers for scheduling stages. The server stores UTC; the recruiter types a local time in a zone the form shows,
-// and this file converts it. Nothing here falls back to UTC: an unknown zone is refused (null), never guessed.
+// Pure time helpers for scheduling stages: local times typed in a zone, converted to and from UTC.
 
 const MIN = 60_000;
 
-/** Minutes before the start a candidate may join, and after the planned end the window stays open (open question 1.2-2 in the spec). */
-export const EARLY_MIN = 10;
-export const LATE_MIN = 30;
-/**
- * A gap shorter than this between the end of one stage and the start of the next, on one day, gets a (non-blocking) note.
- * The spec said 30, but with the default window (it stays open 30 minutes after the end and opens 10 before the next start) any gap
- * under 40 minutes is already an overlap and blocked, so a note at 30 could never show. 60 keeps the note reachable.
- */
-export const TIGHT_GAP_MIN = 60;
+/** Minutes before the start a candidate may join, and after the planned end the window stays open. */
+const EARLY_MIN = 10;
+const LATE_MIN = 30;
+export const EARLY_MS = EARLY_MIN * MIN;
+
+/** A same-day gap between two stages shorter than this gets a note. */
+const TIGHT_GAP_MIN = 60;
 
 export function isValidZone(tz: string): boolean {
   try {
@@ -35,7 +32,6 @@ export function zonedToUtc(local: string, tz: string): number | null {
   if (!m || !isValidZone(tz)) return null;
   const guess = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
   if (Number.isNaN(guess)) return null;
-  // Two passes: the offset at the guess, then the offset at the corrected instant (handles a change of offset in between).
   const first = guess - offsetMinutes(guess, tz) * MIN;
   return guess - offsetMinutes(first, tz) * MIN;
 }
@@ -60,15 +56,12 @@ export function zoneName(ms: number, tz: string): string {
 const dayKey = (ms: number, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(ms));
 
 /** The start window for a stage that begins at `startMs` and runs `lengthMin`. */
-export const windowFor = (startMs: number, lengthMin: number) => ({ openAt: startMs - EARLY_MIN * MIN, closeAt: startMs + (lengthMin + LATE_MIN) * MIN });
+export const windowFor = (startMs: number, lengthMin: number) => ({ openAt: startMs - EARLY_MS, closeAt: startMs + (lengthMin + LATE_MIN) * MIN });
 
-export type StageSlot = { title: string; lengthMin: number };
-export type SlotCheck = { error: string | null; note: string | null };
+type StageSlot = { title: string; lengthMin: number };
+type SlotCheck = { error: string | null; note: string | null };
 
-/**
- * Checks the start time of every stage. `error` blocks the button's own reason line; `note` never blocks.
- * The server checks again and its message is what is shown if it disagrees: this only saves a round trip.
- */
+/** Checks the start time of every stage. `error` blocks creating the invitation; `note` never blocks. */
 export function checkSlots(slots: StageSlot[], starts: (number | null)[], now: number, tz: string): SlotCheck[] {
   return slots.map((slot, i) => {
     const at = starts[i] ?? null;
@@ -76,10 +69,9 @@ export function checkSlots(slots: StageSlot[], starts: (number | null)[], now: n
     if (at <= now) return { error: "Pick a time in the future.", note: null };
     const prevAt = i > 0 ? (starts[i - 1] ?? null) : null;
     if (prevAt === null) return { error: null, note: null };
-    const prevWindow = windowFor(prevAt, slots[i - 1]!.lengthMin);
-    const thisWindow = windowFor(at, slot.lengthMin);
-    if (thisWindow.openAt < prevWindow.closeAt) return { error: `Stage ${i + 1} must start after Stage ${i} ends.`, note: null };
-    const prevEnds = prevAt + slots[i - 1]!.lengthMin * MIN;
+    const prevLength = slots[i - 1]!.lengthMin;
+    if (windowFor(at, slot.lengthMin).openAt < windowFor(prevAt, prevLength).closeAt) return { error: `Stage ${i + 1} must start after Stage ${i} ends.`, note: null };
+    const prevEnds = prevAt + prevLength * MIN;
     const gap = Math.round((at - prevEnds) / MIN);
     if (gap < TIGHT_GAP_MIN && dayKey(prevEnds, tz) === dayKey(at, tz)) {
       return { error: null, note: `Stage ${i} ends about ${clockIn(prevEnds, tz)} and Stage ${i + 1} starts at ${clockIn(at, tz)}. That leaves ${gap} minutes.` };

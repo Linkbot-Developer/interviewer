@@ -56,10 +56,9 @@ const inviteeInput = z.object({
 });
 
 /**
- * formData: candidateId, name, email. Changes an invitee's name or email while their invite is unused, on every session of
- * their application. A new email gets a new link, because the old one went to the old address: that link is voided in the
- * same write, calendar invitations sent to the old address are cancelled, and a fresh link is returned to copy. The audit
- * row names the fields that changed, never their values.
+ * Changes an unused invitee's name or email on every session of their application. formData: candidateId, name, email.
+ * A new email voids the old link in the same write, cancels calendar invitations sent to the old address and returns a
+ * fresh link. The audit row names the changed fields, never their values.
  */
 export async function updateInvitee(_prev: UpdateInviteeResult | null, formData: FormData): Promise<UpdateInviteeResult> {
   const who = await requireRecruiter();
@@ -80,10 +79,8 @@ export async function updateInvitee(_prev: UpdateInviteeResult | null, formData:
   revalidatePath("/dashboard", "layout");
   if (!emailChanged) return { ok: true, message: "Details saved." };
 
-  // Invitations sent to the old address carry the old link and the old address: withdraw them.
   let calendarFailed = 0;
   for (const u of updated) calendarFailed += await cancelInvitations(db, u.id, who.email, { realId: true });
-  // Only the first live stage of a person who has not started holds a link (later stages are handed out on Advance).
   const linkRow = updated.filter((u) => !u.cancelledAt).sort((a, b) => a.stageIndex - b.stageIndex)[0];
   const fresh = linkRow ? await regenerateInviteAction(linkRow.id) : null;
   const calendarNote = calendarFailed > 0 ? " A calendar invitation to the old address could not be cancelled yet; it is retried automatically." : "";
@@ -92,9 +89,8 @@ export async function updateInvitee(_prev: UpdateInviteeResult | null, formData:
 }
 
 /**
- * Withdraws an invite nobody has used: the link is voided first, in one conditional write (so a candidate cannot start in
- * between), then the person's details are erased by the same erasure as any deletion. A tombstone and the audit trail stay,
- * under a pseudonym. A candidate who has started is deleted from their own page instead.
+ * Withdraws an invite nobody has used: voids the link in one conditional write, then erases the person's details.
+ * A tombstone and the audit trail stay under a pseudonym.
  */
 export async function withdrawInvite(candidateId: string): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   const who = await requireRecruiter();

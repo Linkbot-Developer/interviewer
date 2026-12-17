@@ -107,7 +107,7 @@ export const candidates = sqliteTable(
     /** What the transcript is fetched by when it differs from the join link (Lark Minutes link, Zoom meeting UUID). */
     transcriptRef: text("transcript_ref"),
     meetingAt: timestampMs("meeting_at"),
-    /** When the AI interview takes place: the time the recruiter set or the candidate picked. The link offers it as a calendar event. */
+    /** When the AI interview takes place: the time the recruiter set or the candidate picked. */
     scheduledAt: timestampMs("scheduled_at"),
     /** "anytime": the candidate starts whenever they like before the link expires. "fixed": the recruiter set scheduledAt. "pick": the candidate picks scheduledAt inside pickWindows. */
     timing: text("timing", { enum: ["anytime", "fixed", "pick"] }).notNull().default("anytime"),
@@ -190,7 +190,7 @@ export const turns = sqliteTable(
   (t) => [uniqueIndex("turns_candidate_seq").on(t.candidateId, t.seq)],
 );
 
-export const INTEGRITY_TYPES = ["tab_blur", "tab_hidden", "window_blur", "paste", "copy", "shortcut", "typed_text", "extra_display", "long_silence", "camera_off", "connection_lost", "ai_instruction"] as const;
+const INTEGRITY_TYPES = ["tab_blur", "tab_hidden", "window_blur", "paste", "copy", "shortcut", "typed_text", "extra_display", "long_silence", "camera_off", "connection_lost", "ai_instruction"] as const;
 export type IntegrityType = (typeof INTEGRITY_TYPES)[number];
 
 export const integrityEvents = sqliteTable(

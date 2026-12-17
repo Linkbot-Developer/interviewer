@@ -7,15 +7,11 @@ import { candidates } from "@/lib/db/schema";
 import { REPORT_ERRORS, ensureReport } from "@/lib/report/generate";
 import { getReviewView } from "@/lib/review/view";
 
-/** ready: show it. pending: someone else's run is writing it; ask again shortly. failed and refused carry the reason in words. */
 export type AssessmentAnswer = { state: "ready" | "pending" } | { state: "failed" | "refused"; error: string };
 
 /**
- * A reviewer's "Show AI assessment" (or Regenerate, or Try again). The model is called only here, and only when no assessment is
- * stored or `regenerate` asks for a new one; a stored assessment is reused by every later visit and every other reviewer.
- * It follows the review rule: a person who may not see the AI's assessment yet (Rate first before scoring every competency,
- * or the blind second rater) cannot have one written either. Safe to call again: while another run holds the claim it
- * answers "pending" without starting a second one.
+ * Makes sure the candidate's AI assessment is stored, generating it only when none is stored or `regenerate` is set.
+ * Refused for a reviewer who may not see the AI assessment yet.
  */
 export async function requestAssessment(candidateId: string, regenerate = false): Promise<AssessmentAnswer> {
   const who = await requireRecruiter();

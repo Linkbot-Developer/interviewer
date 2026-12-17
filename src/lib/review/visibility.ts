@@ -32,31 +32,23 @@ export function requiredCompetencyIds(job: Pick<Job, "guide">, report: StoredRep
 /** This viewer's latest row per competency, whichever role they rated in. */
 export function latestOwnRatings<T extends RatingRow>(rows: T[], viewer: RaterRef): Map<string, T> {
   const mine = new Map<string, T>();
-  for (const r of [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))) {
-    if (sameRater(ratingBy(r), viewer)) mine.set(r.competencyId, r);
-  }
+  const own = rows.filter((r) => sameRater(ratingBy(r), viewer));
+  for (const r of own.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))) mine.set(r.competencyId, r);
   return mine;
 }
 
-/**
- * The deploy time of the build in which uiux f3 renders from getReviewView. Only ratings created at or after it
- * count in the agreement figures and snapshots; while null, none do. (Second review F1.)
- */
-export const REVIEW_PAGES_LIVE_AT: Date | null = new Date("2026-12-14T09:07:29Z"); // set 2026-12-14: f3 renders from getReviewView, f2 compare passes the viewer
+/** Only ratings created at or after this time count in the agreement figures and snapshots; while null, none do. */
+export const REVIEW_PAGES_LIVE_AT: Date | null = new Date("2026-12-14T09:07:29Z");
 
-/** REVIEW_PAGES_LIVE_AT as the code reads it. Production code never assigns to this object; a test moves it instead of editing the constant. */
 export const reviewGates: { liveAt: Date | null } = { liveAt: REVIEW_PAGES_LIVE_AT };
 
 export const reviewPagesLiveAt = (): Date | null => reviewGates.liveAt;
 
 /**
- * What one viewer may see of the AI's assessment of one interview (its fit, summary, scores and rationales), and the
- * competencies they still have to score.
- * - Assisted: the assessment shows from the start.
- * - Rate first: it shows once the viewer has scored every competency, so the AI's numbers cannot anchor theirs. This
- *   replaces owner decision D7, under which Rate first never showed them.
- * - Whoever may still give the blind second rating of this interview sees it in neither mode until that rating is done.
- * A cleared score counts as not scored: the page shows it as "Not set". With no viewer, Rate first shows nothing.
+ * What one viewer may see of the AI's assessment of one interview, and the competencies they still have to score.
+ * Assisted shows it from the start. Rate first shows it once the viewer has scored every competency.
+ * Whoever may still give the blind second rating sees it in neither mode until that rating is done.
+ * A cleared score counts as not scored. With no viewer, Rate first shows nothing.
  */
 export function aiAccess(
   job: Pick<Job, "guide" | "reviewMode">,
@@ -72,10 +64,10 @@ export function aiAccess(
   return { visible: !blindSecondRater && (job.reviewMode === "assisted" || unrated.length === 0), unrated };
 }
 
-export type ReviewCompetency = {
+type ReviewCompetency = {
   id: string;
   name: string;
-  /** The AI's score and rationale: only when aiVisible and the report covers this competency. score null: too little evidence to score. */
+  /** Present only when aiVisible and the report covers this competency. A null score means too little evidence to score. */
   ai?: { score: number | null; rationale: string };
   quotes: StoredEvidence[];
 };
@@ -84,7 +76,6 @@ export type ReviewCompetency = {
 export type AiOverall = Pick<StoredReport, "band" | "weightedScore" | "coverage" | "summary" | "strengths" | "gaps">;
 
 export type AssessmentView = {
-  /** Whether this viewer may see the AI's assessment (aiAccess). */
   aiVisible: boolean;
   reviewMode: ReviewMode;
   hasReport: boolean;
@@ -92,16 +83,15 @@ export type AssessmentView = {
   /** Present exactly when aiVisible and there is a report. */
   overall?: AiOverall;
   competencies: ReviewCompetency[];
-  /** Competencies this viewer has not scored yet. In Rate first the AI's assessment shows once this is empty. */
+  /** Competencies this viewer has not scored yet. */
   unrated: string[];
 };
 
 /**
- * The report as this viewer may see it. Evidence quotes are always there; the AI's fit, scores,
- * rationales and narrative only when aiAccess allows them. `ratings` only decides `unrated` and
- * whether this viewer rated first; other people's scores are never copied into the view.
+ * The report as this viewer may see it. Evidence quotes are always there. The AI's fit, scores, rationales and
+ * narrative are there only when aiAccess allows them. Other people's scores never enter the view.
  */
-export function assessmentView(job: Pick<Job, "guide" | "reviewMode">, candidate: Pick<Candidate, "id" | "secondRating">, report: StoredReport | null, ratings: RatingRow[], viewer: RaterRef): AssessmentView {
+export function assessmentView(job: Pick<Job, "guide" | "reviewMode">, candidate: Pick<Candidate, "secondRating">, report: StoredReport | null, ratings: RatingRow[], viewer: RaterRef): AssessmentView {
   const { visible, unrated } = aiAccess(job, candidate, report, ratings, viewer);
   const byId = new Map((report?.competencies ?? []).map((c) => [c.competencyId, c]));
   const competencies = allCompetencies(job.guide).map((g): ReviewCompetency => {

@@ -5,16 +5,14 @@ import { createInviteAction } from "@/app/dashboard/actions";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, Help } from "@/components/ui/field";
 import { AvailabilityNote } from "./availability-note";
-import { CalendarPersonLine } from "./calendar-person-line";
+import { CalendarPersonLine, type CalendarPerson } from "./calendar-person-line";
 import type { CreatedLinkData } from "./created-link";
+import type { MeetingProvider } from "@/lib/meetings/transcript-types";
 import { NETWORK_ERROR } from "./invite-batch";
 
-type Provider = "lark" | "microsoft" | "google" | "zoom";
+export type MeetingProviderOption = { id: string; label: string; refHint: string };
 
-/**
- * Invite one person to an interview a human runs on a meeting platform. One person only: the time and the
- * meeting link differ for every candidate, and a calendar invitation is one event per person.
- */
+/** Invites one person to an interview a human runs on a meeting platform. */
 export function HumanInviteForm({
   jobId,
   calendarLabel,
@@ -24,9 +22,8 @@ export function HumanInviteForm({
 }: {
   jobId: string;
   calendarLabel: string | null;
-  /** Present when the calendar is Lark: who is signed in to it on this device (null name: nobody), and where to sign in. */
-  calendarPerson?: { name: string | null; connectHref: string } | null;
-  meetingProviders: { id: string; label: string; refHint: string }[];
+  calendarPerson?: CalendarPerson | null;
+  meetingProviders: MeetingProviderOption[];
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -45,9 +42,8 @@ export function HumanInviteForm({
         name: String(data.get("name")).trim(),
         email: String(data.get("email")).trim(),
         kind: "meeting",
-        meetingProvider: String(data.get("meetingProvider")) as Provider,
+        meetingProvider: String(data.get("meetingProvider")) as MeetingProvider,
         meetingRef: String(data.get("meetingRef") ?? ""),
-        // datetime-local is the recruiter's local time; send the instant and their zone.
         startsAt: when ? new Date(when).toISOString() : undefined,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         sendInvitation: data.get("sendInvitation") === "on",

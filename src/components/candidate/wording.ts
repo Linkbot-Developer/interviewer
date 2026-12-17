@@ -1,9 +1,18 @@
 /** Every sentence a candidate reads about their data, the AI, or what happens next, in the approved wording. */
 import { AUDIT_INTRO } from "./notice-wording";
+import type { CandidateConfig } from "./types";
 
 export * from "./notice-wording";
 
 export type Ctx = { agency: string; days: number | string; contact: string | null; provider?: string; recorded?: boolean };
+
+/** The wording context of a candidate page: the agency, retention days and contact, plus any extra fields. */
+export const wordingCtx = (config: Pick<CandidateConfig, "agencyName" | "retentionDays" | "privacyContact">, extra: Pick<Ctx, "provider" | "recorded"> = {}): Ctx => ({
+  agency: config.agencyName,
+  days: config.retentionDays,
+  contact: config.privacyContact,
+  ...extra,
+});
 /** Text with some words set in bold. `flat()` gives the plain sentence. */
 export type Rich = ReadonlyArray<string | { strong: string }>;
 

@@ -1,37 +1,29 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../db";
-import { aiViews, applications, candidates, ratings, type Candidate, type Rating } from "../db/schema";
+import { aiViews, applications, candidates, ratings, type Candidate, type Job, type Rating } from "../db/schema";
 import { newId } from "../ids";
 import { hasStages, loadSessionGuide } from "../stages/guide";
+import type { StoredReport } from "../report/schema";
 import { SECOND_RATING_SHARE, secondRatingDraw } from "./second-rating";
 import { ratingBy, requiredCompetencyIds, sameRater, viewerKey, latestOwnRatings, type Viewer } from "./visibility";
-import type { Job } from "../db/schema";
-import type { StoredReport } from "../report/schema";
 
-/** Every rating row for a candidate, oldest first. Callers must only hand a viewer their own rows. */
+type RaterRow = Pick<Rating, "role" | "raterEmail" | "raterUserId">;
+
+/** Every rating row for a candidate, oldest first. */
 export const loadRatings = (db: Db, candidateId: string) =>
   db.select().from(ratings).where(eq(ratings.candidateId, candidateId)).orderBy(asc(ratings.createdAt), asc(ratings.id));
 
-/**
- * True while this interview waits for a blind second rating and this person did not rate it first: they must not
- * learn the decision, the note, other raters' scores or who did what, from any page or download. (Round-7 re-check M1.)
- */
+/** True when this viewer saved any of these rows, in the given role when one is named. */
+export const hasRated = (rows: RaterRow[], viewer: Viewer, role?: Rating["role"]) => rows.some((r) => (role === undefined || r.role === role) && sameRater(ratingBy(r), viewer));
+
+/** True while this interview waits for a blind second rating and this person did not rate it first. */
 export async function isBlindSecondRater(db: Db, candidate: Pick<Candidate, "id" | "secondRating">, viewer: Viewer): Promise<boolean> {
   if (candidate.secondRating !== "requested") return false;
-  return !(await hasRatedAs(db, candidate.id, viewer, "first"));
+  return !hasRated(await loadRatings(db, candidate.id), viewer, "first");
 }
 
-/** True when this person has saved a rating for the candidate in the given role. */
-export async function hasRatedAs(db: Db, candidateId: string, viewer: Viewer, role: Rating["role"]): Promise<boolean> {
-  return (await loadRatings(db, candidateId)).some((r) => r.role === role && sameRater(ratingBy(r), viewer));
-}
-
-/**
- * Notes that this viewer has been shown AI numbers for these candidates. Only the first time is kept,
- * and nothing is written for a candidate who has been erased: the insert selects from the candidate row
- * with `deleted_at IS NULL`, so an erasure that lands between a caller's check and this write wins.
- */
+/** Records the first time this viewer is shown AI numbers for each candidate, skipping erased candidates. */
 export async function recordAiViews(db: Db, candidateIds: string[], viewer: Viewer, now = new Date()): Promise<void> {
   if (candidateIds.length === 0) return;
   const ids = sql.join(candidateIds.map((id) => sql`${id}`), sql`, `);
@@ -43,15 +35,14 @@ export async function recordAiViews(db: Db, candidateIds: string[], viewer: View
 
 export const recordAiView = (db: Db, candidateId: string, viewer: Viewer, now = new Date()) => recordAiViews(db, [candidateId], viewer, now);
 
-/** Shown to a person who may not rate a drawn interview as a first rater. */
 export const DRAWN_FOR_SECOND_RATING = "This interview is drawn for a blind second rating. Rate it from the second-rating queue.";
-export const SECOND_RATER_CANNOT_RATE_FIRST = "You gave the second rating on this interview, so you cannot also rate it first.";
+const SECOND_RATER_CANNOT_RATE_FIRST = "You gave the second rating on this interview, so you cannot also rate it first.";
 
 /** Why this person may not save a first-role rating on this interview right now, or null if they may. */
 export async function firstRatingRefusal(db: Db, candidate: Pick<Candidate, "id" | "secondRating">, rater: Viewer): Promise<string | null> {
   const rows = await loadRatings(db, candidate.id);
-  if (rows.some((r) => r.role === "second" && sameRater(ratingBy(r), rater))) return SECOND_RATER_CANNOT_RATE_FIRST;
-  if (candidate.secondRating === "requested" && !rows.some((r) => r.role === "first" && sameRater(ratingBy(r), rater))) return DRAWN_FOR_SECOND_RATING;
+  if (hasRated(rows, rater, "second")) return SECOND_RATER_CANNOT_RATE_FIRST;
+  if (candidate.secondRating === "requested" && !hasRated(rows, rater, "first")) return DRAWN_FOR_SECOND_RATING;
   return null;
 }
 
@@ -60,27 +51,19 @@ async function firstAiView(db: Db, candidateId: string, viewer: Viewer): Promise
   return row?.firstAt ?? null;
 }
 
-export type SaveRating = {
+type SaveRating = {
   candidate: Pick<Candidate, "id" | "jobId" | "secondRatingDraw" | "secondRating">;
   competencyId: string;
-  /** 1-5, or null for "no evidence". */
   score: number | null;
   rater: Viewer;
   role: Rating["role"];
-  /**
-   * The JSON copy of the first rater's scores that older pages read. Written in the same batch only while
-   * there is a single first rater and the interview is not drawn for a blind second rating; never
-   * merged across people.
-   */
   legacyScores?: Record<string, number>;
   now?: Date;
 };
 
 /**
- * Appends one rating. In the same atomic batch the first rating on an interview makes the second-rating
- * draw (once), and a lone first rater's JSON copy is refreshed unless the interview was drawn. Never
- * updates an existing rating row. Every write is conditional on the candidate not being erased, so a
- * delete that lands after the caller's check leaves no rows behind.
+ * Appends one rating, only while the candidate is not erased. In the same batch the first rating makes the
+ * second-rating draw once, and a lone first rater's JSON score copy is refreshed unless the interview was drawn.
  */
 export async function saveRating(db: Db, input: SaveRating): Promise<Rating> {
   const now = input.now ?? new Date();
@@ -103,15 +86,13 @@ export async function saveRating(db: Db, input: SaveRating): Promise<Rating> {
         FROM candidates c WHERE c.id = ${row.candidateId} AND c.deleted_at IS NULL`,
   );
   const statements: BatchItem<"sqlite">[] = [];
-  // The draw comes first: whether the interview is drawn decides whether the JSON mirror may be written at all.
-  const drawn =
-    input.candidate.secondRatingDraw === null ? secondRatingDraw(input.candidate.id) < SECOND_RATING_SHARE : input.candidate.secondRating !== null;
-  if (input.role === "first" && input.candidate.secondRatingDraw === null) {
-    const u = secondRatingDraw(input.candidate.id);
+  const newDraw = input.candidate.secondRatingDraw === null ? secondRatingDraw(input.candidate.id) : null;
+  const drawn = newDraw === null ? input.candidate.secondRating !== null : newDraw < SECOND_RATING_SHARE;
+  if (input.role === "first" && newDraw !== null) {
     statements.push(
       db
         .update(candidates)
-        .set({ secondRatingDraw: u, secondRating: u < SECOND_RATING_SHARE ? "requested" : null })
+        .set({ secondRatingDraw: newDraw, secondRating: newDraw < SECOND_RATING_SHARE ? "requested" : null })
         .where(and(live, isNull(candidates.secondRatingDraw))),
     );
   }
@@ -123,41 +104,43 @@ export async function saveRating(db: Db, input: SaveRating): Promise<Rating> {
   return row;
 }
 
-/**
- * What a viewer may see across the stages of one application (design-v2 D8, a1 section 3). b3's getPipeline and
- * getApplicationView apply it; nothing here is a UI rule.
- * - A rater of a stage sees nothing from other stages before rating it, the recruiter who decided included: a stage the viewer
- *   has already rated is hidden while another completed stage still waits for their rating.
- * - A blind second rater of a stage sees nothing from any other stage until the second rating is done, and does not learn that
- *   later stages exist, nor the application's status, link state or waitingOn (`hideApplicationOutcome`).
- */
 export type StageBlindness = {
-  /** Sessions whose content (decision, ratings, notes, report, transcript, existence of a link) this viewer may not open now. */
   hiddenSessionIds: Set<string>;
-  /** Sessions where the viewer is a blind second rater (or could still be): decision-derived state is shown as `completed`. */
   blindSessionIds: Set<string>;
-  /** The lowest stage index on which the viewer is blind: that stage and every later one are invisible to them. Null: none. */
   hideAfterStageIndex: number | null;
-  /** True while the viewer is blind anywhere: withhold application status, link state, waitingOn and next actions. */
   hideApplicationOutcome: boolean;
 };
 
+/**
+ * What this viewer may not open across one application's stages: sessions hidden until they rate a completed stage,
+ * sessions where they are a blind second rater, and the first stage index from which later stages are invisible.
+ */
 export async function stageBlindness(db: Db, applicationId: string, viewer: Viewer): Promise<StageBlindness> {
   const sessions = await db
     .select({ id: candidates.id, stageIndex: candidates.stageIndex, status: candidates.status, secondRating: candidates.secondRating })
     .from(candidates)
     .where(and(eq(candidates.applicationId, applicationId), isNull(candidates.cancelledAt), isNull(candidates.deletedAt)))
     .orderBy(asc(candidates.stageIndex));
-  const anchors = new Set<string>(); // completed sessions that still wait for this viewer's rating, and blind ones
+  const completed = sessions.filter((s) => s.status === "completed");
+  const mine =
+    completed.length === 0
+      ? []
+      : (
+          await db
+            .select({ candidateId: ratings.candidateId, role: ratings.role, raterEmail: ratings.raterEmail, raterUserId: ratings.raterUserId })
+            .from(ratings)
+            .where(inArray(ratings.candidateId, completed.map((s) => s.id)))
+        ).filter((r) => sameRater(ratingBy(r), viewer));
+  const ratedAny = new Set(mine.map((r) => r.candidateId));
+  const ratedFirst = new Set(mine.filter((r) => r.role === "first").map((r) => r.candidateId));
+  const anchors = new Set<string>();
   const blind = new Set<string>();
-  for (const s of sessions) {
-    if (s.status !== "completed") continue;
-    const rows = await loadRatings(db, s.id);
-    if (s.secondRating === "requested" && !rows.some((r) => r.role === "first" && sameRater(ratingBy(r), viewer))) {
+  for (const s of completed) {
+    if (s.secondRating === "requested" && !ratedFirst.has(s.id)) {
       blind.add(s.id);
       anchors.add(s.id);
     }
-    if (!rows.some((r) => sameRater(ratingBy(r), viewer))) anchors.add(s.id);
+    if (!ratedAny.has(s.id)) anchors.add(s.id);
   }
   const hidden = new Set<string>();
   for (const t of sessions) {
@@ -167,31 +150,25 @@ export async function stageBlindness(db: Db, applicationId: string, viewer: View
   return { hiddenSessionIds: hidden, blindSessionIds: blind, hideAfterStageIndex: blindIndexes.length ? Math.min(...blindIndexes) : null, hideApplicationOutcome: blind.size > 0 };
 }
 
-/** Shown when a stage may not be decided by this person. Generic on purpose: it says nothing about draws, ratings or outcomes. */
 export const CANNOT_DECIDE_STAGE = "You can't record a decision on this stage.";
 
-/**
- * Whether this person may decide this session's stage (decide.ts calls it). The blind rater of a stage cannot decide it, and
- * neither can anyone decide a stage that comes after one they are blind on, because they may not know it exists. Combined,
- * single-stage and legacy sessions are not restricted here (today's rules apply).
- */
+/** Whether this person may decide this session's stage. Sessions outside a staged application are not restricted here. */
 export async function canDecide(db: Db, viewer: Viewer, candidate: Pick<Candidate, "id" | "applicationId" | "stageIndex">): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!candidate.applicationId) return { ok: true };
   const [app] = await db.select({ mode: applications.mode, stages: applications.stages }).from(applications).where(eq(applications.id, candidate.applicationId));
   if (!hasStages(app)) return { ok: true };
   const refuse = { ok: false as const, message: CANNOT_DECIDE_STAGE };
-  if ((await loadRatings(db, candidate.id)).some((r) => r.role === "second" && sameRater(ratingBy(r), viewer))) return refuse;
+  if (hasRated(await loadRatings(db, candidate.id), viewer, "second")) return refuse;
   const b = await stageBlindness(db, candidate.applicationId, viewer);
   if (b.blindSessionIds.has(candidate.id)) return refuse;
   if (b.hideAfterStageIndex !== null && candidate.stageIndex >= b.hideAfterStageIndex) return refuse;
   return { ok: true };
 }
 
-/** Marks the second rating done once this person has rated every competency. Returns whether it is done. */
+/** Marks the second rating done once this person has rated every competency of the session's guide. Returns whether it is done. */
 export async function completeSecondRatingIfFinished(db: Db, job: Pick<Job, "guide">, report: StoredReport | null, candidateId: string, rater: Viewer): Promise<boolean> {
   const rows = await loadRatings(db, candidateId);
   const mine = latestOwnRatings(rows.filter((r) => r.role === "second"), rater);
-  // A stage session is finished when its own stage's competencies are rated, not every competency of the job's guide.
   const [row] = await db.select({ applicationId: candidates.applicationId, stageId: candidates.stageId, stageIndex: candidates.stageIndex }).from(candidates).where(eq(candidates.id, candidateId));
   const guide = row ? await loadSessionGuide(db, job, row) : job.guide;
   if (!requiredCompetencyIds({ guide }, report).every((id) => mine.has(id))) return false;

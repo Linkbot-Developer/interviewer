@@ -1,13 +1,6 @@
-// Transcript of an interview a recruiter ran in Microsoft Teams, read through Microsoft Graph (app-only).
-// Chain: Teams join link -> the organizer's onlineMeeting -> the transcript nearest the planned time (else the newest) -> WebVTT text.
-// Text only: no recording, audio or video endpoint is ever called.
-//
-// Admin setup (see the report): application permissions OnlineMeetings.Read.All and
-// OnlineMeetingTranscript.Read.All with admin consent, an application access policy granted to each
-// recruiter account, and the tenant settings "Graph API access to transcripts" (and, for speaker
-// names, speaker attribution) turned on.
-// https://learn.microsoft.com/en-us/graph/cloud-communication-online-meeting-application-access-policy
+// Transcript of an interview a recruiter ran in Microsoft Teams, read as WebVTT text through Microsoft Graph (app-only).
 
+import { readJson, safeCode } from "../http";
 import { graph, graphUrl, microsoftCalendar } from "../microsoft";
 import { CalendarError } from "../types";
 import {
@@ -30,12 +23,13 @@ const FORBIDDEN =
 const TRANSCRIPTS_OFF =
   'Transcript access through Microsoft Graph is turned off for this organization. A Teams admin must turn on "Graph API access to transcripts".';
 const NOT_READY = "The transcript is not available yet. Please try again in a few minutes.";
+const UNEXPECTED = "Microsoft Teams answered in an unexpected format.";
 
 type Step = "lookup" | "list" | "content";
 
 const fail = (message: string, kind: TranscriptErrorKind, status?: number) => new TranscriptError(message, kind, PROVIDER, status);
 
-/** Only a Teams meeting link, as pasted from the invitation. Returned as given (trimmed): Graph matches on it. */
+/** The trimmed Teams meeting link as pasted from the invitation; anything else is a bad_ref error. */
 function parseJoinUrl(ref: string): string {
   const bad = () => fail("Paste the Teams meeting link from the invitation.", "bad_ref");
   const s = ref.trim();
@@ -51,7 +45,6 @@ function parseJoinUrl(ref: string): string {
   return s;
 }
 
-/** A Graph GET. Sign-in and network failures arrive as CalendarError from the shared Graph helper. */
 async function get(path: string, headers?: Record<string, string>): Promise<Response> {
   try {
     return await graph(path, "GET", undefined, headers);
@@ -61,14 +54,9 @@ async function get(path: string, headers?: Record<string, string>): Promise<Resp
   }
 }
 
-async function readJson(res: Response): Promise<unknown> {
-  return res.json().catch(() => null);
-}
-
-/** Graph's `error.innerError.code`; the documented way to tell the tenant settings apart. Short identifiers only. */
+/** Graph's `error.innerError.code`, when it is a short code. */
 async function innerCode(res: Response): Promise<string | undefined> {
-  const code = ((await readJson(res)) as { error?: { innerError?: { code?: unknown } } } | null)?.error?.innerError?.code;
-  return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : undefined;
+  return safeCode(((await readJson(res)) as { error?: { innerError?: { code?: unknown } } } | null)?.error?.innerError?.code);
 }
 
 function refusal(status: number, inner: string | undefined, step: Step): TranscriptError {
@@ -92,29 +80,25 @@ async function refuse(res: Response, step: Step): Promise<TranscriptError> {
 /** A Graph collection: `value` and, when there is another page, `@odata.nextLink`. */
 function collection(body: unknown): { items: unknown[]; next?: string } {
   const value = (body as { value?: unknown } | null)?.value;
-  if (!Array.isArray(value)) throw fail("Microsoft Teams answered in an unexpected format.", "failed");
+  if (!Array.isArray(value)) throw fail(UNEXPECTED, "failed");
   const next = (body as { "@odata.nextLink"?: unknown })["@odata.nextLink"];
   return { items: value, next: typeof next === "string" ? next : undefined };
 }
 
-/** The bearer token goes only to the configured Graph host: a nextLink elsewhere is refused. */
+/** The Graph path of a nextLink; a link to any other host is refused. */
 function pathOf(nextLink: string): string {
   const prefix = graphUrl("");
-  if (!nextLink.startsWith(`${prefix}/`)) throw fail("Microsoft Teams answered in an unexpected format.", "failed");
+  if (!nextLink.startsWith(`${prefix}/`)) throw fail(UNEXPECTED, "failed");
   return nextLink.slice(prefix.length);
 }
 
 interface Listed {
   id: string;
-  /** callTranscript.createdDateTime: when transcription started (documented). Null when absent or unreadable. */
+  /** When transcription started; null when absent or unreadable. */
   created: number | null;
 }
 
-/**
- * A recurring meeting reuses its join link and a meeting can hold several transcripts (transcription stopped and
- * restarted), so pick the one that started closest to `near`; without it, the newest. One with no usable start
- * ranks below any that has one.
- */
+/** The transcript that started closest to `near`, else the newest; one with no start ranks below any that has one. */
 function choose(list: Listed[], near: Date | null | undefined): Listed | undefined {
   const target = near && Number.isFinite(near.getTime()) ? near.getTime() : null;
   const time = (t: Listed) => t.created ?? -Infinity;
@@ -131,6 +115,37 @@ const idOf = (item: unknown): string | undefined => {
   return typeof id === "string" && id ? id : undefined;
 };
 
+/** Every transcript of the meeting, following @odata.nextLink for at most MAX_PAGES pages. */
+async function listTranscripts(transcriptsPath: string): Promise<Listed[]> {
+  let path = transcriptsPath;
+  const transcripts: Listed[] = [];
+  for (let page = 0; path && page < MAX_PAGES; page++) {
+    const res = await get(path);
+    if (!res.ok) throw await refuse(res, "list");
+    const { items, next } = collection(await readJson(res));
+    for (const item of items) {
+      const id = idOf(item);
+      const created = Date.parse(String((item as { createdDateTime?: unknown }).createdDateTime));
+      if (id) transcripts.push({ id, created: Number.isNaN(created) ? null : created });
+    }
+    path = next ? pathOf(next) : "";
+  }
+  if (path) throw fail("Microsoft Teams returned too many transcript pages.", "failed");
+  return transcripts;
+}
+
+/** The transcript content response, without speaker names when the tenant disallows speaker attribution. */
+async function transcriptContent(contentPath: string): Promise<Response> {
+  let res = await get(contentPath, { Accept: "text/vtt" });
+  if (res.status === 403) {
+    const inner = await innerCode(res);
+    if (inner !== "SpeakerAttributionNotAllowed") throw refusal(403, inner, "content");
+    res = await get(contentPath, { Accept: UNATTRIBUTED });
+  }
+  if (!res.ok) throw await refuse(res, "content");
+  return res;
+}
+
 export const microsoftTranscripts: TranscriptSource = {
   provider: PROVIDER,
   label: "Microsoft Teams",
@@ -145,56 +160,22 @@ export const microsoftTranscripts: TranscriptSource = {
     if (!organizer) throw fail("The recruiter's email is needed to look up the meeting.", "failed");
     const user = `/users/${encodeURIComponent(organizer)}`;
 
-    // https://learn.microsoft.com/en-us/graph/api/onlinemeeting-get?view=graph-rest-1.0 (Example 3)
-    // GET /users/{userId}/onlineMeetings?$filter=JoinWebUrl eq '{joinWebUrl}' -> a collection with the one meeting.
-    // Application permission OnlineMeetings.Read.All plus an application access policy for the user.
-    // The page says joinWebUrl "must be URL encoded"; its raw example encodes the whole URL once, inside the quotes.
-    // A single quote is doubled (OData string escaping) so the pasted text cannot end the literal.
     const lookup = await get(`${user}/onlineMeetings?$filter=JoinWebUrl%20eq%20'${encodeURIComponent(joinUrl.replace(/'/g, "''"))}'`);
     if (!lookup.ok) throw await refuse(lookup, "lookup");
     const meetingId = idOf(collection(await readJson(lookup)).items[0]);
     if (!meetingId) throw fail("No Teams meeting with that link was found for this recruiter.", "not_found");
 
-    // https://learn.microsoft.com/en-us/graph/api/onlinemeeting-list-transcripts?view=graph-rest-1.0
-    // GET /users/{user-id}/onlineMeetings/{online-meeting-id}/transcripts -> callTranscript[] (OnlineMeetingTranscript.Read.All).
-    // Paging follows @odata.nextLink as described in https://learn.microsoft.com/en-us/graph/paging
     const transcriptsPath = `${user}/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`;
-    let path = transcriptsPath;
-    const transcripts: Listed[] = [];
-    for (let page = 0; path && page < MAX_PAGES; page++) {
-      const res = await get(path);
-      if (!res.ok) throw await refuse(res, "list");
-      const { items, next } = collection(await readJson(res));
-      for (const item of items) {
-        const id = idOf(item);
-        const created = Date.parse(String((item as { createdDateTime?: unknown }).createdDateTime));
-        if (id) transcripts.push({ id, created: Number.isNaN(created) ? null : created });
-      }
-      path = next ? pathOf(next) : "";
-    }
-    if (path) throw fail("Microsoft Teams returned too many transcript pages.", "failed");
+    const transcripts = await listTranscripts(transcriptsPath);
     const chosen = choose(transcripts, near);
     if (!chosen) {
       throw fail("No transcript: transcription was not started in this meeting. If it just ended, try again in a few minutes.", "not_found");
     }
 
-    // https://learn.microsoft.com/en-us/graph/api/calltranscript-get?view=graph-rest-1.0
-    // GET /users/{userId}/onlineMeetings/{meetingId}/transcripts/{transcriptId}/content, Accept: text/vtt (the default,
-    // speaker-attributed). If the tenant disallows speaker attribution it answers 403 innerError SpeakerAttributionNotAllowed;
-    // the page says to retry with Accept: application/vnd.microsoft.graph.transcript+text (no speaker names).
-    // 403 GraphAccessToTranscriptsDisabled has no request-side workaround.
-    const contentPath = `${transcriptsPath}/${encodeURIComponent(chosen.id)}/content`;
-    let res = await get(contentPath, { Accept: "text/vtt" });
-    if (res.status === 403) {
-      const inner = await innerCode(res);
-      if (inner !== "SpeakerAttributionNotAllowed") throw refusal(403, inner, "content");
-      res = await get(contentPath, { Accept: UNATTRIBUTED });
-    }
-    if (!res.ok) throw await refuse(res, "content");
-
+    const content = await transcriptContent(`${transcriptsPath}/${encodeURIComponent(chosen.id)}/content`);
     let segments: TranscriptSegment[];
     try {
-      segments = parseVtt(await res.text());
+      segments = parseVtt(await content.text());
     } catch {
       throw fail("The transcript could not be read.", "failed");
     }

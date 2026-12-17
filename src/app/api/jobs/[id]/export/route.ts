@@ -10,8 +10,10 @@ import { slugify } from "@/lib/ids";
 type ComparisonRow = Awaited<ReturnType<typeof comparison>>["rows"][number];
 
 function scoreSource({ candidate, hasReport, heuristic, source }: ComparisonRow): string {
-  if (!hasReport) return candidate.reportStatus === "failed" ? "generation failed" : candidate.reportStatus === "pending" ? "being generated" : "not generated";
-  return heuristic ? "DEMO HEURISTIC, not an AI assessment" : (source ?? "");
+  if (hasReport) return heuristic ? "DEMO HEURISTIC, not an AI assessment" : (source ?? "");
+  if (candidate.reportStatus === "failed") return "generation failed";
+  if (candidate.reportStatus === "pending") return "being generated";
+  return "not generated";
 }
 
 /** The job's candidates as CSV: one row per candidate, or per completed stage session for a multi-stage job. */

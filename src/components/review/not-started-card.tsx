@@ -3,11 +3,7 @@ import { RegenerateLink } from "@/components/review/regenerate-link";
 import { Sheet } from "@/components/ui/sheet";
 import { formatDay } from "@/lib/format";
 
-/**
- * What the candidate page says before there is anything to review. Nothing here asks for a decision: no transcript, no scorecard,
- * no Advance, Hold or Reject. The one thing a recruiter can do is get the link to the candidate, because a link is shown only once
- * and this app does not email it.
- */
+/** The candidate page before there is anything to review: where the invite stands and a way to get a new link. */
 export function NotStartedCard({
   state,
   meeting,
@@ -22,7 +18,7 @@ export function NotStartedCard({
   madeAt: Date | null;
   expiresAt: Date;
   candidateId: string;
-  /** Set while nobody has used the invite: the name and email can still change, and the invite can be withdrawn. */
+  /** Set while nobody has used the invite. */
   edit?: { name: string; email: string };
 }) {
   const title = state === "started" ? "Interview just opened" : state === "expired" ? "Interview not started. The link expired." : "Interview not started yet";

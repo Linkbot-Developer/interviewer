@@ -1,13 +1,10 @@
 import Link from "next/link";
 import { cx } from "@/components/ui/cx";
 import { Disclosure } from "@/components/ui/sheet";
-import { completionRate, DEFAULT_PERIOD, PERIODS, type Decision, type PeriodDays, type Pipeline } from "@/lib/dashboard/stats";
-import { axisDay, axisTop, countDelta, durationDelta, durationText, fullDay, percent, rateDelta } from "./words";
+import { completionRate, DEFAULT_PERIOD, PERIODS, type PeriodDays } from "@/lib/dashboard/figures";
+import type { Decision, Pipeline } from "@/lib/dashboard/stats";
+import { axisDay, axisTop, countDelta, countWith, durationDelta, durationText, fullDay, percent, plural, rateDelta } from "./words";
 
-// The period half of the dashboard: the period switch, the headline figures, the daily chart and the funnel. Server
-// components; the chart's hover readout is CSS, and every value it shows is also in the chart's table.
-
-/** The period switch: links, so the page stays a server page and the address can be shared. Looks like Segmented. */
 export function PeriodLinks({ current }: { current: PeriodDays }) {
   return (
     <nav aria-label="Period" className="ui-seg-group">
@@ -46,6 +43,8 @@ function Figure({ label, value, detail }: { label: string; value: string; detail
   );
 }
 
+const figureText = (value: number | null, format: (v: number) => string) => (value === null ? "No figure yet" : format(value));
+
 /** Six headline figures for the period, each against the period before it. */
 export function Figures({ p }: { p: Pipeline }) {
   const { current: now, previous: before, window } = p;
@@ -57,9 +56,9 @@ export function Figures({ p }: { p: Pipeline }) {
     <dl className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-6 gap-y-6">
       <Figure label="Invited" value={String(now.invited)} detail={countDelta(now.invited, before.invited, days)} />
       <Figure label="Interviews finished" value={String(now.finished)} detail={countDelta(now.finished, before.finished, days)} />
-      <Figure label="Completion rate" value={rate === null ? "No figure yet" : percent(rate)} detail={rateDelta(rate, prevRate, days)} />
-      <Figure label="Time to finish, median" value={now.timeToFinish === null ? "No figure yet" : durationText(now.timeToFinish)} detail={durationDelta(now.timeToFinish, before.timeToFinish, days)} />
-      <Figure label="Time to decision, median" value={now.timeToDecision === null ? "No figure yet" : durationText(now.timeToDecision)} detail={durationDelta(now.timeToDecision, before.timeToDecision, days)} />
+      <Figure label="Completion rate" value={figureText(rate, percent)} detail={rateDelta(rate, prevRate, days)} />
+      <Figure label="Time to finish, median" value={figureText(now.timeToFinish, durationText)} detail={durationDelta(now.timeToFinish, before.timeToFinish, days)} />
+      <Figure label="Time to decision, median" value={figureText(now.timeToDecision, durationText)} detail={durationDelta(now.timeToDecision, before.timeToDecision, days)} />
       <Figure label="Decisions" value={String(now.decisions)} detail={split.length > 0 ? split.join(", ") : countDelta(now.decisions, before.decisions, days)} />
     </dl>
   );
@@ -72,10 +71,9 @@ export function DailyChart({ p }: { p: Pipeline }) {
   const total = daily.reduce((s, d) => s + d.count, 0);
   const busiest = daily.reduce((a, b) => (b.count > a.count ? b : a), daily[0]!);
   const top = axisTop(busiest.count);
-  // Label today and every week (or two) back from it, so the labels line up with their columns.
   const every = days <= 7 ? 1 : days <= 30 ? 7 : 14;
   const labelled = (i: number) => (daily.length - 1 - i) % every === 0;
-  const summary = `${total} ${total === 1 ? "interview" : "interviews"} finished in the last ${days} days${total > 0 ? `, the most on ${fullDay(busiest.day)} (${busiest.count})` : ""}.`;
+  const summary = `${plural(total, "interview")} finished in the last ${days} days${total > 0 ? `, the most on ${fullDay(busiest.day)} (${busiest.count})` : ""}.`;
   return (
     <figure className="min-w-0">
       <h3 className="text-callout">Interviews finished per day</h3>
@@ -172,20 +170,21 @@ export function Funnel({ p }: { p: Pipeline }) {
                   </span>
                   <span className="text-right whitespace-nowrap tabular-nums">
                     <span className="text-body font-medium">{n}</span>
-                    {i > 0 && (
+                    {i === 0 ? (
+                      <span className="ml-2 inline-block w-9" />
+                    ) : (
                       <span className="text-caption ml-2 inline-block w-9 text-ink-3">
                         {percent(share)}
                         <span className="sr-only"> of those invited</span>
                       </span>
                     )}
-                    {i === 0 && <span className="ml-2 inline-block w-9" />}
                   </span>
                 </li>
               );
             })}
           </ul>
           <p className="text-caption mt-6 text-ink-2">
-            {c.open === 1 ? "1 link is" : `${c.open} links are`} still open. The completion rate above counts the interviews that finished, or ended without
+            {countWith(c.open, "link", "is", "are")} still open. The completion rate above counts the interviews that finished, or ended without
             finishing, in these {days} days, whenever their link went out.
           </p>
         </>

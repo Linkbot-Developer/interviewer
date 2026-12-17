@@ -1,12 +1,12 @@
 import type { StatusKey } from "@/components/ui/status-chip";
 import { formatDay } from "@/lib/format";
-import { inviteStatus } from "@/lib/invite";
+import { inviteStatus, type InviteStatus } from "@/lib/invite";
 import { MEETING_LABELS } from "@/lib/meetings/import";
 import type { Candidate } from "@/lib/db/schema";
 import { decisionKey } from "./compare-cells";
 import type { StoredTiming } from "./timing-draft";
 
-/** One candidate as the job page's table shows it. Built on the server: no token or session hash reaches the browser. */
+/** One candidate as the job page's table shows it. */
 export type CandidateRowView = {
   id: string;
   name: string;
@@ -27,9 +27,9 @@ export type CandidateRowView = {
   /** The link to the candidate page, with its button word; null for a deleted candidate. */
   view: { label: "Review" | "View progress" | "View details"; primary: boolean } | null;
   reopen: boolean;
-  /** Present while nobody has used the invite: name, email, extra time, a new link and withdraw can still change. */
+  /** Present while nobody has used the invite. */
   edit: { canAdjust: boolean } | null;
-  /** When the interview happens and the link's expiry, while they can still change: an unused AI invite outside a staged job. */
+  /** When the interview happens and the link's expiry, for an unused AI invite outside a staged job. */
   timing: StoredTiming | null;
 };
 
@@ -51,23 +51,21 @@ function endNote(c: Candidate): string | null {
 
 const ms = (d: Date | null | undefined) => d?.getTime() ?? 0;
 
+function statusDate(c: Candidate, status: InviteStatus, deleted: boolean): CandidateRowView["when"] {
+  if (deleted && status !== "completed") return null;
+  if (status === "invited") return { text: `Expires ${formatDay(c.tokenExpiresAt)}`, at: ms(c.tokenExpiresAt) };
+  if (status === "expired") return { text: `Expired ${formatDay(c.tokenExpiresAt)}`, at: ms(c.tokenExpiresAt) };
+  if (status === "completed") return { text: `Completed ${formatDay(c.completedAt)}`, at: ms(c.completedAt) };
+  return null;
+}
+
 export function toCandidateRow(c: Candidate, { demo, blind, primary }: { demo: boolean; blind: boolean; primary: boolean }): CandidateRowView {
   const status = inviteStatus(c);
   const deleted = Boolean(c.deletedAt);
+  const finished = status === "completed" && !deleted;
   const lost = status === "completed" && c.endedReason === "connection_lost";
-  // A reopened interview is "invited" again but has a start time, so only a link nobody has used can still change.
   const unused = !deleted && !c.cancelledAt && (status === "invited" || status === "expired") && !c.startedAt;
   const decided = c.decision !== null && !blind;
-  const when =
-    deleted && status !== "completed"
-      ? null
-      : status === "invited"
-        ? { text: `Expires ${formatDay(c.tokenExpiresAt)}`, at: ms(c.tokenExpiresAt) }
-        : status === "expired"
-          ? { text: `Expired ${formatDay(c.tokenExpiresAt)}`, at: ms(c.tokenExpiresAt) }
-          : status === "completed"
-            ? { text: `Completed ${formatDay(c.completedAt)}`, at: ms(c.completedAt) }
-            : null;
   const notes = [
     c.kind === "meeting" && c.meetingProvider && !deleted
       ? `Human-led on ${MEETING_LABELS[c.meetingProvider]} · ${c.consentDeclinedAt ? "declined transcript use" : c.consentAt ? "agreed to transcript use" : "not agreed yet"}`
@@ -80,13 +78,12 @@ export function toCandidateRow(c: Candidate, { demo, blind, primary }: { demo: b
     name: c.name,
     email: deleted ? null : c.email,
     status: deleted ? "deleted_candidate" : lost ? "connection_lost" : status,
-    when,
-    decision: status === "completed" && !deleted && !blind ? decisionKey(c.decision) : null,
+    when: statusDate(c, status, deleted),
+    decision: finished && !blind ? decisionKey(c.decision) : null,
     lastActivity: Math.max(ms(c.createdAt), ms(c.startedAt), ms(c.lastSeenAt), ms(c.completedAt), ms(c.decisionAt)),
     notes,
     demo: demo && !deleted,
-    scorecardFailed: status === "completed" && !deleted && c.reportStatus === "failed",
-    // Asked before typed answers were retired. Nothing can grant it now, and the candidate may still be waiting, so the recruiter sees it.
+    scorecardFailed: finished && c.reportStatus === "failed",
     askedToType: !deleted && status === "invited" && c.kind !== "meeting" && Boolean(c.adjustmentRequestedAt),
     timeFactor: c.timeFactor,
     view: deleted ? null : { label: status === "completed" && !decided ? "Review" : status === "started" ? "View progress" : "View details", primary },

@@ -1,5 +1,5 @@
-import { getTableColumns, sql } from "drizzle-orm";
-import { generateToken, hashToken } from "./invite";
+import { getTableColumns } from "drizzle-orm";
+import { generateToken, hashToken, voidedTokenSql } from "./invite";
 import * as schema from "./db/schema";
 import type { Candidate } from "./db/schema";
 
@@ -54,7 +54,7 @@ export const CANDIDATE_COLUMNS: Record<keyof Candidate, Treatment> = {
   transcriptRef: { treatment: "cleared" },
   meetingAt: { treatment: "cleared" },
   scheduledAt: { treatment: "cleared" },
-  timing: { treatment: "cleared" }, // back to the default, "anytime"
+  timing: { treatment: "cleared" },
   pickWindows: { treatment: "cleared" },
   consentDeclinedAt: { treatment: "cleared" },
   consentWithdrawnAt: { treatment: "cleared" },
@@ -125,7 +125,7 @@ function tombstoneFrom(ledger: Record<string, Treatment>, columns: Record<string
 /** `perRow` makes tokenHash a per-row SQL expression, for one UPDATE that tombstones several rows. */
 export const candidateTombstone = (opts: { perRow?: boolean } = {}): Partial<Candidate> => {
   const values = tombstoneFrom(CANDIDATE_COLUMNS, getTableColumns(schema.candidates) as never, "candidates");
-  if (opts.perRow) values.tokenHash = sql`lower(hex(randomblob(32)))`;
+  if (opts.perRow) values.tokenHash = voidedTokenSql;
   return values as Partial<Candidate>;
 };
 

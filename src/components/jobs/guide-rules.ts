@@ -1,8 +1,7 @@
-import { questionPlan, type QuestionRule, type Round } from "@/lib/guide/schema";
+// Pure helpers for the guide editor: edit a round's questions and the rules keyed by their text.
 
-// Pure helpers for the guide editor. A round is always copied with a spread, so a field this editor does
-// not know about (the guide schema strips unknown keys, but a newer guide may carry them) survives a save.
-// Rules are keyed by the exact question text, so editing or deleting a question has to move or drop its key.
+import { plural } from "@/components/dashboard/words";
+import { questionPlan, type QuestionRule, type Round } from "@/lib/guide/schema";
 
 type Rules = NonNullable<Round["questionRules"]>;
 
@@ -12,8 +11,6 @@ function withRules(round: Round, rules: Rules): Round {
   return Object.keys(rules).length > 0 ? { ...rest, questionRules: rules } : rest;
 }
 
-const stillUsed = (questions: string[], text: string) => questions.includes(text);
-
 export function setQuestionText(round: Round, index: number, text: string): Round {
   const old = round.questions[index];
   const questions = round.questions.map((q, i) => (i === index ? text : q));
@@ -22,8 +19,7 @@ export function setQuestionText(round: Round, index: number, text: string): Roun
   const rule = round.questionRules[old];
   if (!rule) return next;
   const rules: Rules = { ...round.questionRules };
-  // Another question with the same words keeps the old rule.
-  if (!stillUsed(questions, old)) delete rules[old];
+  if (!questions.includes(old)) delete rules[old];
   rules[text] = rule;
   return withRules(next, rules);
 }
@@ -32,47 +28,39 @@ export function removeQuestion(round: Round, index: number): Round {
   const old = round.questions[index];
   const questions = round.questions.filter((_, i) => i !== index);
   const next: Round = { ...round, questions };
-  if (old === undefined || !round.questionRules || stillUsed(questions, old)) return next;
+  if (old === undefined || !round.questionRules || questions.includes(old)) return next;
   const rules: Rules = { ...round.questionRules };
   delete rules[old];
   return withRules(next, rules);
 }
 
-export function addQuestion(round: Round, text = "New question?"): Round {
-  return { ...round, questions: [...round.questions, text] };
+export function addQuestion(round: Round): Round {
+  return { ...round, questions: [...round.questions, "New question?"] };
 }
 
-/** The rule as the interview engine reads it: defaults applied (no rule means core, must-ask). */
+/** The rule as the interview engine reads it, with defaults applied: no rule means core and must-ask. */
 export function ruleOf(round: Round, index: number): { core: boolean; mustAsk: boolean; budgetSeconds: number } {
   const planned = questionPlan(round)[index];
   return planned ? { core: planned.core, mustAsk: planned.mustAsk, budgetSeconds: planned.budgetSeconds } : { core: true, mustAsk: true, budgetSeconds: 0 };
 }
 
-/**
- * Changes one question's rule. `budgetSeconds: null` clears it. Unticking core also stores must-ask as
- * false (the server flags must-ask on an optional question); ticking core again restores must-ask.
- */
+/** Changes one question's rule. `budgetSeconds: null` clears it. Setting core also sets must-ask to the same value. */
 export function setQuestionRule(round: Round, index: number, patch: { core?: boolean; mustAsk?: boolean; budgetSeconds?: number | null }): Round {
   const text = round.questions[index];
   if (text === undefined) return round;
-  const current: QuestionRule = { ...round.questionRules?.[text] };
-  const next: QuestionRule = { ...current };
+  const next: QuestionRule = { ...round.questionRules?.[text] };
   if (patch.core !== undefined) {
     next.core = patch.core;
     next.mustAsk = patch.core;
   }
   if (patch.mustAsk !== undefined && (patch.core ?? ruleOf(round, index).core)) next.mustAsk = patch.mustAsk;
-  if (patch.budgetSeconds !== undefined) {
-    if (patch.budgetSeconds === null) delete next.budgetSeconds;
-    else next.budgetSeconds = patch.budgetSeconds;
-  }
+  if (patch.budgetSeconds === null) delete next.budgetSeconds;
+  else if (patch.budgetSeconds !== undefined) next.budgetSeconds = patch.budgetSeconds;
   return withRules(round, { ...round.questionRules, [text]: next });
 }
 
 /** Minutes the rounds run past the interview length, or null when they fit. */
 export const minutesOver = (planned: number, length: number): number | null => (planned > length ? planned - length : null);
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "10 min · 3 questions · 1 competency": the line under a collapsed round's title. */
 export function roundSummary(round: Pick<Round, "minutes" | "questions" | "competencies">): string {
@@ -86,10 +74,14 @@ export function issuesByRound(issues: string[]): { byRound: Map<number, string[]
   const general: string[] = [];
   for (const issue of issues) {
     const m = /^Round (\d+)\b/.exec(issue);
-    if (m) {
-      const n = Number(m[1]);
-      byRound.set(n, [...(byRound.get(n) ?? []), issue]);
-    } else general.push(issue);
+    if (!m) {
+      general.push(issue);
+      continue;
+    }
+    const n = Number(m[1]);
+    const list = byRound.get(n);
+    if (list) list.push(issue);
+    else byRound.set(n, [issue]);
   }
   return { byRound, general };
 }

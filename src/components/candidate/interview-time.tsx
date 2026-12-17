@@ -3,23 +3,28 @@
 import { useState } from "react";
 import { Button, LinkButton } from "@/components/ui/button";
 import { FieldError, Help } from "@/components/ui/field";
+import { localValue } from "@/components/jobs/timing-draft";
 import { AddToCalendar } from "./add-to-calendar";
 import { clock, dayWords, zoneCity } from "./stage-time";
 import { useCandidateZone } from "./stage-view";
 import type { CandidateConfig } from "./types";
 
-const two = (n: number) => String(n).padStart(2, "0");
-const localInput = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+function slotsByDay(slots: number[], zone: string): Map<string, number[]> {
+  const days = new Map<string, number[]>();
+  for (const t of slots) {
+    const day = dayWords(t, zone);
+    const times = days.get(day);
+    if (times) times.push(t);
+    else days.set(day, [t]);
+  }
+  return days;
+}
 
-/**
- * When the interview happens, on the candidate's page: the planned time with calendar buttons, a time to pick from the
- * recruiter's windows, or (for "any time before the deadline") a reminder at a time the candidate chooses.
- */
+/** When the interview happens: the planned time with calendar links, a time to pick from the recruiter's slots, or a reminder before the deadline. */
 export function InterviewTime({ config }: { config: CandidateConfig }) {
   const timing = config.timing;
   return (
     <>
-      {/* A stage's date block already says when; there this adds only the calendar choices. */}
       {config.calendar && <AddToCalendar calendar={config.calendar} showTime={!config.stage} />}
       {timing?.kind === "pick" && <PickTime token={config.token} slots={timing.slots} picked={timing.picked} />}
       {timing?.kind === "anytime" && !config.calendar && <Reminder expiresAt={timing.expiresAt} calendarPath={timing.calendarPath} />}
@@ -33,8 +38,6 @@ function PickTime({ token, slots, picked }: { token: string; slots: number[]; pi
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const days = new Map<string, number[]>();
-  for (const t of slots) days.set(dayWords(t, zone), [...(days.get(dayWords(t, zone)) ?? []), t]);
 
   const confirm = async () => {
     setBusy(true);
@@ -43,7 +46,6 @@ function PickTime({ token, slots, picked }: { token: string; slots: number[]; pi
       const res = await fetch(`/i/${token}/schedule`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ startsAt: Number(choice) }) });
       const out = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) return setError(out.error ?? "The time could not be saved. Try again.");
-      // The page shows the new time and its calendar buttons.
       window.location.reload();
     } catch {
       setError("No connection. Check your internet and try again.");
@@ -75,7 +77,7 @@ function PickTime({ token, slots, picked }: { token: string; slots: number[]; pi
         <span className="text-caption text-ink-2">Times are in {zoneCity(zone)} time.</span>
         <select className="ui-field mt-1 w-full" value={choice} onChange={(e) => setChoice(e.target.value)} aria-describedby={error ? "pick-error" : undefined}>
           <option value="">Choose a time</option>
-          {[...days].map(([day, times]) => (
+          {[...slotsByDay(slots, zone)].map(([day, times]) => (
             <optgroup key={day} label={day}>
               {times.map((t) => (
                 <option key={t} value={t}>
@@ -102,9 +104,10 @@ function PickTime({ token, slots, picked }: { token: string; slots: number[]; pi
 function Reminder({ expiresAt, calendarPath }: { expiresAt: string; calendarPath: string }) {
   const zone = useCandidateZone(undefined);
   const [when, setWhen] = useState("");
+  const end = Date.parse(expiresAt);
   const ms = when ? new Date(when).getTime() : NaN;
-  const ok = Number.isFinite(ms) && ms > Date.now() && ms < Date.parse(expiresAt);
-  const until = `${dayWords(Date.parse(expiresAt), zone)}, ${clock(Date.parse(expiresAt), zone)}`;
+  const ok = Number.isFinite(ms) && ms > Date.now() && ms < end;
+  const until = `${dayWords(end, zone)}, ${clock(end, zone)}`;
   return (
     <section aria-labelledby="remind-heading" className="mt-6 space-y-3">
       <p className="text-ink-2">
@@ -118,7 +121,7 @@ function Reminder({ expiresAt, calendarPath }: { expiresAt: string; calendarPath
         aria-label="Reminder date and time"
         className="ui-field w-full sm:w-auto"
         value={when}
-        min={localInput(new Date())}
+        min={localValue(new Date())}
         suppressHydrationWarning
         onChange={(e) => setWhen(e.target.value)}
         aria-describedby="remind-help"

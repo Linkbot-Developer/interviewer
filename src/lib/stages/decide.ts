@@ -13,6 +13,7 @@ import { contextFor, loadSession, type Loaded } from "./decision-context";
 import { applicationActive, TOKEN_GRACE_MS } from "./links";
 import { transition, type RefusalReason } from "./machine";
 import type { DecideOpts, StageEvent, StageState } from "./types";
+import { DAY_MS } from "@/lib/time-units";
 
 // The one writer of decisions, application status, the cancel cascade and later-stage sessions. Each decision is one db.batch:
 // the first statement compares-and-sets the decision, and every later statement runs only while that decision is in place.
@@ -176,7 +177,7 @@ function nextStageInsert(db: Db, l: Loaded, now: Date, actor: string, mine: SQL)
   if (!def) return null;
   const gated = app.mode === "gated";
   const t = now.getTime();
-  const expires = t + inviteTtlDays() * 86_400_000;
+  const expires = t + inviteTtlDays() * DAY_MS;
   const throwaway = hashToken(generateToken());
   const id = newId();
   const lastCancelled = (column: "open_at" | "close_at") =>

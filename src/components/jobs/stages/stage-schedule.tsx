@@ -15,22 +15,17 @@ import { ADJUST_HINT } from "./stage-invite";
 import { checkSlots, clockIn, formatIn, scheduleBlocker, windowFor, zonedToUtc, zoneName } from "./schedule";
 import { stageHeading, stageKindLine } from "./stage-plan";
 
-/** One key per invitation inside a dialog open. */
 export const scheduleKey = (open: string, seq: number) => `${open}:${seq}`;
 
 const zones = (): string[] => {
   try {
-    return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+    return Intl.supportedValuesOf?.("timeZone") ?? [];
   } catch {
     return [];
   }
 };
 
-/**
- * Invite one person to a staged interview on set dates: a date and time for every stage. One person at a time, because the dates differ
- * per person. The times are typed in the candidate's zone (shown), converted to UTC here, and the server checks them again; its message
- * is what is shown if it disagrees. The link for stage 1 comes back now; later stages get theirs when you advance the person.
- */
+/** Invites one person to a staged interview on set dates, with each stage's time typed in the candidate's zone. */
 export function StageSchedule({
   jobId,
   stages,
@@ -40,32 +35,29 @@ export function StageSchedule({
 }: {
   jobId: string;
   stages: StageDef[];
-  /** The agency's own zone, shown beside the candidate's when it differs. Omitted when it is not known. */
+  /** The agency's own zone, shown beside the candidate's when it differs. */
   agencyTz?: string;
-  /** One per dialog open: a repeat submit with the same key returns the same application. */
   idempotencyKey: string;
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
 }) {
+  const blankStarts = () => stages.map(() => "");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [tz, setTz] = useState("UTC");
-  const [starts, setStarts] = useState<string[]>(() => stages.map(() => ""));
+  const [starts, setStarts] = useState<string[]>(blankStarts);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now] = useState(() => Date.now());
-  // The key names one invitation, not the whole dialog open: it moves on after each success and when the email changes,
-  // so a second person in the same open is never answered with the first person's application. A retry of the same person keeps it.
+  const [allZones] = useState(zones);
   const [seq, setSeq] = useState(0);
   const [timeFactor, setTimeFactor] = useState(100);
   const key = scheduleKey(idempotencyKey, seq);
 
-  // The browser's zone is the best first guess for the candidate's; the recruiter changes it when it is not.
   useEffect(() => setTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"), []);
 
-  const all = zones();
-  const options = all.includes(tz) ? all : [tz, ...all];
+  const options = allZones.includes(tz) ? allZones : [tz, ...allZones];
   const ms = starts.map((s) => (s ? zonedToUtc(s, tz) : null));
-  const checks = checkSlots(stages.map((s) => ({ title: s.title, lengthMin: s.lengthMin })), ms, now, tz);
+  const checks = checkSlots(stages, ms, now, tz);
   const problem = rowProblem({ name, email });
   const blocker = problem === "name" ? "Enter a name." : problem === "email" ? "Enter a valid email." : scheduleBlocker(checks);
 
@@ -74,16 +66,17 @@ export function StageSchedule({
     if (pending || blocker) return;
     setPending(true);
     setError(null);
+    const trimmedName = name.trim();
     try {
       const windows = stages.map((s, i) => ({ stageId: s.id, ...windowFor(ms[i]!, s.lengthMin) }));
-      const r = await inviteApplicant(jobId, { name: name.trim(), email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, timeFactor, idempotencyKey: key });
+      const r = await inviteApplicant(jobId, { name: trimmedName, email: email.trim(), mode: "scheduled", stages, windows, timeZone: tz, timeFactor, idempotencyKey: key });
       if (r.ok && r.firstLink) {
-        onCreated([{ name: name.trim(), link: r.firstLink, expiresAt: windows[0]!.closeAt, duplicate: (r.duplicateOf?.length ?? 0) > 0 }], { done: 1, total: 1 });
+        onCreated([{ name: trimmedName, link: r.firstLink, expiresAt: windows[0]!.closeAt, duplicate: (r.duplicateOf?.length ?? 0) > 0 }], { done: 1, total: 1 });
         setSeq((n) => n + 1);
         setTimeFactor(100);
         setName("");
         setEmail("");
-        setStarts(stages.map(() => ""));
+        setStarts(blankStarts());
       } else setError(r.error ?? "The invitation could not be created.");
     } catch {
       setError("No reply from the server. The invitation may already exist: reload the page and check the candidates list before you try again.");

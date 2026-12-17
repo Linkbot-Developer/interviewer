@@ -2,13 +2,13 @@
 
 import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { audit } from "@/lib/audit";
 import { requireRecruiter } from "@/lib/auth";
+import { baseUrl } from "@/lib/base-url";
 import { getDb, type Db } from "@/lib/db";
 import { candidates, jobs } from "@/lib/db/schema";
 import { loadSettings } from "@/lib/settings";
-import { appUrl, interviewsEnabled, inviteTtlDays, isProduction } from "@/lib/env";
+import { interviewsEnabled, inviteTtlDays, isProduction } from "@/lib/env";
 import { activeCalendar, invitationText, sendInvitation } from "@/lib/meetings/calendar";
 import { currentOrganizer } from "@/lib/meetings/lark-identity";
 import { canDecide } from "@/lib/review/ledger";
@@ -53,17 +53,6 @@ export const holdStage = async (candidateId: string, noteOrOpts?: string | Decid
 /** On a multi-stage application the server accepts a reject only with `confirmed: true`. */
 export const rejectStage = async (candidateId: string, noteOrOpts?: string | DecideOpts): Promise<StageResult> => recordDecision("recruiter_reject", candidateId, noteOrOpts);
 export const shortlistStage = async (candidateId: string, noteOrOpts?: string | DecideOpts): Promise<StageResult> => recordDecision("recruiter_shortlist", candidateId, noteOrOpts);
-
-/** APP_URL, else outside production the request's own host. */
-async function baseUrl(): Promise<string | null> {
-  const configured = appUrl();
-  if (configured) return configured;
-  if (isProduction()) return null;
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
-  return `${proto}://${host}`;
-}
 
 /** Whether this recruiter may act on this stage. A blind rater may not. An unknown id passes, so the action answers "not found". */
 async function mayAct(db: Db, who: { email: string; userId?: string | null }, candidateId: string): Promise<boolean> {

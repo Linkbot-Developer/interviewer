@@ -10,16 +10,15 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageShell } from "@/components/ui/page-shell";
 import { Disclosure, Section, Sheet } from "@/components/ui/sheet";
 import { requireRecruiter } from "@/lib/auth";
-import { EXPIRING_DAYS, loadComingUp, loadJobHealth, loadPipeline, parsePeriod } from "@/lib/dashboard/stats";
+import { parsePeriod } from "@/lib/dashboard/figures";
+import { EXPIRING_DAYS, loadComingUp, loadJobHealth, loadPipeline } from "@/lib/dashboard/stats";
 import { getDb } from "@/lib/db";
-import { upcomingInterviews } from "@/lib/meetings/upcoming";
+import { countUpcoming } from "@/lib/meetings/upcoming";
 import { secondRatingQueue } from "@/lib/review/queue";
 import { loadImportWaiting } from "@/lib/stages/rollup";
 
 export const metadata = { title: "Dashboard" };
 
-// The recruiter's first screen. It answers, top to bottom: what waits for me now, what happens next, is the pipeline
-// moving (for a period the recruiter picks), and which job needs attention. No AI figure appears here.
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ queue?: string; period?: string }> }) {
   const who = await requireRecruiter();
   const sp = await searchParams;
@@ -27,21 +26,19 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const days = parsePeriod(sp.period);
   const db = await getDb();
   const now = new Date();
-  const [jobHealth, reviewable, waitingRows, interrupted, second, pipeline, next, upcoming] = await Promise.all([
+  const [jobHealth, reviewable, waitingRows, interrupted, second, pipeline, next, comingUp] = await Promise.all([
     loadJobHealth(db, now),
     getReviewQueue(),
     loadImportWaiting(db, now),
     getInterrupted(),
     secondRatingQueue(db, { email: who.email, userId: who.userId ?? null }),
     loadPipeline(db, now, days),
-    // Three of each keeps the column level with the review queue beside it; the rest is counted under each list.
     loadComingUp(db, now, 3),
-    upcomingInterviews(db, { now, limit: 100 }),
+    countUpcoming(db, { now, cap: 100 }),
   ]);
 
   if (jobHealth.length === 0) return <FirstRun />;
 
-  // Transcripts waiting to be imported, as queue rows. A stage session carries its stage label; a cancelled one is left out.
   const importWaiting: QueueItem[] = waitingRows.map((w) => ({
     candidateId: w.candidateId,
     name: w.name,
@@ -57,7 +54,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }));
   const liveJobs = jobHealth.filter((j) => !j.archived);
   const archivedJobs = jobHealth.filter((j) => j.archived);
-  const comingUp = upcoming.length;
   const anything = reviewable.length + second.length + importWaiting.length + interrupted.length > 0;
   const nobodyInvited = jobHealth.every((j) => j.invited === 0);
   const firstJob = jobHealth.find((j) => j.published) ?? jobHealth[0]!;
@@ -145,7 +141,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   );
 }
 
-/** Before the first job: the three steps that lead to the first interview, and the one action that starts them. */
 function FirstRun() {
   const steps: [string, string][] = [
     ["Create a job", "Add the job title and description. You get an interview guide with questions and scoring to edit."],

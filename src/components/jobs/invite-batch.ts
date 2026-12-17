@@ -1,17 +1,14 @@
+// The AI invite form's rows, and the batch that creates one invite per row.
+
 import type { InviteResult } from "@/app/dashboard/actions";
 import { defaultDraft, draftProblem, draftToInput, type TimingDraft } from "./timing-draft";
 
-// The AI invite form is a list of people. Each row becomes one call to the existing create-invite action,
-// one after another, and a row that fails does not stop the others.
+export type InviteRow = { id: string; name: string; email: string; timeFactor: number; timing: TimingDraft };
+type Created = { row: InviteRow; result: Extract<InviteResult, { ok: true }> };
+type Failed = { row: InviteRow; error: string };
 
-export type InviteRow = { id: string; name: string; email: string; timeFactor: number; /** When this person's interview happens, and until when the link works. */ timing: TimingDraft };
-export type Created = { row: InviteRow; result: Extract<InviteResult, { ok: true }> };
-export type Failed = { row: InviteRow; error: string };
+export const blankRow = (id: string): InviteRow => ({ id, name: "", email: "", timeFactor: 100, timing: defaultDraft() });
 
-export const blankRow = (id: string, ttlDays = 7): InviteRow => ({ id, name: "", email: "", timeFactor: 100, timing: defaultDraft(ttlDays) });
-
-// Same bar as the server's schema: a name of two characters, and something that looks like an address.
-// The server stays the judge (z.email); this only decides whether the button is ready.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function rowProblem(row: Pick<InviteRow, "name" | "email">): "name" | "email" | null {
@@ -21,27 +18,23 @@ export function rowProblem(row: Pick<InviteRow, "name" | "email">): "name" | "em
 }
 
 /** Why the button is not ready: the first thing to fix, as a sentence. Null when every row is ready. */
-export function batchBlocker(rows: (Pick<InviteRow, "name" | "email"> & { timing?: TimingDraft })[]): string | null {
+export function batchBlocker(rows: Pick<InviteRow, "name" | "email" | "timing">[]): string | null {
   for (const [i, r] of rows.entries()) {
     const problem = rowProblem(r);
     if (problem === "name") return `Enter a name for person ${i + 1}.`;
     if (problem === "email") return `Enter a valid email for person ${i + 1}.`;
-    const timing = r.timing && draftProblem(r.timing);
+    const timing = draftProblem(r.timing);
     if (timing) return `${timing.replace(/\.$/, "")} for person ${i + 1}.`;
   }
   return null;
 }
 
-/**
- * What one row sends to the create-invite action: the person, and with `withTiming` their timing and link expiry as
- * instants (the form holds the recruiter's local time). A staged job's call carries no timing: stages have their own.
- */
+/** What one row sends to the create-invite action; with `withTiming`, also its timing and link expiry as instants. */
 export function aiInviteInput(row: InviteRow, withTiming: boolean) {
   const base = { name: row.name.trim(), email: row.email.trim(), timeFactor: row.timeFactor, kind: "ai" as const };
   return withTiming ? { ...base, ...draftToInput(row.timing) } : base;
 }
 
-/** No reply: the request may have reached the server, so the link may exist. Retrying blindly could invite the person twice. */
 export const NETWORK_ERROR = "No reply from the server. This link may already have been created: reload the page and check the candidates list before you try again.";
 
 /**
@@ -51,12 +44,12 @@ export const NETWORK_ERROR = "No reply from the server. This link may already ha
 export async function createBatch(
   rows: InviteRow[],
   create: (row: InviteRow) => Promise<InviteResult>,
-  onProgress?: (n: number, total: number, row: InviteRow) => void,
+  onProgress?: (n: number, total: number) => void,
 ): Promise<{ created: Created[]; failed: Failed[] }> {
   const created: Created[] = [];
   const failed: Failed[] = [];
   for (const [i, row] of rows.entries()) {
-    onProgress?.(i + 1, rows.length, row);
+    onProgress?.(i + 1, rows.length);
     try {
       const result = await create(row);
       if (result.ok) created.push({ row, result });
@@ -67,8 +60,3 @@ export async function createBatch(
   }
   return { created, failed };
 }
-
-const two = (n: number) => String(n).padStart(2, "0");
-
-/** A Date as the value a datetime-local field holds: the browser's local time, to the minute. */
-export const toLocalInputValue = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;

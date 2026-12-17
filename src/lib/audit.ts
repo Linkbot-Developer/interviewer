@@ -1,8 +1,8 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "./db";
 import { auditLog } from "./db/schema";
-import { sessionSecretOk } from "./env";
+import { purposeKey, sign } from "./session-token";
 
 export type AuditAction =
   | "login"
@@ -64,19 +64,6 @@ export type AuditAction =
   | "recording_viewed"
   | "recording_downloaded";
 
-const ADJUSTMENT_ACTIONS: AuditAction[] = ["adjustment_requested", "typed_answers_allowed", "typed_answers_disallowed"];
-
-/** Rewrites a candidate's audit rows: pseudonym for the id, no detail, adjustment actions folded into "candidate_request". Idempotent. */
-export const pseudonymiseAudit = (db: Db, candidateId: string, applicationId?: string | null) =>
-  db
-    .update(auditLog)
-    .set({
-      candidateId: candidatePseudonym(candidateId, applicationId),
-      detail: null,
-      action: sql`CASE WHEN ${inArray(auditLog.action, ADJUSTMENT_ACTIONS)} THEN 'candidate_request' ELSE ${auditLog.action} END`,
-    })
-    .where(eq(auditLog.candidateId, candidateId));
-
 export async function audit(
   db: Db,
   entry: { actor: string; action: AuditAction; candidateId?: string | null; jobId?: string | null; detail?: string | null },
@@ -94,19 +81,25 @@ export async function audit(
 const PSEUDONYM_PURPOSE = "interviewer/audit-pseudonym/v1";
 let processKey: Buffer | undefined;
 
-function pseudonymKey(): Buffer {
-  if (sessionSecretOk()) return createHmac("sha256", process.env.SESSION_SECRET!.trim()).update(PSEUDONYM_PURPOSE).digest();
-  processKey ??= randomBytes(32);
-  return processKey;
-}
+const pseudonymKey = (): Buffer => purposeKey(PSEUDONYM_PURPOSE) ?? (processKey ??= randomBytes(32));
 
-/**
- * Keyed, stable stand-in for a candidate id in audit rows after erasure. Every session of one application
- * shares the application's pseudonym.
- */
+/** Keyed, stable stand-in for a candidate id in audit rows after erasure. Every session of one application shares one pseudonym. */
 export function candidatePseudonym(candidateId: string, applicationId?: string | null): string {
   const subject = applicationId ? `application:${applicationId}` : candidateId;
-  return `erased_${createHmac("sha256", pseudonymKey()).update(subject).digest("base64url").slice(0, 22)}`;
+  return `erased_${sign(subject, pseudonymKey()).slice(0, 22)}`;
 }
 
 export const applicationPseudonym = (applicationId: string): string => candidatePseudonym("", applicationId);
+
+const ADJUSTMENT_ACTIONS: AuditAction[] = ["adjustment_requested", "typed_answers_allowed", "typed_answers_disallowed"];
+
+/** Rewrites a candidate's audit rows: pseudonym for the id, no detail, adjustment actions folded into "candidate_request". Idempotent. */
+export const pseudonymiseAudit = (db: Db, candidateId: string, applicationId?: string | null) =>
+  db
+    .update(auditLog)
+    .set({
+      candidateId: candidatePseudonym(candidateId, applicationId),
+      detail: null,
+      action: sql`CASE WHEN ${inArray(auditLog.action, ADJUSTMENT_ACTIONS)} THEN 'candidate_request' ELSE ${auditLog.action} END`,
+    })
+    .where(eq(auditLog.candidateId, candidateId));

@@ -1,14 +1,8 @@
+// Hosted real-time avatar: Simli over WebRTC (https://docs.simli.com/api-reference/simli-webrtc), lip-synced to our
+// TTS sent as PCM16 16 kHz mono binary frames. Simli plays the voice back on its WebRTC audio track.
 import { toPcm16k } from "@/lib/voice/audio";
+import { silentSpeechMs } from "./pace";
 import type { AvatarDeps, AvatarProvider, AvatarState, SpeakInput } from "./types";
-
-// Hosted real-time avatar: Simli, driven by our own TTS audio.
-// Protocol (https://docs.simli.com/api-reference/simli-webrtc):
-//   1. our server mints a 5-minute session token and fetches ICE servers
-//   2. open wss://api.simli.ai/compose/webrtc/p2p?session_token=...
-//   3. send the SDP offer as the first message, receive {"type":"answer"}
-//   4. after the text frame "START", send PCM16 16 kHz mono as binary frames
-//   5. "SPEAK" / "SILENT" report when the avatar starts and stops talking
-// Simli returns the voice on its WebRTC audio track, so nothing is played locally.
 
 const SIMLI_WS = "wss://api.simli.ai/compose/webrtc/p2p";
 const CHUNK_BYTES = 6000;
@@ -26,14 +20,12 @@ function iceGathered(pc: RTCPeerConnection, quietMs = 250): Promise<void> {
 }
 
 export class HostedAvatar implements AvatarProvider {
-  readonly kind = "hosted" as const;
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private root: HTMLElement | null = null;
   private closed = false;
   private onSilent: (() => void) | null = null;
   private finishCurrent: (() => void) | null = null;
-  /** Called if the session drops after it was established. */
   onLost: (() => void) | null = null;
 
   constructor(private deps: AvatarDeps) {}
@@ -48,9 +40,7 @@ export class HostedAvatar implements AvatarProvider {
     const video = document.createElement("video");
     video.autoplay = true;
     video.playsInline = true;
-    video.muted = true; // the voice plays through the <audio> element
-    // contain, not cover: the Simli frame is near-square and the tile is wide, so cover cut off the head or chin.
-    // The bars beside the face show the tile's own background (bg-room-tile on the section).
+    video.muted = true;
     video.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
     const audio = document.createElement("audio");
     audio.autoplay = true;
@@ -106,12 +96,11 @@ export class HostedAvatar implements AvatarProvider {
         this.lost();
       });
     });
-    started.catch(() => {}); // handled by the awaits below
+    started.catch(() => {});
 
     await pc.setLocalDescription(await pc.createOffer());
     await iceGathered(pc);
     await opened;
-    // The offer must be the first message sent.
     ws.send(JSON.stringify({ type: pc.localDescription!.type, sdp: pc.localDescription!.sdp }));
     await started;
   }
@@ -122,18 +111,15 @@ export class HostedAvatar implements AvatarProvider {
     this.onLost?.();
   }
 
-  setState(_state: AvatarState) {
-    // The hosted avatar animates itself from the audio it receives.
-  }
+  setState(_state: AvatarState) {}
 
   async speak(input: SpeakInput): Promise<void> {
     this.interrupt();
     const ws = this.ws;
     const ctx = this.deps.audioContext;
     if (!ws || ws.readyState !== WebSocket.OPEN || !ctx || !input.audio || input.silent) {
-      // No audio to lip-sync: keep the pacing of captions without sound.
       return new Promise((resolve) => {
-        const timer = setTimeout(resolve, Math.min(9000, Math.max(700, input.text.length * 55)));
+        const timer = setTimeout(resolve, silentSpeechMs(input.text));
         this.finishCurrent = () => {
           clearTimeout(timer);
           resolve();
@@ -143,7 +129,6 @@ export class HostedAvatar implements AvatarProvider {
     const { pcm, durationMs } = await toPcm16k(ctx, input.audio);
     return new Promise<void>((resolve) => {
       let settled = false;
-      // Fallback in case "SILENT" never arrives.
       const guard = setTimeout(() => done(), durationMs + 2500);
       const done = () => {
         if (settled) return;
@@ -153,10 +138,9 @@ export class HostedAvatar implements AvatarProvider {
         this.finishCurrent = null;
         resolve();
       };
-      // Ignore a "SILENT" left over from before this sentence began.
-      const earliest = performance.now() + Math.min(600, durationMs * 0.5);
+      const earliestSilentAt = performance.now() + Math.min(600, durationMs * 0.5);
       this.onSilent = () => {
-        if (performance.now() >= earliest) done();
+        if (performance.now() >= earliestSilentAt) done();
       };
       this.finishCurrent = done;
       for (let i = 0; i < pcm.length; i += CHUNK_BYTES) ws.send(pcm.subarray(i, i + CHUNK_BYTES));
@@ -175,9 +159,7 @@ export class HostedAvatar implements AvatarProvider {
     this.finishCurrent?.();
     try {
       this.ws?.close();
-    } catch {
-      /* already closed */
-    }
+    } catch {}
     this.pc?.close();
     this.root?.replaceChildren();
     this.root = null;

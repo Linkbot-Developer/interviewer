@@ -1,9 +1,7 @@
+// Local avatar: an SVG portrait whose mouth follows the loudness of the speech audio, or a synthetic
+// speech envelope when the browser's own synthesiser speaks or the sound is off.
+import { silentSpeechMs } from "./pace";
 import type { AvatarDeps, AvatarProvider, AvatarState, SpeakInput } from "./types";
-
-// Zero-dependency fallback avatar: an illustrated portrait drawn in SVG.
-// The mouth follows the loudness of the speech audio through a Web Audio
-// AnalyserNode. When speech comes from the browser's own synthesiser (which
-// exposes no audio stream) a synthetic envelope is used instead.
 
 const SVG = `
 <svg viewBox="0 0 480 270" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Anna, the AI interviewer" style="width:100%;height:100%;display:block">
@@ -51,11 +49,14 @@ const SVG = `
   </g>
 </svg>`;
 
+const PART_NAMES = ["mouth-open", "lips", "head", "body", "eyes", "pupils", "brows"] as const;
+type Parts = Record<(typeof PART_NAMES)[number], Element | null>;
+
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 export class LocalAvatar implements AvatarProvider {
-  readonly kind = "local" as const;
   private root: HTMLElement | null = null;
+  private parts: Parts | null = null;
   private raf = 0;
   private state: AvatarState = "idle";
   private analyser: AnalyserNode | null = null;
@@ -72,6 +73,7 @@ export class LocalAvatar implements AvatarProvider {
   async mount(container: HTMLElement) {
     this.root = container;
     container.innerHTML = SVG;
+    this.parts = Object.fromEntries(PART_NAMES.map((name) => [name, container.querySelector(`[data-part="${name}"]`)])) as Parts;
     this.reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     const ctx = this.deps.audioContext;
     if (ctx) {
@@ -87,13 +89,8 @@ export class LocalAvatar implements AvatarProvider {
     this.state = state;
   }
 
-  private part<T extends SVGElement>(name: string) {
-    return this.root?.querySelector<T>(`[data-part="${name}"]`) ?? null;
-  }
-
   private readLevel(t: number): number {
     if (this.synthetic) {
-      // Speech-like envelope: syllable rhythm plus a decaying kick on each word boundary.
       this.syntheticBoost *= 0.9;
       const syllables = Math.abs(Math.sin(t / 95)) * 0.5 + Math.abs(Math.sin(t / 43 + 1.3)) * 0.25;
       return clamp(syllables * 0.7 + this.syntheticBoost, 0, 1);
@@ -109,27 +106,27 @@ export class LocalAvatar implements AvatarProvider {
 
   private frame = (t: number) => {
     this.raf = requestAnimationFrame(this.frame);
-    if (!this.root) return;
+    const parts = this.parts;
+    if (!parts) return;
     const target = this.readLevel(t);
-    // Open quickly, close a little slower, like a jaw.
     this.level += (target - this.level) * (target > this.level ? 0.55 : 0.25);
     const open = this.level;
 
-    this.part<SVGEllipseElement>("mouth-open")?.setAttribute("ry", (1 + open * 10).toFixed(2));
-    this.part<SVGEllipseElement>("mouth-open")?.setAttribute("rx", (10 + open * 3).toFixed(2));
-    this.part<SVGPathElement>("lips")?.setAttribute("d", `M226 150q14 ${(7 - open * 5).toFixed(2)} 28 0`);
+    parts["mouth-open"]?.setAttribute("ry", (1 + open * 10).toFixed(2));
+    parts["mouth-open"]?.setAttribute("rx", (10 + open * 3).toFixed(2));
+    parts.lips?.setAttribute("d", `M226 150q14 ${(7 - open * 5).toFixed(2)} 28 0`);
 
     const motion = this.reduceMotion ? 0 : 1;
     const sway = Math.sin(t / 1900) * 1.1 * motion;
     const tilt = this.state === "listening" ? 2.2 : this.state === "thinking" ? -2 : 0;
     const nod = open * 1.6 * motion;
-    this.part("head")?.setAttribute("transform", `rotate(${(sway + tilt).toFixed(2)} 240 178) translate(0 ${nod.toFixed(2)})`);
-    this.part("body")?.setAttribute("transform", `translate(0 ${(Math.sin(t / 1500) * 1.2 * motion).toFixed(2)})`);
+    parts.head?.setAttribute("transform", `rotate(${(sway + tilt).toFixed(2)} 240 178) translate(0 ${nod.toFixed(2)})`);
+    parts.body?.setAttribute("transform", `translate(0 ${(Math.sin(t / 1500) * 1.2 * motion).toFixed(2)})`);
 
     const blinking = !this.reduceMotion && t % 4300 < 130;
-    this.part("eyes")?.setAttribute("transform", blinking ? "translate(0 97.75) scale(1 0.15)" : "");
-    this.part("pupils")?.setAttribute("transform", this.state === "thinking" ? "translate(-2.2 -1.8)" : "");
-    this.part("brows")?.setAttribute("transform", `translate(0 ${(this.state === "thinking" ? -1.5 : -open * 1.2).toFixed(2)})`);
+    parts.eyes?.setAttribute("transform", blinking ? "translate(0 97.75) scale(1 0.15)" : "");
+    parts.pupils?.setAttribute("transform", this.state === "thinking" ? "translate(-2.2 -1.8)" : "");
+    parts.brows?.setAttribute("transform", `translate(0 ${(this.state === "thinking" ? -1.5 : -open * 1.2).toFixed(2)})`);
   };
 
   speak(input: SpeakInput): Promise<void> {
@@ -147,7 +144,7 @@ export class LocalAvatar implements AvatarProvider {
       this.finishCurrent = done;
       const simulate = () => {
         this.synthetic = true;
-        const timer = setTimeout(done, clamp(input.text.length * 55, 700, 9000));
+        const timer = setTimeout(done, silentSpeechMs(input.text));
         this.finishCurrent = () => {
           clearTimeout(timer);
           done();
@@ -170,9 +167,7 @@ export class LocalAvatar implements AvatarProvider {
             this.finishCurrent = () => {
               try {
                 source.stop();
-              } catch {
-                /* not started */
-              }
+              } catch {}
               done();
             };
             source.start();
@@ -189,10 +184,10 @@ export class LocalAvatar implements AvatarProvider {
     if (!synth || typeof SpeechSynthesisUtterance === "undefined") return simulate();
     const utterance = new SpeechSynthesisUtterance(input.text);
     utterance.lang = input.lang;
-    const voice = synth.getVoices().find((v) => v.lang === input.lang) ?? synth.getVoices().find((v) => v.lang.startsWith(input.lang.slice(0, 2)));
+    const voices = synth.getVoices();
+    const voice = voices.find((v) => v.lang === input.lang) ?? voices.find((v) => v.lang.startsWith(input.lang.slice(0, 2)));
     if (voice) utterance.voice = voice;
     utterance.rate = 1;
-    // Some browsers never fire "end"; do not let the interview hang on it.
     const guard = setTimeout(done, input.text.length * 130 + 4000);
     const finish = () => {
       clearTimeout(guard);
@@ -218,10 +213,9 @@ export class LocalAvatar implements AvatarProvider {
     cancelAnimationFrame(this.raf);
     try {
       this.analyser?.disconnect();
-    } catch {
-      /* already disconnected */
-    }
+    } catch {}
     if (this.root) this.root.innerHTML = "";
     this.root = null;
+    this.parts = null;
   }
 }

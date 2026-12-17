@@ -1,14 +1,12 @@
-// When an AI interview happens, as the recruiter set it. Pure: shared by the server actions, the candidate's
-// slot route and the browser.
+// When an AI interview happens, as the recruiter set it: parsing the form input and listing pickable slots.
 
 import { z } from "zod";
 
-export type Timing = "anytime" | "fixed" | "pick";
-export type PickWindow = { from: number; to: number };
+type Timing = "anytime" | "fixed" | "pick";
+type PickWindow = { from: number; to: number };
 
 const instant = z.iso.datetime({ offset: true });
 
-/** What the invite and edit forms send. Instants are ISO strings with an offset; windows are instant pairs. */
 export const timingInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("anytime") }),
   z.object({ kind: z.literal("fixed"), at: instant }),
@@ -19,11 +17,8 @@ export type TimingInput = z.infer<typeof timingInputSchema>;
 export type ParsedTiming = { timing: Timing; scheduledAt: Date | null; pickWindows: PickWindow[] | null };
 
 export const MAX_WINDOWS = 5;
-/** The furthest a link's expiry can be set ahead. */
 export const MAX_EXPIRY_DAYS = 90;
-/** Slots start on this grid inside a window. */
 export const SLOT_MS = 30 * 60_000;
-/** A slot must start at least this far ahead, so the candidate has time to get ready. */
 export const LEAD_MS = 15 * 60_000;
 
 /**

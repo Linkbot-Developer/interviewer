@@ -33,8 +33,8 @@ type IntegritySummary = {
 
 const secondsIn = (detail: string | null) => Number(/away for (\d+)s/.exec(detail ?? "")?.[1] ?? 0);
 
-const TYPED_COUNT = /^(\d{1,5}) characters? typed$/;
-const typedAmount = (n: number) => `${n} ${n === 1 ? "character" : "characters"} typed`;
+export const TYPED_COUNT = /^(\d{1,5}) characters? typed$/;
+export const typedAmount =(n: number) => `${n} ${n === 1 ? "character" : "characters"} typed`;
 
 function typedText(legacyText: string, counted: number): string {
   if (legacyText && counted) return `${legacyText} (and ${typedAmount(counted)})`;

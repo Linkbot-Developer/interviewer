@@ -2,12 +2,11 @@ import { LocalAvatar } from "./local";
 import { ProgressiveAvatar } from "./progressive";
 import type { AvatarDeps, AvatarProvider } from "./types";
 
-export type { AvatarProvider, AvatarState } from "./types";
+export type { AvatarProvider } from "./types";
 
 /**
- * Creates and mounts the configured avatar. If the hosted provider cannot
- * start, or drops mid-interview, the local portrait takes over so the
- * interview never depends on a third party.
+ * Creates and mounts the configured avatar. For the hosted kind the local portrait shows at once and stays on
+ * if the hosted avatar cannot start or drops, and onFallback receives the avatar in use.
  */
 export async function mountAvatar(
   kind: "local" | "hosted",
@@ -15,14 +14,11 @@ export async function mountAvatar(
   deps: AvatarDeps,
   onFallback: (current: AvatarProvider) => void,
 ): Promise<AvatarProvider> {
-  const useLocal = async () => {
+  if (kind !== "hosted") {
     const local = new LocalAvatar(deps);
     await local.mount(container);
     return local;
-  };
-  if (kind !== "hosted") return useLocal();
-
-  // The portrait is on screen and ready to speak at once; the hosted avatar connects behind it and takes over when live.
+  }
   const avatar = new ProgressiveAvatar(deps);
   avatar.onFallback = () => onFallback(avatar);
   await avatar.mount(container);

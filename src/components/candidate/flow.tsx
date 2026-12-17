@@ -98,7 +98,7 @@ function WithdrawAgreement({ config, onDeleted }: { config: CandidateConfig; onD
   if (done) {
     return (
       <p ref={result} role="status" tabIndex={-1} className="mt-2 font-medium text-ink outline-none">
-        {W.stageMeetingWithdrawn({ agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel })}
+        {W.stageMeetingWithdrawn(W.wordingCtx(config, { provider: config.meeting?.providerLabel }))}
       </p>
     );
   }
@@ -125,7 +125,7 @@ function WithdrawAgreement({ config, onDeleted }: { config: CandidateConfig; onD
 export function CandidateFlow({ config, initialStage }: { config: CandidateConfig; initialStage: Stage }) {
   const [stage, setStage] = useState<Stage>(initialStage);
   const [join, setJoin] = useState<JoinResult | null>(null);
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: config.meeting?.providerLabel, recorded: config.recorded };
+  const ctx = W.wordingCtx(config, { provider: config.meeting?.providerLabel, recorded: config.recorded });
   const toWithdrawn = () => setStage({ kind: "withdrawn" });
 
   if (stage.kind === "invalid") {

@@ -1,26 +1,28 @@
+// The timing form's values, in the browser's local time, and their conversion to what the server actions take.
 import type { TimingInput } from "@/lib/timing";
 
-// The timing form's values: the browser's local time (datetime-local and date fields). draftToInput turns them into
-// the instants the server actions take.
-
 export type TimingKind = "anytime" | "fixed" | "pick";
-export type TimingDraft = { kind: TimingKind; at: string; windows: { from: string; to: string }[]; /** yyyy-mm-dd: the link works until the end of this day. */ expiresOn: string };
+export type TimingWindow = { from: string; to: string };
+export type TimingDraft = { kind: TimingKind; at: string; windows: TimingWindow[]; /** yyyy-mm-dd: the link works until the end of this day. */ expiresOn: string };
+
+export const EMPTY_WINDOW: TimingWindow = { from: "", to: "" };
 
 const two = (n: number) => String(n).padStart(2, "0");
 const dateValue = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-const localValue = (d: Date) => `${dateValue(d)}T${two(d.getHours())}:${two(d.getMinutes())}`;
 
-export const defaultDraft = (ttlDays = 7, now = new Date()): TimingDraft => ({ kind: "anytime", at: "", windows: [{ from: "", to: "" }], expiresOn: dateValue(new Date(now.getTime() + ttlDays * 86_400_000)) });
+/** A date as a datetime-local input value, yyyy-mm-ddTHH:MM in local time. */
+export const localValue = (d: Date) => `${dateValue(d)}T${two(d.getHours())}:${two(d.getMinutes())}`;
 
-/** A stored invite's timing, as plain values (UTC ms) that can be sent to the browser. */
+export const defaultDraft = (ttlDays = 7, now = new Date()): TimingDraft => ({ kind: "anytime", at: "", windows: [EMPTY_WINDOW], expiresOn: dateValue(new Date(now.getTime() + ttlDays * 86_400_000)) });
+
+/** A stored invite's timing in UTC ms. */
 export type StoredTiming = { timing: TimingKind; scheduledAt: number | null; pickWindows: { from: number; to: number }[] | null; tokenExpiresAt: number };
 
-/** A stored invite as a draft, for the edit dialog. */
 export function draftFrom(c: StoredTiming): TimingDraft {
   return {
     kind: c.timing,
     at: c.timing === "fixed" && c.scheduledAt ? localValue(new Date(c.scheduledAt)) : "",
-    windows: c.pickWindows?.length ? c.pickWindows.map((w) => ({ from: localValue(new Date(w.from)), to: localValue(new Date(w.to)) })) : [{ from: "", to: "" }],
+    windows: c.pickWindows?.length ? c.pickWindows.map((w) => ({ from: localValue(new Date(w.from)), to: localValue(new Date(w.to)) })) : [EMPTY_WINDOW],
     expiresOn: dateValue(new Date(c.tokenExpiresAt)),
   };
 }

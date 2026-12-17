@@ -4,14 +4,11 @@ import { useActionState } from "react";
 import { updateJobDetails, type JobActionResult } from "@/app/dashboard/jobs/actions";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError } from "@/components/ui/field";
-import { Icon } from "@/components/ui/icon";
 import { LANGUAGES, LENGTHS, SENIORITIES } from "@/lib/branding";
 import type { JobDetails } from "@/lib/job-input";
+import { SavedMessage } from "./saved-message";
 
-/**
- * The job's own details. Fields the server will not change (see editableDetails) are shown disabled with the reason;
- * a disabled control is not submitted, so the server keeps its value.
- */
+/** The job's details form. Fields missing from `editable` are disabled. */
 export function JobDetailsForm({ jobId, details, editable }: { jobId: string; details: JobDetails; editable: readonly (keyof JobDetails)[] }) {
   const [result, dispatch, pending] = useActionState<JobActionResult | null, FormData>(updateJobDetails, null);
   const locked = (k: keyof JobDetails) => !editable.includes(k);
@@ -60,12 +57,7 @@ export function JobDetailsForm({ jobId, details, editable }: { jobId: string; de
       <div className="flex flex-wrap items-center gap-3">
         <Button loading={pending}>{pending ? "Saving…" : "Save details"}</Button>
         <p role="status" className="text-caption text-ink-2">
-          {result?.ok && (
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="check" size={14} />
-              {result.message}
-            </span>
-          )}
+          {result?.ok && <SavedMessage>{result.message}</SavedMessage>}
         </p>
       </div>
     </form>

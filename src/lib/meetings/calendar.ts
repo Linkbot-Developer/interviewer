@@ -7,10 +7,14 @@ import { logError } from "@/lib/log";
 import { googleCalendar } from "./google";
 import { larkCalendar } from "./lark";
 import { microsoftCalendar } from "./microsoft";
-import { CalendarError, type CalendarAdapter, type CalendarProvider, type ScheduleInput } from "./types";
+import { CalendarError, type CalendarAdapter, type CalendarProvider, type ScheduledEvent, type ScheduleInput } from "./types";
 
 export const CALENDARS: Record<CalendarProvider, CalendarAdapter> = { lark: larkCalendar, google: googleCalendar, microsoft: microsoftCalendar };
 export const CALENDAR_LABELS: Record<CalendarProvider, string> = { lark: "Lark Calendar", google: "Google Calendar", microsoft: "Outlook / Microsoft 365" };
+
+type InviteCandidate = Pick<Candidate, "id" | "name" | "email" | "jobId">;
+type InviteText = { title: string; description: string; joinUrl: string; joinLabel?: string };
+type EventRow = typeof calendarEvents.$inferSelect;
 
 /** The mailbox that owns invitations: a dedicated calendar account, or the recruiter's sign-in address. */
 export const organizerEmail = () => process.env.CALENDAR_ORGANIZER_EMAIL?.trim() || process.env.RECRUITER_EMAIL?.trim() || "";
@@ -29,7 +33,14 @@ export function activeCalendar(chosen: CalendarProvider | null | undefined): Cal
 
 export type InviteKind = { kind: "ai" } | { kind: "meeting"; providerLabel: string; meetingUrl: string | null };
 
-/** Invitation text. The link is the only way in; the AI notice and consent are on the page it opens. */
+/** A meeting invite whose join link is the meeting ref when that ref is an https URL. */
+export const meetingInvite = (providerLabel: string, ref: string | null | undefined): InviteKind => ({
+  kind: "meeting",
+  providerLabel,
+  meetingUrl: ref && /^https:\/\/\S+$/.test(ref) ? ref : null,
+});
+
+/** The title, description and join link of an interview invitation. */
 export function invitationText(input: { agencyName: string; jobTitle: string; link: string; minutes: number; invite: InviteKind }): { title: string; description: string; joinUrl: string; joinLabel: string } {
   const { agencyName, jobTitle, link, minutes, invite } = input;
   if (invite.kind === "ai") {
@@ -62,25 +73,30 @@ export function invitationText(input: { agencyName: string; jobTitle: string; li
   };
 }
 
-type When = { start: Date; end: Date; timeZone: string };
+const inviteKey = (candidateId: string, start: Date) => `iv-${candidateId}-${start.getTime()}`;
 
-/**
- * Sends a calendar invitation for a new link. Never throws: a calendar failure
- * must not lose the link, which the recruiter still sees and can send by hand.
- */
+const scheduledEvent = (ev: EventRow): ScheduledEvent => ({ provider: ev.provider, eventId: ev.eventId, calendarId: ev.calendarId });
+
+/** The CalendarError message, or the fallback after logging any other error under `tag`. */
+function failureMessage(error: unknown, fallback: string, tag: string): string {
+  if (error instanceof CalendarError) return error.message;
+  logError(tag, error);
+  return fallback;
+}
+
+/** Sends and records a calendar invitation for a new link. Never throws; returns the error to show instead. */
 export async function sendInvitation(
   db: Db,
   input: {
     provider: CalendarProvider;
-    candidate: Pick<Candidate, "id" | "name" | "email" | "jobId">;
-    text: { title: string; description: string; joinUrl: string; joinLabel?: string };
-    when: When;
+    candidate: InviteCandidate;
+    text: InviteText;
+    when: { start: Date; end: Date; timeZone: string };
     actor?: string;
-    /** The person who signed in to the calendar system on this device. Without one, the configured organizer owns the event. */
+    /** The person signed in to the calendar system on this device. Without one, the configured organizer owns the event. */
     organizer?: { provider: CalendarProvider; id: string; name: string };
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  // The person who sent it. The default is only for a caller that has not been updated to pass one.
   const actor = input.actor ?? "recruiter";
   const adapter = CALENDARS[input.provider];
   const mine = input.organizer && input.organizer.provider === input.provider ? input.organizer : undefined;
@@ -90,9 +106,9 @@ export async function sendInvitation(
     candidate: { name: input.candidate.name, email: input.candidate.email },
     organizerEmail: organizerEmail(),
     organizerId: mine ? mine.id : undefined,
-    idempotencyKey: `iv-${input.candidate.id}-${input.when.start.getTime()}`,
+    idempotencyKey: inviteKey(input.candidate.id, input.when.start),
   };
-  let event: Awaited<ReturnType<CalendarAdapter["schedule"]>> | null = null;
+  let event: ScheduledEvent | null = null;
   try {
     event = await adapter.schedule(scheduleInput);
     await db.insert(calendarEvents).values({
@@ -111,10 +127,8 @@ export async function sendInvitation(
     await audit(db, { actor, action: "calendar_invite_sent", candidateId: input.candidate.id, jobId: input.candidate.jobId, detail: input.provider });
     return { ok: true };
   } catch (error) {
-    // The event exists but could not be recorded: withdraw it, or it could never be cancelled later.
     if (event) await adapter.cancel(event).catch((e) => logError("calendar.orphan", e));
-    const message = error instanceof CalendarError ? error.message : "The calendar invitation could not be sent.";
-    if (!(error instanceof CalendarError)) logError("calendar.schedule", error);
+    const message = failureMessage(error, "The calendar invitation could not be sent.", "calendar.schedule");
     await audit(db, { actor, action: "calendar_invite_failed", candidateId: input.candidate.id, jobId: input.candidate.jobId, detail: `${input.provider}: ${message}` }).catch((e) => logError("calendar.audit", e));
     return { ok: false, error: `${CALENDAR_LABELS[input.provider]}: ${message} The link below still works; send it yourself.` };
   }
@@ -125,46 +139,45 @@ export function activeEvents(db: Db, candidateId: string) {
   return db.select().from(calendarEvents).where(and(eq(calendarEvents.candidateId, candidateId), isNull(calendarEvents.cancelledAt)));
 }
 
-/** A new link was issued: put it into the candidate's existing invitations. Returns an error message per failure. */
-export async function updateInvitations(db: Db, candidate: Pick<Candidate, "id" | "name" | "email" | "jobId">, text: { title: string; description: string; joinUrl: string; joinLabel?: string }, actor = "recruiter"): Promise<string[]> {
+/** Puts a newly issued link into the candidate's existing invitations. Returns an error message per failure. */
+export async function updateInvitations(db: Db, candidate: InviteCandidate, text: InviteText, actor = "recruiter"): Promise<string[]> {
   const errors: string[] = [];
   for (const ev of await activeEvents(db, candidate.id)) {
     try {
-      await CALENDARS[ev.provider].update(
-        { provider: ev.provider, eventId: ev.eventId, calendarId: ev.calendarId },
-        { ...text, start: ev.startsAt, end: ev.endsAt, timeZone: ev.timeZone, candidate: { name: candidate.name, email: candidate.email }, organizerEmail: organizerEmail(), idempotencyKey: `iv-${candidate.id}-${ev.startsAt.getTime()}` },
-      );
+      await CALENDARS[ev.provider].update(scheduledEvent(ev), {
+        ...text,
+        start: ev.startsAt,
+        end: ev.endsAt,
+        timeZone: ev.timeZone,
+        candidate: { name: candidate.name, email: candidate.email },
+        organizerEmail: organizerEmail(),
+        idempotencyKey: inviteKey(candidate.id, ev.startsAt),
+      });
       await audit(db, { actor, action: "calendar_invite_updated", candidateId: candidate.id, jobId: candidate.jobId, detail: ev.provider });
     } catch (error) {
-      if (!(error instanceof CalendarError)) logError("calendar.update", error);
-      errors.push(`${CALENDAR_LABELS[ev.provider]}: ${error instanceof CalendarError ? error.message : "the invitation could not be updated."}`);
+      errors.push(`${CALENDAR_LABELS[ev.provider]}: ${failureMessage(error, "the invitation could not be updated.", "calendar.update")}`);
     }
   }
   return errors;
 }
 
 /**
- * Cancels a candidate's invitations (deletion, retention purge). A provider
- * failure leaves the row active, so the maintenance job retries it: the event
- * carries the candidate's name and email until it is gone. Returns how many
- * could not be cancelled this time. Never throws.
+ * Cancels a candidate's invitations. A provider failure leaves the row active, so maintenance retries it.
+ * Audits under the candidate's pseudonym unless `realId`; `quiet` skips the failure audit.
+ * Returns how many could not be cancelled. Never throws.
  */
 export async function cancelInvitations(db: Db, candidateId: string, actor: string, opts: { quiet?: boolean; realId?: boolean } = {}): Promise<number> {
   let failed = 0;
-  // An erased candidate's audit rows were rewritten under a pseudonym with no detail: new rows must not bring the plain id
-  // back, and look the same (the default). A cancelled or rejected stage is not erased: its callers pass `realId` so the
-  // withdrawal is audited under the real session id and actor (design-v2 D6).
   const [owner] = opts.realId ? [] : await db.select({ applicationId: candidates.applicationId }).from(candidates).where(eq(candidates.id, candidateId));
   const auditId = opts.realId ? candidateId : candidatePseudonym(candidateId, owner?.applicationId);
   for (const ev of await activeEvents(db, candidateId)) {
     try {
-      await CALENDARS[ev.provider].cancel({ provider: ev.provider, eventId: ev.eventId, calendarId: ev.calendarId });
+      await CALENDARS[ev.provider].cancel(scheduledEvent(ev));
       await db.update(calendarEvents).set({ cancelledAt: new Date() }).where(eq(calendarEvents.id, ev.id));
       await audit(db, { actor, action: "calendar_invite_cancelled", candidateId: auditId }).catch((e) => logError("calendar.audit", e));
     } catch (error) {
       failed++;
       logError("calendar.cancel", error);
-      // Retries run every maintenance pass; record the first failure only, not every retry.
       if (!opts.quiet) await audit(db, { actor, action: "calendar_invite_failed", candidateId: auditId }).catch((e) => logError("calendar.audit", e));
     }
   }
@@ -172,8 +185,8 @@ export async function cancelInvitations(db: Db, candidateId: string, actor: stri
 }
 
 /**
- * Maintenance: retries cancellations that failed. An invitation is due for withdrawal when it is not cancelled and its
- * candidate was erased, or its stage was cancelled, or its application was rejected or closed.
+ * Retries failed cancellations of invitations whose candidate was erased, whose stage was cancelled,
+ * or whose application was rejected or closed. Returns how many candidates it tried.
  */
 export async function retryCancellations(db: Db, limit = 10): Promise<number> {
   const due = await db
@@ -183,7 +196,6 @@ export async function retryCancellations(db: Db, limit = 10): Promise<number> {
     .leftJoin(applications, eq(applications.id, candidates.applicationId))
     .where(and(isNull(calendarEvents.cancelledAt), or(isNotNull(candidates.deletedAt), isNotNull(candidates.cancelledAt), inArray(applications.status, ["rejected", "closed"]))))
     .limit(limit);
-  // An erased candidate's retries stay under the pseudonym; a cancelled or rejected stage's are audited under its own id.
   for (const d of due) await cancelInvitations(db, d.candidateId, "system", { quiet: true, realId: !d.erased });
   return due.length;
 }

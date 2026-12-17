@@ -72,7 +72,7 @@ export function NewJobForm() {
           variant="cards"
           value={mode}
           onChange={(v) => setMode(asMode(v))}
-          options={MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label, description: o.description }))}
+          options={MODE_OPTIONS}
         />
         <Disclosure summary={<span className="text-callout">Which one should I pick?</span>}>
           <p className="text-caption max-w-prose text-ink-2">{MODE_EXPLAINER}</p>

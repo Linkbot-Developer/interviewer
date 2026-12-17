@@ -2,10 +2,7 @@
 
 export type TurnSource = "voice" | "text" | "device" | null;
 
-/**
- * The caption after a candidate's name, only for a source that is not the default for this interview.
- * The strings come from sysdesign (p2-provenance): nothing may present `device` as checked by the server.
- */
+/** The caption after a candidate's name, only for a source that is not the default for this interview. */
 export function provenanceCaption(source: TurnSource, defaultSource: "voice" | "text"): string | null {
   if (!source || source === defaultSource) return null;
   if (source === "device") return "Transcribed on the candidate's device, not checked by the server";
@@ -22,11 +19,8 @@ export function transcriptBarNote(lines: { role: "interviewer" | "candidate"; so
 
 export type Span = { text: string; evidence: boolean; hit: boolean };
 
-/**
- * Case-insensitive form with the same length as the input. toLowerCase turns "İ" into two code units, which
- * would shift every offset after it and mark the wrong words, so such letters are left as they are.
- */
-export const fold = (s: string) => Array.from(s, (ch) => (ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch)).join("");
+/** Lower-cases every character whose lower case has the same length, so offsets in the result match the input. */
+const fold =(s: string) => Array.from(s, (ch) => (ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch)).join("");
 
 /** Splits a turn at the words the AI quoted as evidence. Overlapping or touching quotes merge. */
 export function evidenceSpans(text: string, quotes: string[]): Span[] {

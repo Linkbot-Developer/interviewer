@@ -8,7 +8,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Disclosure } from "@/components/ui/sheet";
 import type { Guide } from "@/lib/guide/schema";
 import type { StageDef, StageMode, StageProvider } from "@/lib/stages/types";
-import { assignRound, relength, stageOfRound, stagePresets, validateStagePlan } from "./stage-plan";
+import { assignRound, relength, roundsIn, stageOfRound, stagePresets, validateStagePlan } from "./stage-plan";
 
 const PROVIDERS: { value: StageProvider; label: string }[] = [
   { value: "zoom", label: "Zoom" },
@@ -22,21 +22,17 @@ const CUSTOM = "custom";
 
 const newStageId = () => `s_${Math.random().toString(36).slice(2, 8)}`;
 
-/**
- * Groups the guide's rounds into stages (a draft, staged job only). A stage select per round, no dragging. What it edits is held by the
- * guide editor, and the one Save there covers the guide and the stages. The server checks the plan; the lines shown here are the same
- * check run early, so they inform and never block: what Save answers is what counts.
- */
+const roundShape = (stages: StageDef[]) => JSON.stringify(stages.map((s) => s.roundIds));
+
+/** Edits a staged job's stage plan: the preset it starts from, and each stage's title, runner, length and topics to probe. */
 export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; mode: StageMode; stages: StageDef[]; onChange: (next: StageDef[]) => void }) {
   const presets = stagePresets(guide);
-  // The chosen preset keeps its name while the grouping still matches it; the first match is what the new-job form picked.
-  const shape = (s: StageDef[]) => JSON.stringify(s.map((x) => x.roundIds));
-  const [picked, setSource] = useState<string | null>(null);
-  const matching = presets.find((p) => shape(p.stages) === shape(stages))?.id;
-  const source = picked && presets.find((p) => p.id === picked && shape(p.stages) === shape(stages)) ? picked : (matching ?? CUSTOM);
+  const [picked, setPicked] = useState<string | null>(null);
+  const shape = roundShape(stages);
+  const matches = presets.filter((p) => roundShape(p.stages) === shape);
+  const source = picked && matches.some((p) => p.id === picked) ? picked : (matches[0]?.id ?? CUSTOM);
   const check = validateStagePlan(guide, mode, stages);
   const patch = (i: number, p: Partial<StageDef>) => onChange(relength(guide, stages.map((s, k) => (k === i ? { ...s, ...p } : s))));
-  const competencies = (ids: string[]) => guide.rounds.filter((r) => ids.includes(r.id)).flatMap((r) => r.competencies);
 
   return (
     <div className="flex flex-col gap-6">
@@ -47,7 +43,7 @@ export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; m
         value={source}
         onChange={(v) => {
           const id = v ?? CUSTOM;
-          setSource(id);
+          setPicked(id);
           const p = presets.find((x) => x.id === id);
           if (p) onChange(p.stages);
         }}
@@ -66,8 +62,8 @@ export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; m
 
       <ol className="flex flex-col gap-6">
         {stages.map((s, i) => {
-          const earlier = competencies(stages.slice(0, i).flatMap((x) => x.roundIds));
-          const unique = [...new Map(earlier.map((c) => [c.id, c])).values()];
+          const earlier = roundsIn(guide, stages.slice(0, i).flatMap((x) => x.roundIds)).flatMap((r) => r.competencies);
+          const probeable = [...new Map(earlier.map((c) => [c.id, c])).values()];
           return (
             <li key={s.id} className="flex flex-col gap-4 rounded-card border border-rule p-4">
               <p className="text-callout">
@@ -110,12 +106,12 @@ export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; m
                   </div>
                 )}
               </div>
-              {i > 0 && unique.length > 0 && (
+              {i > 0 && probeable.length > 0 && (
                 <Disclosure summary={<span className="text-caption">Things to probe from earlier stages (optional)</span>} meta={s.gaps?.length ? `${s.gaps.length} picked` : undefined}>
                   <fieldset className="pt-2">
                     <legend className="sr-only">Competencies to probe again in stage {i + 1}</legend>
                     <ul className="flex flex-col gap-2">
-                      {unique.map((c) => (
+                      {probeable.map((c) => (
                         <li key={c.id}>
                           <label className="text-body flex min-h-6 items-center gap-2">
                             <input
@@ -169,7 +165,6 @@ export function StageEditor({ guide, mode, stages, onChange }: { guide: Guide; m
   );
 }
 
-/** The one place a round is given a stage: a select on the round's own row in the guide editor (no second list of rounds). */
 export function RoundStagePick({ guide, stages, roundId, index, onChange }: { guide: Guide; stages: StageDef[]; roundId: string; index: number; onChange: (next: StageDef[]) => void }) {
   const at = stageOfRound(stages, roundId);
   return (

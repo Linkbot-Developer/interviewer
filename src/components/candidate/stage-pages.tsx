@@ -6,18 +6,12 @@ import { TerminalPage } from "./terminal-page";
 import type { CandidateConfig, Stage } from "./types";
 import * as W from "./wording";
 
-export type StageStateView = Extract<Stage, { kind: "stage_state" }>["view"];
+type StageStateView = Extract<Stage, { kind: "stage_state" }>["view"];
 
-/**
- * The states of a stage link that cannot run: not open yet, being confirmed, time passed, no longer active (stages spec 2.10).
- * One icon, one heading, two short sentences, the contact line, and "Your data" with the whole-application erase.
- * None of them shows the notice or the consent checkbox (approved R6), and none says why a stage was cancelled.
- * `withdraw` is the erase control; flow.tsx passes it so this file does not import the flow.
- */
+/** The page of a stage link that cannot run yet or any more, with "Your data" holding the `withdraw` erase control. */
 export function StageStatePage({ config, view, withdraw }: { config: CandidateConfig; view: StageStateView; withdraw: ReactNode }) {
   const stage = config.stage;
   const times = useStageTimes(config);
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact };
   const yourData = (
     <section aria-labelledby="your-data">
       <h2 id="your-data" className="text-title3 text-ink">
@@ -37,7 +31,7 @@ export function StageStatePage({ config, view, withdraw }: { config: CandidateCo
   if (view === "confirming") {
     return (
       <TerminalPage config={config} title={W.STAGE_CONFIRMING_TITLE} icon="clock" action={yourData}>
-        <p>{W.stageConfirmingText(ctx)}</p>
+        <p>{W.stageConfirmingText(W.wordingCtx(config))}</p>
       </TerminalPage>
     );
   }
@@ -66,10 +60,10 @@ export function StageStatePage({ config, view, withdraw }: { config: CandidateCo
   );
 }
 
-/** The "What happens next" body of the closing page by what follows the stage (approved R5). Gated and final use the single-stage D2 text. */
+/** The "What happens next" body of the closing page: the next stage's time when it is planned, otherwise the single-stage text. */
 export function StageNextSteps({ config }: { config: CandidateConfig }) {
   const stage = config.stage;
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact };
+  const ctx = W.wordingCtx(config);
   const when = useStageWhen(config, stage?.nextStageStart);
   if (stage?.nextStepKind === "next_planned" && when) {
     return (

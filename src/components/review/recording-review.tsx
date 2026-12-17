@@ -7,10 +7,8 @@ import { Sheet } from "@/components/ui/sheet";
 import { formatClock } from "@/lib/format";
 
 export type RecordingProps = {
-  /** Null while no piece is ready yet. */
   playlistUrl: string | null;
   captionsUrl: string;
-  /** Absent for a blind second rater. */
   downloadUrl: string | null;
   /** Each turn's start in the recording, in seconds. */
   starts: { seq: number; start: number }[];
@@ -20,33 +18,25 @@ export type RecordingProps = {
   pending: number;
   /** Pieces that never arrived or could not be processed. */
   missing: number;
-  /** The candidate's browser could not record, from the start or from some point on. */
   unrecorded: boolean;
-  /** Some interviewer sentences were recreated from the transcript (the browser could not record them). */
   recreated: boolean;
-  /** Sound only: a blind second rater. */
   audioOnly: boolean;
 };
 
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 type Speed = (typeof SPEEDS)[number];
 
-/**
- * hls.js wherever the browser has Media Source (Chrome, Edge, Firefox, Safari on a Mac, iPhone from iOS 17.1); the
- * browser's own HLS player only where hls.js cannot run. Chrome's built-in HLS player cannot parse these byte-range fMP4
- * pieces once it seeks (DEMUXER_ERROR_COULD_NOT_PARSE), so it is not used even though it says it can play them.
- */
+/** Plays the HLS playlist in the video with hls.js, or with the browser's own HLS player where hls.js cannot run. Returns true once playback has failed. */
 function useHls(video: HTMLVideoElement | null, url: string | null) {
   const [failed, setFailed] = useState<string | null>(null);
-  const error = url !== null && failed === url;
-  const setError = (on: boolean) => on && setFailed(url);
   useEffect(() => {
     if (!video || !url) return;
     let destroy = () => {};
     let cancelled = false;
+    const fail = () => setFailed(url);
     const native = () => {
       if (video.canPlayType("application/vnd.apple.mpegurl")) video.src = url;
-      else setError(true);
+      else fail();
     };
     void import("hls.js").then(
       ({ default: Hls }) => {
@@ -54,7 +44,7 @@ function useHls(video: HTMLVideoElement | null, url: string | null) {
         if (!Hls.isSupported()) return native();
         const hls = new Hls({ enableWorker: false });
         hls.on(Hls.Events.ERROR, (_e, data) => {
-          if (data.fatal) setError(true);
+          if (data.fatal) fail();
         });
         hls.loadSource(url);
         hls.attachMedia(video);
@@ -68,10 +58,9 @@ function useHls(video: HTMLVideoElement | null, url: string | null) {
       video.removeAttribute("src");
     };
   }, [video, url]);
-  return error;
+  return url !== null && failed === url;
 }
 
-/** What the player and the transcript share. They sit in different columns of the review page. */
 type Playback = {
   recording: RecordingProps;
   lang: string;
@@ -81,22 +70,16 @@ type Playback = {
   setSpeed: (speed: Speed) => void;
   /** Plays the recording from this many seconds in, and keeps the turn being played in view. */
   seek: (seconds: number) => void;
-  /** Each turn's start in the recording, in seconds, by seq. */
   starts: ReadonlyMap<number, number>;
-  /** The turn the recording is playing now. */
   activeSeq: number | null;
 };
 
 const PlaybackContext = createContext<Playback | null>(null);
 
-/** For the transcript: null outside a recorded interview's review, so its times stay plain text. */
+/** The playback the transcript shares with the player, or null outside a recorded interview's review. */
 export const useRecordingPlayback = () => use(PlaybackContext);
 
-/**
- * Wraps both columns of the review page. For a recorded interview the player (RecordingPlayer) is in one column and the
- * transcript in the other: a turn's time plays the recording from there, and the turn being played is marked. Without a
- * recording the columns are returned as they are.
- */
+/** Wraps both columns of the review page so the transcript's times play the recording and the turn being played is marked. Without a recording it returns the columns as they are. */
 export function RecordingReview({ recording, lang, children }: { recording: RecordingProps | null; lang: string; children: ReactNode }) {
   return recording ? (
     <Playback recording={recording} lang={lang}>
@@ -105,6 +88,16 @@ export function RecordingReview({ recording, lang, children }: { recording: Reco
   ) : (
     children
   );
+}
+
+/** The seq of the last turn that starts at or before t seconds. */
+function seqAt(starts: RecordingProps["starts"], t: number): number | null {
+  let current: number | null = null;
+  for (const s of starts) {
+    if (s.start > t + 0.05) break;
+    current = s.seq;
+  }
+  return current;
 }
 
 function Playback({ recording, lang, children }: { recording: RecordingProps; lang: string; children: ReactNode }) {
@@ -117,20 +110,11 @@ function Playback({ recording, lang, children }: { recording: RecordingProps; la
 
   useEffect(() => {
     if (!video) return;
-    const onTime = () => {
-      const t = video.currentTime;
-      let current: number | null = null;
-      for (const s of recording.starts) {
-        if (s.start <= t + 0.05) current = s.seq;
-        else break;
-      }
-      setActiveSeq((prev) => (prev === current ? prev : current));
-    };
+    const onTime = () => setActiveSeq(seqAt(recording.starts, video.currentTime));
     video.addEventListener("timeupdate", onTime);
     return () => video.removeEventListener("timeupdate", onTime);
   }, [video, recording.starts]);
 
-  // While playing after a jump from the transcript, the marked turn stays in view.
   useEffect(() => {
     if (activeSeq == null || !following.current || !video || video.paused) return;
     document.getElementById(`turn-${activeSeq}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -151,7 +135,6 @@ function Playback({ recording, lang, children }: { recording: RecordingProps; la
     if (video) video.playbackRate = speed;
   }, [video, speed]);
 
-  // Parts still being saved or processed: the page refreshes itself until they are in, unless the reviewer is watching.
   const router = useRouter();
   useEffect(() => {
     if (recording.pending === 0) return;
@@ -169,27 +152,28 @@ function Playback({ recording, lang, children }: { recording: RecordingProps; la
 export function RecordingPlayer() {
   const playback = use(PlaybackContext);
   if (!playback) throw new Error("RecordingPlayer needs RecordingReview around it");
-  const { recording, lang, setVideo, error, speed, setSpeed, seek } = playback;
-  // Nothing to play and nothing on its way: say why instead of showing an empty player.
-  if (recording.playlistUrl === null && recording.pending === 0) {
-    return (
-      <Sheet labelledBy="recording">
-        <h2 id="recording" className="text-title3 mb-3 scroll-mt-4">
-          Recording
-        </h2>
-        <p className="text-caption text-ink-2" role="note">
-          {recording.unrecorded
-            ? "The candidate's browser could not record this interview, so there is no video. The transcript is complete."
-            : "The recording of this interview could not be saved. The transcript is complete."}
-        </p>
-      </Sheet>
-    );
-  }
+  const { recording } = playback;
   return (
     <Sheet labelledBy="recording">
       <h2 id="recording" className="text-title3 mb-3 scroll-mt-4">
         Recording
       </h2>
+      {recording.playlistUrl === null && recording.pending === 0 ? (
+        <p className="text-caption text-ink-2" role="note">
+          {recording.unrecorded
+            ? "The candidate's browser could not record this interview, so there is no video. The transcript is complete."
+            : "The recording of this interview could not be saved. The transcript is complete."}
+        </p>
+      ) : (
+        <Player playback={playback} />
+      )}
+    </Sheet>
+  );
+}
+
+function Player({ playback: { recording, lang, setVideo, error, speed, setSpeed, seek } }: { playback: Playback }) {
+  return (
+    <>
       <div className={recording.audioOnly ? "rounded-control bg-desk p-3" : "overflow-hidden rounded-control bg-ink"}>
         {recording.audioOnly && (
           <p className="text-caption mb-2 flex items-center gap-2 text-ink-2">
@@ -234,6 +218,6 @@ export function RecordingPlayer() {
         {recording.unrecorded && <li>The candidate&apos;s browser stopped recording partway through. The transcript covers the rest of the interview.</li>}
         {recording.recreated && <li>Some of the interviewer&apos;s sentences were added afterwards from the transcript, in the same voice, because the candidate&apos;s browser could not record them.</li>}
       </ul>
-    </Sheet>
+    </>
   );
 }

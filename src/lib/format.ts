@@ -6,6 +6,9 @@ export const formatDate = (d: Date | null | undefined) => (d ? `${DATE_TIME.form
 
 export const formatDay = (d: Date | null | undefined) => (d ? DAY.format(d) : "—");
 
+/** A day as "12 Jan". */
+export const shortDay = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
 /** The current local time as HH:MM. */
 export const nowClock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 

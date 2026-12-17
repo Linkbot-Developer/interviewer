@@ -2,20 +2,17 @@ import Link from "next/link";
 import { cx } from "@/components/ui/cx";
 import { Icon } from "@/components/ui/icon";
 import { StatusChip } from "@/components/ui/status-chip";
-import { completionRate, type JobHealth } from "@/lib/dashboard/stats";
+import { completionRate } from "@/lib/dashboard/figures";
+import type { JobHealth } from "@/lib/dashboard/stats";
+import { DAY_MS } from "@/lib/time-units";
 import { ageText, percent, sinceText } from "./words";
 
-const DAY = 86_400_000;
-/** Review waiting this long is marked, so a stuck job stands out in the column. */
-export const STALE_REVIEW_DAYS = 3;
+const STALE_REVIEW_DAYS = 3;
 
 const num = "py-3 pl-4 text-right align-middle tabular-nums whitespace-nowrap";
 const quiet = (n: number) => (n === 0 ? "text-ink-3" : undefined);
 
-/**
- * Every job as one row: its pipeline since it was created and what waits on it now. The title links to the job. Invited and
- * finished drop out under 64rem, where the completion rate carries them.
- */
+/** Every job as one row: its pipeline since it was created and what waits on it now. The title links to the job. */
 export function JobsTable({ jobs, now }: { jobs: JobHealth[]; now: number }) {
   return (
     <div className="-mx-2 overflow-x-auto px-2">
@@ -66,7 +63,7 @@ export function JobsTable({ jobs, now }: { jobs: JobHealth[]; now: number }) {
                 <td className={num}>
                   {waited === null ? (
                     <span className="text-ink-3">Nobody</span>
-                  ) : waited >= STALE_REVIEW_DAYS * DAY ? (
+                  ) : waited >= STALE_REVIEW_DAYS * DAY_MS ? (
                     <span className="ui-chip ui-tone-attention">
                       <Icon name="clock" size={14} />
                       {ageText(waited)}

@@ -15,6 +15,10 @@ import { awaitingPick, scheduledInterviews, type AgendaRow } from "@/lib/agenda"
 import { activeFeed } from "@/lib/calendar-feed";
 import { FeedControls } from "./feed-controls";
 import { LocalWhen } from "./local-when";
+import { dayAndClocks } from "./when";
+
+export const metadata = { title: "Interviews coming up" };
+export const dynamic = "force-dynamic";
 
 const SOURCE_WORDS: Record<AgendaRow["source"], string> = {
   fixed: "AI interview at the time you set.",
@@ -22,9 +26,6 @@ const SOURCE_WORDS: Record<AgendaRow["source"], string> = {
   meeting: "Meeting with an interviewer.",
   stage: "Stage window opens.",
 };
-
-export const metadata = { title: "Interviews coming up" };
-export const dynamic = "force-dynamic";
 
 const RSVP_WORD: Record<Rsvp, string> = { accepted: "accepted", declined: "declined", tentative: "maybe", pending: "has not answered" };
 
@@ -38,12 +39,26 @@ const LARK_NOTICES = new Map([
 function formatWindow(row: UpcomingRow, at: Date = row.startsAt, to: Date = row.endsAt) {
   const zone = row.timeZone || "UTC";
   try {
-    const day = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short" }).format(at);
-    const clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-    return `${day}, ${clock.format(at)} to ${clock.format(to)} (${zone})`;
+    return `${dayAndClocks(at, to, zone)} (${zone})`;
   } catch {
     return at.toISOString();
   }
+}
+
+const utcDay = (d: Date) => d.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" });
+
+function CandidateJobLinks({ candidateId, candidateName, jobId, jobTitle }: { candidateId: string; candidateName: string; jobId: string; jobTitle: string }) {
+  return (
+    <p className="mt-1 text-body">
+      <Link href={`/dashboard/candidates/${candidateId}`} className="underline">
+        {candidateName}
+      </Link>
+      <span className="text-ink-2">, </span>
+      <Link href={`/dashboard/jobs/${jobId}`} className="text-ink-2 underline">
+        {jobTitle}
+      </Link>
+    </p>
+  );
 }
 
 function Answers({ live, label }: { live: Live; label: string }) {
@@ -71,15 +86,7 @@ function InterviewItem({ row, live, mine, fallbackLabel }: { row: UpcomingRow; l
         <span className="num">{formatWindow(row)}</span>
       </p>
       {live.state === "moved" && <p className="text-sm text-ink-2">Now: <span className="num">{formatWindow(row, live.start, live.end)}</span></p>}
-      <p className="mt-1 text-body">
-        <Link href={`/dashboard/candidates/${row.candidateId}`} className="underline">
-          {row.candidateName}
-        </Link>
-        <span className="text-ink-2">, </span>
-        <Link href={`/dashboard/jobs/${row.jobId}`} className="text-ink-2 underline">
-          {row.jobTitle}
-        </Link>
-      </p>
+      <CandidateJobLinks {...row} />
       <p className="mt-1 text-sm text-ink-2">
         On {whose}. <Answers live={live} label={CALENDAR_LABELS[row.provider] ?? fallbackLabel} />
       </p>
@@ -95,8 +102,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
   const provider = activeCalendar(cfg?.calendarProvider);
   const person = provider === "lark" ? await getLarkPerson() : null;
   const myRef = person ? `lark:${person.id}` : null;
-  const [agenda, waiting, feed] = await Promise.all([scheduledInterviews(db), awaitingPick(db), activeFeed(db, who.email)]);
-  const all = await upcomingInterviews(db);
+  const [agenda, waiting, feed, all] = await Promise.all([scheduledInterviews(db), awaitingPick(db), activeFeed(db, who.email), upcomingInterviews(db)]);
   const mineOnly = Boolean(person) && sp.show !== "all";
   const rows = mineOnly ? all.filter((r) => r.organizerRef === myRef) : all;
   const live = await inspectUpcoming(rows);
@@ -126,15 +132,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
                   <p className="text-body font-medium">
                     <LocalWhen start={r.start.getTime()} end={r.end.getTime()} />
                   </p>
-                  <p className="mt-1 text-body">
-                    <Link href={`/dashboard/candidates/${r.candidateId}`} className="underline">
-                      {r.candidateName}
-                    </Link>
-                    <span className="text-ink-2">, </span>
-                    <Link href={`/dashboard/jobs/${r.jobId}`} className="text-ink-2 underline">
-                      {r.jobTitle}
-                    </Link>
-                  </p>
+                  <CandidateJobLinks {...r} />
                   <p className="mt-1 text-sm text-ink-2">{SOURCE_WORDS[r.source]}</p>
                 </li>
               ))}
@@ -150,7 +148,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
                     {r.candidateName}
                   </Link>
                   <span className="text-ink-2">
-                    , {r.jobTitle}. Link works until <span className="num">{r.expiresAt.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })}</span>.
+                    , {r.jobTitle}. Link works until <span className="num">{utcDay(r.expiresAt)}</span>.
                   </span>
                 </li>
               ))}
@@ -158,7 +156,7 @@ export default async function InterviewsPage({ searchParams }: { searchParams: P
           </Section>
         )}
         <Section title="Your calendar feed" titleId="feed">
-          <FeedControls activeSince={feed ? feed.createdAt.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" }) : null} />
+          <FeedControls activeSince={feed ? utcDay(feed.createdAt) : null} />
         </Section>
       </Sheet>
       {(provider || all.length > 0) && (

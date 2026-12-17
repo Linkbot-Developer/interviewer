@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AiInviteRows } from "@/components/jobs/ai-invite-rows";
 import type { CreatedLinkData } from "@/components/jobs/created-link";
-import { HumanInviteForm } from "@/components/jobs/human-invite-form";
+import type { CalendarPerson } from "@/components/jobs/calendar-person-line";
+import { HumanInviteForm, type MeetingProviderOption } from "@/components/jobs/human-invite-form";
 import { InviteResult, type InviteBatch as Batch } from "@/components/jobs/invite-result";
 import { Segmented } from "@/components/ui/segmented";
 import { FormatChoice, GatedInvite } from "@/components/jobs/stages/stage-invite";
@@ -12,11 +13,7 @@ import type { StageDef, StageMode } from "@/lib/stages/types";
 
 type Kind = "ai" | "meeting";
 
-/**
- * Two steps. First the form: what kind of interview, then who (AI interviews take several people at once; a human-led one
- * takes one person). After "Create link", the result: the links made in this visit, because a link is stored only as a hash
- * and cannot be shown again. The form stays mounted while hidden, so a row that failed keeps its error for "Invite more".
- */
+/** Two steps: the invite form, then the result step listing every link made in this visit. */
 export function InvitePanel({
   jobId,
   calendarLabel = null,
@@ -28,23 +25,15 @@ export function InvitePanel({
   closeWarning = false,
   onDone,
 }: {
-  /** Tells the dialog how many links made here have not been copied, so it can warn before closing. */
-  onUncopiedChange?: (uncopied: number) => void;
-  /** True after the person tried to close with links not copied. */
-  closeWarning?: boolean;
-  /** "Done" on the result step: the dialog closes (and warns first if a link was not copied). */
-  onDone?: () => void;
-  /** Present only for a job with stages: its default format, its stages, and the agency's zone when known. */
-  stageJob?: { mode: StageMode; stages: StageDef[]; agencyTz?: string };
-  /** One per dialog open; a staged invitation sent twice with it is one application. */
-  idempotencyKey?: string;
   jobId: string;
-  /** Connected calendar, if any. */
   calendarLabel?: string | null;
-  /** Who is signed in to the calendar on this device (Lark only), and where to sign in. */
-  calendarPerson?: { name: string | null; connectHref: string } | null;
-  /** Platforms enabled for human-led interviews. */
-  meetingProviders?: { id: string; label: string; refHint: string }[];
+  calendarPerson?: CalendarPerson | null;
+  meetingProviders?: MeetingProviderOption[];
+  stageJob?: { mode: StageMode; stages: StageDef[]; agencyTz?: string };
+  idempotencyKey?: string;
+  onUncopiedChange?: (uncopied: number) => void;
+  closeWarning?: boolean;
+  onDone?: () => void;
 }) {
   const [kind, setKind] = useState<Kind>("ai");
   const [fmt, setFmt] = useState<StageMode>(stageJob?.mode ?? "combined");
@@ -57,7 +46,6 @@ export function InvitePanel({
   const uncopied = created.filter((c) => !copied.has(c.link)).length;
   useEffect(() => onUncopiedChange?.(uncopied), [uncopied, onUncopiedChange]);
 
-  // The result step replaces the form: start reading at its heading.
   useEffect(() => {
     if (step === "result") result.current?.querySelector<HTMLElement>("#created-h")?.focus();
   }, [step, created.length]);
@@ -72,8 +60,6 @@ export function InvitePanel({
     if (kind === "meeting" && items[0]) setSaid(`Link created for ${items[0].name}.`);
   };
 
-  // A job with stages offers a format for this invitation (its default, or another). Scheduled and gated have their own forms;
-  // "all in one interview" is today's form below. A job without stages never reaches this branch.
   const staged = stageJob && fmt !== "combined" ? stageJob : null;
 
   return (

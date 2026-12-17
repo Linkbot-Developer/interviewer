@@ -5,8 +5,10 @@ import { useState } from "react";
 import { disconnectCalendarAccountAction } from "@/app/dashboard/calendar-actions";
 import { Button } from "@/components/ui/button";
 
-/** Says whose calendar an invitation goes on. The login can be shared, so each person signs in to the calendar themselves. */
-export function CalendarPersonLine({ person, calendarLabel }: { person: { name: string | null; connectHref: string }; calendarLabel: string }) {
+export type CalendarPerson = { name: string | null; connectHref: string };
+
+/** Says whose calendar an invitation goes on, with a way to switch to your own. */
+export function CalendarPersonLine({ person, calendarLabel }: { person: CalendarPerson; calendarLabel: string }) {
   const router = useRouter();
   const [leaving, setLeaving] = useState(false);
   return (

@@ -1,5 +1,4 @@
 import { and, asc, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
-import type { z } from "zod";
 import type { Db } from "@/lib/db";
 import { candidates, jobs, reports, turns, type Candidate, type Job, type Turn } from "@/lib/db/schema";
 import { audit } from "@/lib/audit";
@@ -10,7 +9,7 @@ import { logError } from "@/lib/log";
 import { loadSessionJob } from "@/lib/stages/guide";
 import { deliveryMetrics } from "./metrics";
 import { heuristicReport } from "./mock";
-import { computeBand, reportDraftSchema, reportSchema, type Report, type StoredReport } from "./schema";
+import { computeBand, reportDraftSchema, reportSchema, type Report, type ReportDraft, type StoredReport } from "./schema";
 import { verifyQuote } from "./verify";
 
 const SYSTEM = `You prepare decision support for a human recruiter, who reads the transcript and decides. You never decide or recommend whether someone is hired, shortlisted or rejected.
@@ -47,22 +46,15 @@ export function blindNames(text: string, candidateName: string): string {
   }, text);
 }
 
-/**
- * One JSON object per line. Encoding each turn as JSON means nothing a
- * candidate types (line breaks, speaker labels, closing tags) can pass for
- * another speaker's line or for text outside the transcript. No turn number:
- * verifyQuote finds a quote's turn from its text.
- */
+/** One JSON object per turn and line, with the candidate's name blinded and "<" escaped. */
 export function renderTranscript(history: Pick<Turn, "role" | "text">[], candidateName: string): string {
-  // "<" is escaped so nothing a candidate types can close or open a prompt tag.
   return history
     .map((t) => JSON.stringify({ speaker: t.role, text: blindNames(t.text, candidateName) }).replaceAll("<", "\\u003c"))
     .join("\n");
 }
 
-/** The model call's input for one interview. Pure, so a test can measure and check exactly what is sent. */
+/** The model call's input for one interview. */
 export function reportPrompt(job: Pick<Job, "title" | "seniority" | "guide">, candidateName: string, history: Pick<Turn, "role" | "text">[]): { system: string; prompt: string } {
-  // Every instruction lives in SYSTEM; the prompt carries only this interview's data.
   return {
     system: SYSTEM,
     prompt: `Role: ${job.title} (${job.seniority})
@@ -80,8 +72,6 @@ ${renderTranscript(history, candidateName)}
 /** Builds the stored report from a model or heuristic draft: validates, verifies quotes, computes the band. */
 export function assembleReport(draft: Report, guide: Guide, history: Pick<Turn, "seq" | "role" | "text" | "durationMs">[], heuristic: boolean, candidateName?: string): StoredReport {
   const candidateTurns = history.filter((t) => t.role === "candidate");
-  // The model read the transcript with the candidate's name blinded, so a quote may carry "[candidate]" where the raw turn has the
-  // name. A quote counts if it is verbatim in either form of the same turn.
   const checkable = candidateName ? candidateTurns.flatMap((t) => [t, { ...t, text: blindNames(t.text, candidateName) }]) : candidateTurns;
   const known = allCompetencies(guide);
   const competencies = known.map((c) => {
@@ -90,7 +80,6 @@ export function assembleReport(draft: Report, guide: Guide, history: Pick<Turn, 
       return { competencyId: c.id, score: null, rationale: "No assessment was produced for this competency.", evidence: [] };
     }
     const evidence = found.evidence.map((e) => verifyQuote(e.quote, checkable));
-    // A score with no verbatim evidence is not shown as a score.
     const supported = evidence.some((e) => e.verified);
     return {
       competencyId: c.id,
@@ -110,20 +99,29 @@ export function assembleReport(draft: Report, guide: Guide, history: Pick<Turn, 
   };
 }
 
-export class ReportFailed extends Error {
+class ReportFailed extends Error {
   constructor(public reason: string) {
     super(`Report generation failed: ${reason}`);
   }
 }
 
-/** One model call's limit. The Claude client retries once, so two calls still end inside the review page's 300 s. */
 const REPORT_TIMEOUT_MS = 120_000;
 
-/**
- * Drafts the assessment. With a model configured, a failure is an error: the
- * word-count heuristic is never substituted for a model assessment. The
- * heuristic exists only for demo mode, where no model is configured at all.
- */
+/** Fits a model draft to reportSchema's limits: rounds and bounds scores, caps list and text lengths, drops quotes under 3 characters. */
+function clampDraft(data: ReportDraft) {
+  return {
+    summary: data.summary,
+    strengths: data.strengths.slice(0, 6),
+    gaps: data.gaps.slice(0, 6),
+    competencies: data.competencies.map((c) => {
+      const evidence = c.evidence.filter((e) => e.quote.trim().length >= 3).slice(0, 2).map((e) => ({ quote: e.quote.slice(0, 600) }));
+      const score = c.score === null || evidence.length === 0 ? null : Math.min(5, Math.max(1, Math.round(c.score)));
+      return { competencyId: c.competencyId, score, rationale: c.rationale.slice(0, 900), evidence };
+    }),
+  };
+}
+
+/** Drafts the assessment with the model, or with the heuristic when no model is configured or there are no answers. */
 async function draftReport(job: Job, candidate: Candidate, history: Turn[]): Promise<{ draft: Report; source: string; heuristic: boolean }> {
   const candidateTurns = history.filter((t) => t.role === "candidate");
   if (candidateTurns.length === 0) {
@@ -132,7 +130,7 @@ async function draftReport(job: Job, candidate: Candidate, history: Turn[]): Pro
   if (llmBackend() === "none") {
     return { draft: heuristicReport(job.guide, candidateTurns), source: "heuristic", heuristic: true };
   }
-  let data: z.infer<typeof reportDraftSchema>;
+  let data: ReportDraft;
   let source: string;
   try {
     ({ data, source } = await generateStructured({
@@ -144,45 +142,22 @@ async function draftReport(job: Job, candidate: Candidate, history: Turn[]): Pro
   } catch (error) {
     throw new ReportFailed(error instanceof LlmUnavailable ? error.reason : "failed");
   }
-  // Clamp to the strict schema: round scores, cap list sizes, drop empty quotes.
-  const cleaned = reportSchema.safeParse({
-    summary: data.summary,
-    strengths: data.strengths.slice(0, 6),
-    gaps: data.gaps.slice(0, 6),
-    competencies: data.competencies.map((c) => {
-      const evidence = c.evidence.filter((e) => e.quote.trim().length >= 3).slice(0, 2).map((e) => ({ quote: e.quote.slice(0, 600) }));
-      const score = c.score === null || evidence.length === 0 ? null : Math.min(5, Math.max(1, Math.round(c.score)));
-      return { competencyId: c.competencyId, score, rationale: c.rationale.slice(0, 900), evidence };
-    }),
-  });
+  const cleaned = reportSchema.safeParse(clampDraft(data));
   if (!cleaned.success) throw new ReportFailed("invalid_output");
   return { draft: cleaned.data, source, heuristic: false };
 }
 
-/**
- * How long a run holds its claim. A run cannot outlive the request that started it (the review page allows 300 s), so a
- * claim older than this belongs to a run that died, and the next request takes it over.
- */
 export const REPORT_CLAIM_MS = 6 * 60 * 1000;
 
-/**
- * What a request for the assessment found or did. ready: an assessment is stored and can be shown. pending: another run holds
- * the claim. failed: this run failed and the reason is on the candidate. gone: there is nothing to assess (unknown, erased,
- * reopened or not finished).
- */
-export type ReportOutcome = "ready" | "pending" | "failed" | "gone";
+type ReportOutcome = "ready" | "pending" | "failed" | "gone";
 
-/** The claim is free when no run holds it, or the run that holds it is older than REPORT_CLAIM_MS. */
 const claimFree = (now: Date) =>
   or(ne(candidates.reportStatus, "pending"), isNull(candidates.reportRequestedAt), lt(candidates.reportRequestedAt, new Date(now.getTime() - REPORT_CLAIM_MS)));
 
 /**
- * The one way an assessment is written: only when a reviewer asks for it. Nothing is generated when an interview finishes.
- * Generates when no assessment is stored, or when `regenerate` asks for a new one, and only if no other run holds the claim,
- * so two reviewers who ask at the same moment cause one model call; the second gets "pending" and can ask again.
- * The claim is one conditional update. The result is written only while this run still holds it, in one transaction with
- * the status, so a run that was taken over, or an interview deleted, reopened or re-imported meanwhile, writes nothing.
- * A failed run never replaces a stored assessment.
+ * Claims the candidate, generates the assessment and stores it while the claim is still held. Generates only when none is
+ * stored or `regenerate` is set. Returns ready (stored), pending (another run holds the claim), failed (reason stored on
+ * the candidate) or gone (nothing to assess, or the claim was lost).
  */
 export async function ensureReport(db: Db, candidateId: string, opts: { actor: string; regenerate?: boolean; now?: Date }): Promise<ReportOutcome> {
   const claimedAt = opts.now ?? new Date();
@@ -204,11 +179,9 @@ export async function ensureReport(db: Db, candidateId: string, opts: { actor: s
   }
 
   const [jobRow] = await db.select().from(jobs).where(eq(jobs.id, claimed.jobId));
-  // This run still holds the claim: the guard on every write it makes.
   const held = and(live, eq(candidates.reportStatus, "pending"), eq(candidates.reportRequestedAt, claimedAt));
   try {
     if (!jobRow) throw new ReportFailed("failed");
-    // The assessment is for the session's own stage: only that stage's competencies are assessed and weighted.
     const job = await loadSessionJob(db, jobRow, claimed);
     const history = await db.select().from(turns).where(eq(turns.candidateId, candidateId)).orderBy(asc(turns.seq));
     const { draft, source, heuristic } = await draftReport(job, claimed, history);
@@ -234,7 +207,6 @@ export async function ensureReport(db: Db, candidateId: string, opts: { actor: s
   }
 }
 
-/** What a failure reason means, in words a recruiter can act on. */
 export const REPORT_ERRORS: Record<string, string | undefined> & { failed: string } = {
   not_configured: "No AI model is connected.",
   auth: "The AI model rejected the credentials. Check the API key.",

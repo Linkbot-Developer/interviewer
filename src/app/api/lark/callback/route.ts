@@ -5,24 +5,20 @@ import { getDb } from "@/lib/db";
 import { logError } from "@/lib/log";
 import { larkPersonFromCode } from "@/lib/meetings/lark";
 import { DEFAULT_NEXT, finishConnect, larkRedirectUri, setLarkPerson } from "@/lib/meetings/lark-identity";
+import { redirectWithLarkFlag } from "../redirect";
 
-/** Lark sends the person back here with a one-time code. Nothing from the code or the answers is logged. */
+/** Lark sends the person back here with a one-time code. */
 export async function GET(req: NextRequest) {
+  const { origin, searchParams: params } = req.nextUrl;
   const who = await getRecruiter();
-  if (!who) return NextResponse.redirect(new URL("/login", req.nextUrl.origin));
-  const params = req.nextUrl.searchParams;
+  if (!who) return NextResponse.redirect(new URL("/login", origin));
   const next = await finishConnect(who.sessionId, params.get("state"));
-  const back = (flag: string) => {
-    const url = new URL(next ?? DEFAULT_NEXT, req.nextUrl.origin);
-    url.searchParams.set("lark", flag);
-    return NextResponse.redirect(url);
-  };
+  const back = (flag: string) => redirectWithLarkFlag(origin, next ?? DEFAULT_NEXT, flag);
   const code = params.get("code");
   if (!next || !code || params.get("error")) return back("failed");
   try {
-    const person = await larkPersonFromCode(code, larkRedirectUri(req.nextUrl.origin));
+    const person = await larkPersonFromCode(code, larkRedirectUri(origin));
     if (!(await setLarkPerson(who.sessionId, { id: person.openId, name: person.name }))) return back("failed");
-    // The login can be shared, so the audit trail names the person who connected.
     await audit(await getDb(), { actor: who.email, action: "calendar_account_connected", detail: `lark: ${person.name}` }).catch((e) => logError("lark.audit", e));
     return back("connected");
   } catch (e) {

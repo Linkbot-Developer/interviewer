@@ -1,14 +1,11 @@
 import { cx } from "@/components/ui/cx";
 
-/** The provenance tag on everything the AI wrote or scored. Sans, quiet, in words: never colour alone. */
+/** The "AI draft" tag on everything the AI wrote or scored. */
 export function AiTag() {
   return <span className="text-caption inline-flex items-center rounded-full bg-desk px-2 font-medium text-ink-2">AI draft</span>;
 }
 
-/**
- * A 1 to 5 score as five squares, filled up to the score, in ink: shape and count carry it, not colour.
- * Decorative: the figure beside it is the text a screen reader reads.
- */
+/** A score as a row of squares filled up to the score, hidden from screen readers. */
 export function ScoreSquares({ value, of = 5 }: { value: number; of?: number }) {
   return (
     <span className="inline-flex gap-0.5" aria-hidden>

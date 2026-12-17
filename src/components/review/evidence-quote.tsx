@@ -1,7 +1,6 @@
 import { Icon } from "@/components/ui/icon";
 
 export type EvidenceQuoteProps = {
-  /** The quoted words, exactly as the AI returned them. */
   text: string;
   /** True when the words were found word for word in the candidate's turn. */
   verified: boolean;
@@ -11,10 +10,7 @@ export type EvidenceQuoteProps = {
   time: string;
 };
 
-/**
- * One quote of evidence. The words are in the serif (they are what a person said) on the highlighter wash,
- * with a text cue about where they came from. An unverified quote has no wash and says so in words.
- */
+/** One quote of evidence, linked to its transcript turn when verified and marked unverified otherwise. */
 export function EvidenceQuote({ text, verified, turnSeq, round, time }: EvidenceQuoteProps) {
   const linked = verified && turnSeq !== null;
   return (
@@ -41,7 +37,7 @@ export function EvidenceQuote({ text, verified, turnSeq, round, time }: Evidence
   );
 }
 
-/** The one legend line a scorecard carries: what the serif and the yellow mean (WCAG 1.4.1: yellow alone is never the cue). */
+/** The legend line for the serif and the yellow wash. */
 export function EvidenceLegend() {
   return (
     <p className="text-caption text-ink-2">

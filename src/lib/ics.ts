@@ -1,23 +1,20 @@
-// One interview as a calendar event: an RFC 5545 file that Apple Calendar, Outlook and Google Calendar import, and a
-// Google Calendar "add event" link. Times are written as UTC instants, so each calendar shows them in its owner's zone.
+// Interviews as calendar events: an RFC 5545 file for any calendar app, and a Google Calendar "add event" link.
 
 export type InterviewEvent = {
-  /** The same for every version of this interview's event, so a new file replaces the old event. */
+  /** The same for every version of this interview's event. */
   uid: string;
-  /** Rises with each new version of the event (a new link), so calendars take the newer one. */
+  /** Rises with each new version of the event. */
   sequence: number;
   start: Date;
   end: Date;
   title: string;
   description: string;
-  /** The candidate's private link. */
   url: string;
 };
 
 const utc = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 
-/** TEXT value escaping (RFC 5545 3.3.11). */
-const text = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const escapeText = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 
 /** Folds a content line to 75 octets (RFC 5545 3.1), never inside a UTF-8 character. */
 function fold(line: string): string {
@@ -38,25 +35,25 @@ function fold(line: string): string {
   return out.join("\r\n");
 }
 
-/** A calendar of events. `name` titles a subscribed feed in the calendar app. */
+/** A calendar of events, with times as UTC instants. `name` titles a subscribed feed in the calendar app. */
 export function icsCalendar(events: InterviewEvent[], o: { now?: Date; name?: string } = {}): string {
-  const now = o.now ?? new Date();
+  const stamp = utc(o.now ?? new Date());
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Linkbot//Interviewer//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    ...(o.name ? [`X-WR-CALNAME:${text(o.name)}`] : []),
+    ...(o.name ? [`X-WR-CALNAME:${escapeText(o.name)}`] : []),
     ...events.flatMap((e) => [
       "BEGIN:VEVENT",
       `UID:${e.uid}`,
       `SEQUENCE:${e.sequence}`,
-      `DTSTAMP:${utc(now)}`,
+      `DTSTAMP:${stamp}`,
       `DTSTART:${utc(e.start)}`,
       `DTEND:${utc(e.end)}`,
-      `SUMMARY:${text(e.title)}`,
-      `DESCRIPTION:${text(e.description)}`,
+      `SUMMARY:${escapeText(e.title)}`,
+      `DESCRIPTION:${escapeText(e.description)}`,
       `URL:${e.url}`,
       "END:VEVENT",
     ]),

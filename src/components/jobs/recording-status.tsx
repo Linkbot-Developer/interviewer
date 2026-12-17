@@ -1,10 +1,7 @@
 import { Note } from "@/components/ui/note";
 import type { RecordingGap } from "@/lib/recording/availability";
 
-/**
- * Read only. Every AI interview is recorded while the server is ready; there is nothing to switch. When it is not ready the
- * job page says plainly that its interviews are not being recorded, what is missing, and which settings fix it.
- */
+/** Whether the job's AI interviews are recorded, and when not, what is missing and which settings fix it. */
 export function RecordingStatus({ ready, missing }: { ready: boolean; missing: RecordingGap[] }) {
   if (ready) {
     return (

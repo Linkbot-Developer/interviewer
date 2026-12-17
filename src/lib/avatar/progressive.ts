@@ -9,9 +9,8 @@ const layer = (hidden: boolean) => {
 };
 
 /**
- * The hosted avatar without making the candidate wait for it. The animated portrait is mounted at once and speaks the
- * first sentences; the hosted avatar connects behind it (invisible) and takes over at the next sentence boundary
- * once it is live. If it never connects, or drops later, the portrait carries on. Behaves as one AvatarProvider.
+ * One AvatarProvider that shows the local portrait at once while the hosted avatar connects in a hidden layer. The
+ * hosted avatar takes over at the next sentence once live. If it never connects, or drops later, a portrait carries on.
  */
 export class ProgressiveAvatar implements AvatarProvider {
   private inner: AvatarProvider;
@@ -24,7 +23,7 @@ export class ProgressiveAvatar implements AvatarProvider {
   private closed = false;
   private lastState: AvatarState = "idle";
 
-  /** Called when the hosted avatar could not start or dropped, so the room can tell the candidate. */
+  /** Called when the hosted avatar could not start or dropped. */
   onFallback: (() => void) | null = null;
 
   constructor(private deps: AvatarDeps) {
@@ -32,16 +31,11 @@ export class ProgressiveAvatar implements AvatarProvider {
     this.inner = this.portrait;
   }
 
-  get kind() {
-    return this.inner.kind;
-  }
-
   async mount(container: HTMLElement) {
     container.replaceChildren(this.portraitLayer, this.hostedLayer);
     await this.portrait.mount(this.portraitLayer);
     const hosted = new HostedAvatar(this.deps);
     this.hosted = hosted;
-    // Not awaited: the first question never waits for the avatar.
     hosted.mount(this.hostedLayer).then(
       () => {
         if (this.closed) return hosted.destroy();
@@ -50,12 +44,17 @@ export class ProgressiveAvatar implements AvatarProvider {
         if (!this.speaking) this.swap();
       },
       () => {
-        hosted.destroy();
-        this.hosted = null;
-        this.hostedLayer.remove();
+        this.dropHosted();
         if (!this.closed) this.onFallback?.();
       },
     );
+  }
+
+  private dropHosted() {
+    this.hosted?.destroy();
+    this.hosted = null;
+    this.hostedReady = false;
+    this.hostedLayer.remove();
   }
 
   private swap() {
@@ -70,11 +69,8 @@ export class ProgressiveAvatar implements AvatarProvider {
 
   private hostedLost() {
     if (this.closed) return;
-    this.hosted?.destroy();
-    this.hosted = null;
-    this.hostedReady = false;
     const parent = this.hostedLayer.parentElement;
-    this.hostedLayer.remove();
+    this.dropHosted();
     const portrait = new LocalAvatar(this.deps);
     const host = layer(false);
     parent?.appendChild(host);
@@ -91,7 +87,6 @@ export class ProgressiveAvatar implements AvatarProvider {
   }
 
   async speak(input: SpeakInput): Promise<void> {
-    // Sentences are spoken one at a time, so this is a boundary: switch to the hosted avatar here if it came up meanwhile.
     this.swap();
     this.speaking = true;
     try {

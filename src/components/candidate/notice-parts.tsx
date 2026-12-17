@@ -25,7 +25,7 @@ const list = "mt-2 list-disc space-y-2 pl-6";
 
 /** The layered notice: "In short", then the six parts as disclosures whose open state the caller owns. */
 export function NoticeParts({ config, open, onOpenChange }: { config: CandidateConfig; open: boolean[]; onOpenChange: (next: boolean[]) => void }) {
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, recorded: config.recorded };
+  const ctx = W.wordingCtx(config, { recorded: config.recorded });
   const allOpen = open.every(Boolean);
   const set = (index: number, value: boolean) => onOpenChange(open.map((v, i) => (i === index ? value : v)));
   const multiStage = Boolean(config.stage);

@@ -17,12 +17,19 @@ export function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-const sign = (body: string, secret: string) => createHmac("sha256", secret).update(body).digest("base64url");
+/** HMAC-SHA256 of the body as base64url. */
+export const sign = (body: string, key: string | Buffer) => createHmac("sha256", key).update(body).digest("base64url");
 const signDevice = (id: string, secret: string) => sign(`device:${id}`, secret);
 const secretValue = () => {
   const secret = process.env.SESSION_SECRET?.trim();
   return secret && secret.length >= SECRET_MIN ? secret : null;
 };
+
+/** A key for one purpose derived from SESSION_SECRET, or null when the secret is not set. */
+export function purposeKey(purpose: string): Buffer | null {
+  const secret = secretValue();
+  return secret ? createHmac("sha256", secret).update(purpose).digest() : null;
+}
 const configuredEmail = () => process.env.RECRUITER_EMAIL?.trim().toLowerCase() ?? "";
 
 /** A MAC of the configured recruiter email and password hash; it changes when either one changes. */

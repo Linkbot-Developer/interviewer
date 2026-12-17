@@ -9,10 +9,9 @@ import { loadRetentionDays } from "./settings";
 import { cancelInvitations } from "./meetings/calendar";
 import { sweepErasedOrphans } from "./erasure-sweep";
 import { flushDeletions, recordingErasureStatements, recordingPathsFor } from "./recording/erase";
+import { DAY_MS } from "./time-units";
 
 type Application = typeof applications.$inferSelect;
-
-const DAY_MS = 86_400_000;
 
 /** Batch statements that delete every row and recording file tied to these candidates. */
 async function relatedRowDeletions(db: Db, ids: string[]) {

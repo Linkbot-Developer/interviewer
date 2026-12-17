@@ -1,5 +1,6 @@
 "use client";
 
+import { plural } from "@/components/dashboard/words";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { CreatedLink, type CreatedLinkData } from "./created-link";
@@ -38,7 +39,7 @@ export function InviteResult({
       </p>
       {failed > 0 && (
         <Note tier="attention" role="alert">
-          {failed === 1 ? "1 link" : `${failed} links`} could not be created. Choose “Invite more” to see why and try again.
+          {plural(failed, "link")} could not be created. Choose “Invite more” to see why and try again.
         </Note>
       )}
       {closeWarning && uncopied > 0 && (

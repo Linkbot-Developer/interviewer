@@ -1,17 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { ReopenInterview } from "@/components/review/reopen-interview";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { StatusChip, type StatusKey } from "@/components/ui/status-chip";
+import { shortDay } from "@/lib/format";
 import { timeFactorLabel } from "./adjustment-fields";
 import type { CandidateRowView } from "./candidate-rows";
 import { EditInvite } from "./edit-invite";
 
-export type SortKey = "name" | "email" | "status" | "when" | "decision" | "activity";
-export type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
+type SortKey = "name" | "email" | "status" | "when" | "decision" | "activity";
+type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
 
 const STATUS_RANK: Partial<Record<StatusKey, number>> = { started: 0, connection_lost: 1, completed: 2, invited: 3, expired: 4, deleted_candidate: 9 };
 const DECISION_RANK: Partial<Record<StatusKey, number>> = { no_decision: 0, shortlist: 1, proceed: 1, hold: 2, reject: 3 };
@@ -25,7 +26,7 @@ const KEY: Record<SortKey, (r: CandidateRowView) => string | number> = {
   activity: (r) => r.lastActivity,
 };
 
-/** The rows in the chosen order; with no sort, the server's order (needs-you first, then newest). Ties keep the server's order. */
+/** The rows in the chosen order; with no sort, the given order. Ties keep the given order. */
 export function sortRows(rows: CandidateRowView[], sort: Sort): CandidateRowView[] {
   if (!sort) return rows;
   const key = KEY[sort.key];
@@ -51,7 +52,6 @@ const COLUMNS: { key: SortKey; label: string; className: string }[] = [
   { key: "activity", label: "Last activity", className: "min-w-28" },
 ];
 
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 const stamp = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function SortHeader({ label, k, sort, onSort, className, sticky }: { label: string; k: SortKey; sort: Sort; onSort: (k: SortKey) => void; className?: string; sticky?: boolean }) {
@@ -70,12 +70,92 @@ function SortHeader({ label, k, sort, onSort, className, sticky }: { label: stri
   );
 }
 
-/**
- * The candidates of a job as a table. Every header sorts (ascending, descending, then the suggested order). Long cells are cut to one
- * line, and the button before each name opens a row with everything else. Each row has at most one primary and one quiet button,
- * named for the person: "Review" or "View details" goes to the candidate page; "Edit" opens the invite's settings (name, email,
- * extra time, a new link, withdraw) while nobody has used it. Under 760px the table scrolls sideways with the name column fixed.
- */
+function CandidateRow({ r, expanded, onToggle }: { r: CandidateRowView; expanded: boolean; onToggle: () => void }) {
+  const detailId = `cand-more-${r.id}`;
+  const href = `/dashboard/candidates/${r.id}`;
+  return (
+    <>
+      <tr className="group border-b border-rule align-middle hover:bg-canvas">
+        <th scope="row" className="sticky left-0 z-[1] max-w-[45vw] bg-sheet py-2 pr-3 pl-0 font-medium shadow-[1px_0_0_var(--color-rule)] group-hover:bg-canvas">
+          <div className="flex min-w-0 items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={detailId}
+              aria-label={`${expanded ? "Hide" : "Show"} more about ${r.name}`}
+              onClick={onToggle}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink"
+            >
+              <Icon name="chev" size={16} className={expanded ? "" : "-rotate-90"} />
+            </button>
+            {r.view ? (
+              <Link href={href} className="truncate underline-offset-4 hover:underline" title={r.name}>
+                {r.name}
+              </Link>
+            ) : (
+              <span className="truncate text-ink-2">{r.name}</span>
+            )}
+          </div>
+        </th>
+        <td className="max-w-56 px-3 py-2 text-ink-2">
+          <span className="block truncate" title={r.email ?? undefined}>
+            {r.email ?? "Data deleted"}
+          </span>
+        </td>
+        <td className="px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusChip status={r.status} />
+            {r.scorecardFailed && <StatusChip status="scorecard_failed" />}
+            {(r.demo || r.askedToType) && <Icon name="alert" size={14} className="text-attn" title="Needs attention: show more" />}
+          </div>
+        </td>
+        <td className="num px-3 py-2 whitespace-nowrap text-ink-2">{r.when?.text ?? "—"}</td>
+        <td className="px-3 py-2">{r.decision ? <StatusChip status={r.decision} /> : <span className="text-ink-3">—</span>}</td>
+        <td className="num px-3 py-2 whitespace-nowrap text-ink-2">
+          <time dateTime={new Date(r.lastActivity).toISOString()} title={stamp(r.lastActivity)}>
+            {shortDay(r.lastActivity)}
+          </time>
+        </td>
+        <td className="px-3 py-2">
+          <div className="flex items-center justify-end gap-2 [&>.ui-btn]:whitespace-nowrap">
+            {r.view && (
+              <LinkButton href={href} size="sm" variant={r.view.primary ? "primary" : "default"} aria-label={`${r.view.label} for ${r.name}`}>
+                {r.view.label}
+              </LinkButton>
+            )}
+            {r.reopen && <ReopenInterview candidateId={r.id} />}
+            {r.edit && r.email && <EditInvite candidateId={r.id} name={r.name} email={r.email} timeFactor={r.edit.canAdjust ? r.timeFactor : undefined} timing={r.timing} />}
+          </div>
+        </td>
+      </tr>
+      <tr id={detailId} hidden={!expanded} className="border-b border-rule">
+        <td colSpan={COLUMNS.length + 2} className="py-3 pl-10 pr-3">
+          <dl className="grid gap-x-6 gap-y-1 text-caption sm:grid-cols-[max-content_1fr]">
+            <dt className="text-ink-3">Email</dt>
+            <dd className="break-all">{r.email ?? "Data deleted"}</dd>
+            <dt className="text-ink-3">Last activity</dt>
+            <dd className="num">{stamp(r.lastActivity)}</dd>
+            {r.timeFactor !== 100 && (
+              <>
+                <dt className="text-ink-3">Extra time</dt>
+                <dd>{timeFactorLabel(r.timeFactor)}</dd>
+              </>
+            )}
+            {r.notes.map((n) => (
+              <dd key={n} className="sm:col-start-2">
+                {n}
+              </dd>
+            ))}
+            {r.demo && <dd className="font-medium text-attn sm:col-start-2">Demo scoring: the scorecard was made without a model.</dd>}
+            {r.askedToType && <dd className="font-medium text-attn sm:col-start-2">Asked to answer by typing. Interviews are spoken only, so get in touch with them.</dd>}
+          </dl>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+/** The candidates of a job as a sortable table; the button before each name expands a row with everything else. */
 export function CandidateTable({ rows, preview = 10 }: { rows: CandidateRowView[]; preview?: number }) {
   const [sort, setSort] = useState<Sort>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -90,7 +170,6 @@ export function CandidateTable({ rows, preview = 10 }: { rows: CandidateRowView[
       else n.add(id);
       return n;
     });
-  const span = COLUMNS.length + 2;
 
   return (
     <div>
@@ -109,90 +188,9 @@ export function CandidateTable({ rows, preview = 10 }: { rows: CandidateRowView[
             </tr>
           </thead>
           <tbody>
-            {shown.map((r) => {
-              const expanded = open.has(r.id);
-              const detailId = `cand-more-${r.id}`;
-              return (
-                <Fragment key={r.id}>
-                  <tr className="group border-b border-rule align-middle hover:bg-canvas">
-                    <th scope="row" className="sticky left-0 z-[1] max-w-[45vw] bg-sheet py-2 pr-3 pl-0 font-medium shadow-[1px_0_0_var(--color-rule)] group-hover:bg-canvas">
-                      <div className="flex min-w-0 items-center gap-1">
-                        <button
-                          type="button"
-                          aria-expanded={expanded}
-                          aria-controls={detailId}
-                          aria-label={`${expanded ? "Hide" : "Show"} more about ${r.name}`}
-                          onClick={() => toggle(r.id)}
-                          className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink"
-                        >
-                          <Icon name="chev" size={16} className={expanded ? "" : "-rotate-90"} />
-                        </button>
-                        {r.view ? (
-                          <Link href={`/dashboard/candidates/${r.id}`} className="truncate underline-offset-4 hover:underline" title={r.name}>
-                            {r.name}
-                          </Link>
-                        ) : (
-                          <span className="truncate text-ink-2">{r.name}</span>
-                        )}
-                      </div>
-                    </th>
-                    <td className="max-w-56 px-3 py-2 text-ink-2">
-                      <span className="block truncate" title={r.email ?? undefined}>
-                        {r.email ?? "Data deleted"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <StatusChip status={r.status} />
-                        {r.scorecardFailed && <StatusChip status="scorecard_failed" />}
-                        {(r.demo || r.askedToType) && <Icon name="alert" size={14} className="text-attn" title="Needs attention: show more" />}
-                      </div>
-                    </td>
-                    <td className="num px-3 py-2 whitespace-nowrap text-ink-2">{r.when?.text ?? "—"}</td>
-                    <td className="px-3 py-2">{r.decision ? <StatusChip status={r.decision} /> : <span className="text-ink-3">—</span>}</td>
-                    <td className="num px-3 py-2 whitespace-nowrap text-ink-2">
-                      <time dateTime={new Date(r.lastActivity).toISOString()} title={stamp(r.lastActivity)}>
-                        {day(r.lastActivity)}
-                      </time>
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center justify-end gap-2 [&>.ui-btn]:whitespace-nowrap">
-                        {r.view && (
-                          <LinkButton href={`/dashboard/candidates/${r.id}`} size="sm" variant={r.view.primary ? "primary" : "default"} aria-label={`${r.view.label} for ${r.name}`}>
-                            {r.view.label}
-                          </LinkButton>
-                        )}
-                        {r.reopen && <ReopenInterview candidateId={r.id} />}
-                        {r.edit && r.email && <EditInvite candidateId={r.id} name={r.name} email={r.email} timeFactor={r.edit.canAdjust ? r.timeFactor : undefined} timing={r.timing} />}
-                      </div>
-                    </td>
-                  </tr>
-                  <tr id={detailId} hidden={!expanded} className="border-b border-rule">
-                    <td colSpan={span} className="py-3 pl-10 pr-3">
-                      <dl className="grid gap-x-6 gap-y-1 text-caption sm:grid-cols-[max-content_1fr]">
-                        <dt className="text-ink-3">Email</dt>
-                        <dd className="break-all">{r.email ?? "Data deleted"}</dd>
-                        <dt className="text-ink-3">Last activity</dt>
-                        <dd className="num">{stamp(r.lastActivity)}</dd>
-                        {r.timeFactor !== 100 && (
-                          <>
-                            <dt className="text-ink-3">Extra time</dt>
-                            <dd>{timeFactorLabel(r.timeFactor)}</dd>
-                          </>
-                        )}
-                        {r.notes.map((n) => (
-                          <dd key={n} className="sm:col-start-2">
-                            {n}
-                          </dd>
-                        ))}
-                        {r.demo && <dd className="font-medium text-attn sm:col-start-2">Demo scoring: the scorecard was made without a model.</dd>}
-                        {r.askedToType && <dd className="font-medium text-attn sm:col-start-2">Asked to answer by typing. Interviews are spoken only, so get in touch with them.</dd>}
-                      </dl>
-                    </td>
-                  </tr>
-                </Fragment>
-              );
-            })}
+            {shown.map((r) => (
+              <CandidateRow key={r.id} r={r} expanded={open.has(r.id)} onToggle={() => toggle(r.id)} />
+            ))}
           </tbody>
         </table>
       </div>

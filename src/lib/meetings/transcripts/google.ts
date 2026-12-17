@@ -1,22 +1,15 @@
+// Transcript of a Google Meet interview, read as text entries from the Meet REST API while impersonating the recruiter.
+
 import { z } from "zod";
 import { googleCall, googleCalendar } from "../google";
+import { readJson } from "../http";
 import { CalendarError } from "../types";
 import { TranscriptError, type TranscriptErrorKind, type TranscriptResult, type TranscriptSegment, type TranscriptSource } from "../transcript-types";
 
-// Transcript of a Google Meet interview, read from the Meet REST API as structured entries (text only:
-// no recording, audio, video or Drive file is requested). Same service account and domain-wide delegation
-// as the calendar adapter, impersonating the recruiter who organized or attended the meeting.
-
 const PROVIDER = "google";
 const API = "https://meet.googleapis.com/v2";
-// https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords/list (and the transcripts, entries and
-// participants list methods): each accepts meetings.space.created or meetings.space.readonly; we ask for the read-only one.
 const SCOPE = "https://www.googleapis.com/auth/meetings.space.readonly";
-
-// Upper bound on pages followed per list (documented maximum page sizes: 100 transcripts and entries, 250 participants).
 const MAX_PAGES = 100;
-
-// https://developers.google.com/workspace/meet/api/reference/rest/v2/spaces: meetingCode format [a-z]+-[a-z]+-[a-z]+, e.g. abc-mnop-xyz.
 const MEETING_CODE = /^[a-z]+-[a-z]+-[a-z]+$/;
 
 const fail = (kind: TranscriptErrorKind, message: string, status?: number) => new TranscriptError(message, kind, PROVIDER, status);
@@ -32,7 +25,7 @@ const forbidden = (status?: number) =>
   );
 
 /** Meeting code from a Meet link (https://meet.google.com/abc-mnop-xyz, query allowed) or the bare code; lower-cased. */
-export function parseMeetingCode(ref: string): string {
+function parseMeetingCode(ref: string): string {
   const input = ref.trim();
   let candidate = input;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) {
@@ -52,14 +45,13 @@ export function parseMeetingCode(ref: string): string {
 }
 
 const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
-const resourceName = (pattern: RegExp) => z.string().regex(pattern);
 
 const conferenceRecords = z.object({
-  conferenceRecords: z.array(z.object({ name: resourceName(/^conferenceRecords\/[^/\s?#]+$/), startTime: timestamp })).default([]),
+  conferenceRecords: z.array(z.object({ name: z.string().regex(/^conferenceRecords\/[^/\s?#]+$/), startTime: timestamp })).default([]),
 });
 const transcripts = z.object({
   transcripts: z
-    .array(z.object({ name: resourceName(/^conferenceRecords\/[^/\s?#]+\/transcripts\/[^/\s?#]+$/), state: z.string().optional(), startTime: timestamp }))
+    .array(z.object({ name: z.string().regex(/^conferenceRecords\/[^/\s?#]+\/transcripts\/[^/\s?#]+$/), state: z.string().optional(), startTime: timestamp }))
     .default([]),
   nextPageToken: z.string().optional(),
 });
@@ -75,8 +67,10 @@ const participants = z.object({
   nextPageToken: z.string().optional(),
 });
 
+type Entry = z.infer<typeof entries>["transcriptEntries"][number];
+
 const isRateLimit = async (res: Response) => {
-  const body: unknown = await res.json().catch(() => null);
+  const body = await readJson(res);
   return JSON.stringify((body as { error?: { errors?: unknown } } | null)?.error?.errors ?? "").toLowerCase().includes("ratelimit");
 };
 
@@ -87,7 +81,6 @@ async function getJson<T extends z.ZodType>(subject: string, url: string, schema
     res = await googleCall(subject, SCOPE, "GET", url);
   } catch (e) {
     if (!(e instanceof CalendarError)) throw e;
-    // The token exchange or the network failed. 400/401/403 from Google's token endpoint mean the delegation is not granted.
     if (e.status === 400 || e.status === 401 || e.status === 403) throw forbidden(e.status);
     throw fail("failed", e.status === undefined ? e.message : "Google sign-in failed. Try again shortly.", e.status);
   }
@@ -95,12 +88,12 @@ async function getJson<T extends z.ZodType>(subject: string, url: string, schema
   if (res.status === 401 || res.status === 403) throw forbidden(res.status);
   if (res.status === 404) throw fail("not_found", "Google Meet has no such meeting or transcript for this recruiter.", res.status);
   if (!res.ok) throw fail("failed", res.status >= 500 ? "Google Meet is unavailable. Try again shortly." : "Google Meet could not return the transcript.", res.status);
-  const parsed = schema.safeParse(await res.json().catch(() => null));
+  const parsed = schema.safeParse(await readJson(res));
   if (!parsed.success) throw fail("failed", "Google Meet returned an unexpected answer.", res.status);
   return parsed.data;
 }
 
-/** Follows nextPageToken until the list is complete (bounded). `url(token)` builds the request for one page. */
+/** Follows nextPageToken until the list is complete, for at most MAX_PAGES pages. `url(token)` builds the request for one page. */
 async function listAll<Page extends { nextPageToken?: string }, Item>(
   subject: string,
   url: (pageToken?: string) => string,
@@ -140,6 +133,41 @@ function choiceNote(conferences: number, sessions: number, near?: Date | null): 
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
+/** Display name per participant resource name, for the participants that have one. */
+async function participantNames(subject: string, conferenceName: string): Promise<Map<string, string>> {
+  const people = await listAll(subject, (token) => withPage(`${API}/${conferenceName}/participants?pageSize=250`, token), participants, (page) => page.participants);
+  const names = new Map<string, string>();
+  for (const person of people) {
+    const name = (person.signedinUser ?? person.anonymousUser ?? person.phoneUser)?.displayName?.trim();
+    if (name) names.set(person.name, name);
+  }
+  return names;
+}
+
+/** Non-empty entries as segments ordered by start, offset from the conference start; unnamed participants become "Speaker N". */
+function toSegments(spoken: Entry[], conferenceStartTime: string, names: Map<string, string>): TranscriptSegment[] {
+  const conferenceStart = Date.parse(conferenceStartTime);
+  const offset = (time: string) => Math.max(0, Date.parse(time) - conferenceStart);
+  const unnamed = new Map<string, string>();
+  const speakerOf = (participant = "") => {
+    const known = names.get(participant);
+    if (known) return known;
+    if (!unnamed.has(participant)) unnamed.set(participant, `Speaker ${unnamed.size + 1}`);
+    return unnamed.get(participant)!;
+  };
+  return spoken
+    .map(
+      (entry): TranscriptSegment => ({
+        speaker: speakerOf(entry.participant),
+        startMs: offset(entry.startTime),
+        ...(entry.endTime ? { endMs: offset(entry.endTime) } : {}),
+        text: entry.text.trim(),
+      }),
+    )
+    .filter((segment) => segment.text.length > 0)
+    .sort((a, b) => a.startMs - b.startMs);
+}
+
 export const googleTranscripts: TranscriptSource = {
   provider: "google",
   label: "Google Meet",
@@ -151,9 +179,6 @@ export const googleTranscripts: TranscriptSource = {
     if (googleCalendar.missing().length > 0) throw fail("not_configured", "Google Meet transcripts are not configured.");
     const code = parseMeetingCode(ref);
 
-    // https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords/list
-    // Filter `space.meeting_code = "abc-mnop-xyz"`; the default order is start time, newest first. The code is letters and hyphens only.
-    // Only the first page is read: it holds the newest records (max page size 100), the likeliest to match `near`.
     const filter = encodeURIComponent(`space.meeting_code = "${code}"`);
     const found = await getJson(organizerEmail, `${API}/conferenceRecords?filter=${filter}&pageSize=100`, conferenceRecords);
     const conference = pickSession(found.conferenceRecords, near);
@@ -161,52 +186,15 @@ export const googleTranscripts: TranscriptSource = {
       throw fail("not_found", "No Google Meet conference was found for that meeting code in this recruiter's account. Meet keeps transcript entries for 30 days after a meeting.");
     }
 
-    // https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords.transcripts/list
     const sessions = await listAll(organizerEmail, (token) => withPage(`${API}/${conference.name}/transcripts?pageSize=100`, token), transcripts, (page) => page.transcripts);
     const chosen = pickSession(sessions, near);
     if (!chosen) throw fail("not_found", "No transcript: transcription was not turned on in this meeting.");
-    // Transcript.State (…/rest/v2/conferenceRecords.transcripts): STARTED, ENDED (file not generated yet), FILE_GENERATED (ready).
     if (chosen.state === "STARTED" || chosen.state === "ENDED") throw fail("not_ready", "Google is still producing the transcript. Try again in a few minutes.");
     if (chosen.state !== "FILE_GENERATED") throw fail("failed", "Google Meet returned an unexpected transcript state.");
 
-    // https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords.transcripts.entries/list (ordered by start time)
     const spoken = await listAll(organizerEmail, (token) => withPage(`${API}/${chosen.name}/entries?pageSize=100`, token), entries, (page) => page.transcriptEntries);
-    const startedAt = new Date(conference.startTime);
+    const segments = spoken.length === 0 ? [] : toSegments(spoken, conference.startTime, await participantNames(organizerEmail, conference.name));
     const note = choiceNote(found.conferenceRecords.length, sessions.length, near);
-    if (spoken.length === 0) return { segments: [], startedAt, ...(note ? { note } : {}) };
-
-    // https://developers.google.com/workspace/meet/api/reference/rest/v2/conferenceRecords.participants/list
-    // Listed once (not one get per entry). signedinUser, anonymousUser and phoneUser each carry a displayName.
-    const people = await listAll(organizerEmail, (token) => withPage(`${API}/${conference.name}/participants?pageSize=250`, token), participants, (page) => page.participants);
-    const names = new Map<string, string>();
-    for (const person of people) {
-      const name = (person.signedinUser ?? person.anonymousUser ?? person.phoneUser)?.displayName?.trim();
-      if (name) names.set(person.name, name);
-    }
-
-    const conferenceStart = Date.parse(conference.startTime);
-    const offset = (time: string) => Math.max(0, Date.parse(time) - conferenceStart);
-    const unnamed = new Map<string, string>();
-    const speakerOf = (participant = "") => {
-      const known = names.get(participant);
-      if (known) return known;
-      if (!unnamed.has(participant)) unnamed.set(participant, `Speaker ${unnamed.size + 1}`);
-      return unnamed.get(participant)!;
-    };
-
-    const segments = spoken
-      .map((entry, index) => ({
-        index,
-        segment: {
-          speaker: speakerOf(entry.participant),
-          startMs: offset(entry.startTime),
-          ...(entry.endTime ? { endMs: offset(entry.endTime) } : {}),
-          text: entry.text.trim(),
-        } satisfies TranscriptSegment,
-      }))
-      .filter(({ segment }) => segment.text.length > 0)
-      .sort((a, b) => a.segment.startMs - b.segment.startMs || a.index - b.index)
-      .map(({ segment }) => segment);
-    return { segments, startedAt, ...(note ? { note } : {}) };
+    return { segments, startedAt: new Date(conference.startTime), ...(note ? { note } : {}) };
   },
 };

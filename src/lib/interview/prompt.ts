@@ -1,106 +1,21 @@
 import { languageLabel } from "@/lib/branding";
-import type { Guide } from "@/lib/guide/schema";
+import type { Guide, Round } from "@/lib/guide/schema";
 import type { Job, Turn } from "@/lib/db/schema";
 import type { ChatMessage } from "@/lib/llm";
 import type { StageRef } from "@/lib/stages/guide";
-import { squashSentence } from "@/lib/voice/sentence";
-import { createSentenceSplitter } from "@/lib/voice/speaker";
-import type { Action, Directive, InterviewState, Step } from "./state";
+import { INTERVIEWER_NAME } from "./fixed-lines";
+import { roundAt, type Step } from "./plan";
+import type { Directive, InterviewState } from "./state";
 
-export const INTERVIEWER_NAME = "Anna";
+type StagePrompt = { ref: StageRef; continuity?: string | null };
+type AdvanceReason = Extract<Directive, { kind: "must_advance" }>["reason"];
 
-/**
- * What Anna says about the outcome. The approved wording (D2 in the legal approved-wording file) with its label
- * removed and the first letter capitalised. The engine adds it after the model's thanks, so the model cannot change it.
- */
-export const closingStatement = (agency: string) =>
-  `A recruiter at ${agency} reads the transcript and decides the next step. The AI does not make that decision. If there is a next step, the recruiter will contact you.`;
-
-// Neutral acknowledgements in front of a core question. Used when no model is configured, and when the model's own lead-in could not be used.
-// The question itself is never the model's: it is the guide's text, added after whatever comes before it.
-const ACKNOWLEDGEMENTS = ["Thank you.", "Thanks, that's helpful.", "Understood, thank you."];
-export const acknowledgement = (state: InterviewState) => ACKNOWLEDGEMENTS[state.askedInRound % ACKNOWLEDGEMENTS.length]!;
-export const coreLine = (state: InterviewState, question: string) => `${acknowledgement(state)} ${question}`;
-
-/**
- * What is said when the model cannot write the line for a step. Neutral, and followed by the same guide words the model's line would have been.
- * `cut`: the model did answer but every sentence broke a rule. A follow-up, an answer or a bridge is then replaced by the neutral
- * acknowledgement and the guide's own question; when the model is simply down, those steps use the scripted interviewer instead.
- */
-export function fallbackLead(step: Step, state: InterviewState, cut = false): string | null {
-  switch (step.kind) {
-    case "core":
-      return acknowledgement(state);
-    case "probe":
-    case "answer":
-    case "bridge":
-      return cut ? acknowledgement(state) : null;
-    case "repeat":
-      return step.why === "unheard" ? "Sorry, I didn't catch that." : "Of course.";
-    case "hold":
-      return "Of course, take your time.";
-    case "stop":
-      return "That's completely fine. You can stop at any time using the stop option on the page.";
-    default:
-      return null;
-  }
-}
-
-/** Anna's whole goodbye. Fixed text: no model writes it, because it states what happens to the candidate next. */
-export const closingLine = (firstName: string, agency: string, stage?: StageRef | null) =>
-  `Thank you, ${firstName}. That brings us to the end of ${stage && stage.n < stage.m ? `stage ${stage.n} of ${stage.m}: ${stage.title}` : "the interview"}. ${closingStatement(agency)} Goodbye for now.`;
-
-/** A stage session's place in its application, and the continuity text (what earlier stages covered) when it is a later AI stage. */
-export type StagePrompt = { ref: StageRef; continuity?: string | null };
-
-/** The words the engine adds after whatever the model or the scripted interviewer wrote, so that they cannot be changed. */
-/** The few words that bring the candidate back to the guide's question after a side answer. Rotated so the seam is not the same every time. */
-export const ANSWER_BRIDGES = ["Coming back to my question:", "Back to where we were:", "Picking up where we left off:", "To pick that up again:"] as const;
-export const answerBridge = (n: number) => ANSWER_BRIDGES[Math.abs(n) % ANSWER_BRIDGES.length]!;
-
-/**
- * The sentences every candidate of this job hears word for word: the guide's questions (also after a bridge phrase) and the
- * goodbye without the sentence that carries the name. Decided by the words, not by who wrote them, so model text that
- * merely repeats a question is the same audio too. Split the way the turn stream splits its sentences.
- */
-export function sharedSentences(guide: Guide, firstName: string, agency: string, stage?: StageRef | null): Set<string> {
-  const out = new Set<string>();
-  const add = (text: string, keep: (sentence: string) => boolean = () => true) => {
-    const splitter = createSentenceSplitter((s) => {
-      const sentence = squashSentence(s);
-      if (keep(sentence)) out.add(sentence);
-    });
-    splitter.push(`${text} `);
-    splitter.flush();
-  };
-  for (const round of guide.rounds) {
-    for (const question of round.questions) {
-      add(question);
-      for (const bridge of ANSWER_BRIDGES) add(`${bridge} ${question}`);
-    }
-  }
-  add(closingLine(firstName, agency, stage), (s) => firstName.trim() !== "" && !s.includes(firstName));
-  return out;
-}
-
-export function stepTail(step: Step, action: Action = "stay", n = 0): string | null {
-  switch (step.kind) {
-    case "core":
-      return action === "redirect" && step.redirect ? step.redirect : step.question;
-    case "opening":
-    case "bridge":
-      return step.question;
-    case "repeat":
-      return step.text;
-    case "answer":
-      return `${answerBridge(n)} ${step.question}`;
-    // The model found the answer did not touch the question: the guide's question is asked again, word for word.
-    case "probe":
-      return action === "redirect" ? step.question : null;
-    default:
-      return null;
-  }
-}
+const ADVANCE_WHY: Record<AdvanceReason, string> = {
+  total_time: "The interview has used its total time",
+  round_time: "This round has used its time budget",
+  plan_complete: "This round's planned questions are done",
+  question_cap: "This round has had enough questions",
+};
 
 /** The part of the system prompt that stays identical for the whole interview. */
 export function stablePrompt(job: Job, guide: Guide, agencyName: string, stage?: StagePrompt | null): string {
@@ -175,43 +90,29 @@ ${plan}`;
 
 /** The per-turn part: where we are and what the interviewer may do next. */
 export function turnPrompt(guide: Guide, state: InterviewState, directive: Directive | "kickoff", candidateFirstName: string, step: Step = { kind: "legacy" }, stage?: StageRef | null, recent: string[] = []): string {
-  // A stage session says which stage it is when it greets; every other session greets exactly as before.
-  const intro = stage ? ` and that this is stage ${stage.n} of ${stage.m}, "${stage.title}",` : "";
-  const round = guide.rounds[Math.min(state.roundIndex, guide.rounds.length - 1)]!;
-  const describe = (r: typeof round) =>
-    `"${r.title}" (${r.type}). Goal: ${r.goal}\nSeed questions:\n${r.questions.map((q) => `- ${q}`).join("\n")}`;
-
-  if (directive === "kickoff" && step.kind === "opening") {
-    return `The interview is starting now. The candidate's first name is ${candidateFirstName}.
-Greet them by first name, say in one sentence that you are ${INTERVIEWER_NAME}, an AI interviewer,${intro} and that the conversation has ${guide.rounds.length} short parts. Do not ask any question: the first question is added after your words. Use the tag [[stay]].`;
-  }
+  const round = roundAt(guide, state.roundIndex);
+  const describe = (r: Round) => `"${r.title}" (${r.type}). Goal: ${r.goal}\nSeed questions:\n${r.questions.map((q) => `- ${q}`).join("\n")}`;
 
   if (directive === "kickoff") {
-    return `The interview is starting now. The candidate's first name is ${candidateFirstName}.
-Greet them by first name, say in one sentence that you are ${INTERVIEWER_NAME}, an AI interviewer,${intro} and that the conversation has ${guide.rounds.length} short parts, then ask the first question of this round. Use the tag [[stay]].
+    const intro = stage ? ` and that this is stage ${stage.n} of ${stage.m}, "${stage.title}",` : "";
+    const greet = `The interview is starting now. The candidate's first name is ${candidateFirstName}.
+Greet them by first name, say in one sentence that you are ${INTERVIEWER_NAME}, an AI interviewer,${intro} and that the conversation has ${guide.rounds.length} short parts`;
+    if (step.kind === "opening") return `${greet}. Do not ask any question: the first question is added after your words. Use the tag [[stay]].`;
+    return `${greet}, then ask the first question of this round. Use the tag [[stay]].
 
 Current round: ${describe(round)}`;
   }
 
   if (directive.kind === "must_end") {
-    // The engine says its own fixed goodbye (closingLine) and does not call the model for it; this is for any other caller.
     return `The interview must close now. Use the tag [[end]]. Thank the candidate in one short sentence. Say nothing about what happens next, ask no question and do not comment on how they did.`;
   }
 
   if (directive.kind === "must_advance") {
     const next = guide.rounds[directive.toIndex]!;
     if (step.kind === "bridge") {
-      return `${directive.reason === "total_time" ? "The interview has used its total time" : "This part of the interview is finished"}. Use the tag [[advance]]: acknowledge the last answer in a few words and bridge in one short sentence to the next part, "${next.title}". Do not ask any question: the first question of the next part is added after your words.`;
+      return `${directive.reason === "total_time" ? ADVANCE_WHY.total_time : "This part of the interview is finished"}. Use the tag [[advance]]: acknowledge the last answer in a few words and bridge in one short sentence to the next part, "${next.title}". Do not ask any question: the first question of the next part is added after your words.`;
     }
-    const why =
-      directive.reason === "total_time"
-        ? "The interview has used its total time"
-        : directive.reason === "round_time"
-          ? "This round has used its time budget"
-          : directive.reason === "plan_complete"
-            ? "This round's planned questions are done"
-            : "This round has had enough questions";
-    return `${why}. Use the tag [[advance]]: acknowledge the last answer in a few words, bridge in one short sentence, and ask the first question of the next round. Do not ask another question from the current round.
+    return `${ADVANCE_WHY[directive.reason]}. Use the tag [[advance]]: acknowledge the last answer in a few words, bridge in one short sentence, and ask the first question of the next round. Do not ask another question from the current round.
 
 Next round: ${describe(next)}`;
   }
@@ -268,23 +169,19 @@ Questions asked so far in this round: ${state.askedInRound}.
 ${advance}`;
 }
 
-/** The first words of the last few interviewer lines, so the next line can begin differently. */
-export function recentOpeners(turns: Pick<Turn, "role" | "text">[], count = 4): string[] {
+/** Up to four distinct openers (the first three words) of the latest interviewer lines, newest first. */
+export function recentOpeners(turns: Pick<Turn, "role" | "text">[]): string[] {
   const out: string[] = [];
-  for (const t of [...turns].reverse()) {
+  for (let i = turns.length - 1; i >= 0 && out.length < 4; i--) {
+    const t = turns[i]!;
     if (t.role !== "interviewer") continue;
     const opener = (t.text.trim().split(/[.,;:!?]/)[0] ?? "").trim().split(/\s+/).slice(0, 3).join(" ");
     if (opener && !out.includes(opener)) out.push(opener);
-    if (out.length >= count) break;
   }
   return out;
 }
 
-/** Transcript as chat messages. The API needs the first message to be from the user. */
+/** The transcript as chat messages, opened by a user message saying the candidate joined. */
 export function toMessages(turns: Pick<Turn, "role" | "text">[]): ChatMessage[] {
-  const messages: ChatMessage[] = [{ role: "user", content: "[The candidate has joined the call.]" }];
-  for (const turn of turns) {
-    messages.push({ role: turn.role === "interviewer" ? "assistant" : "user", content: turn.text });
-  }
-  return messages;
+  return [{ role: "user", content: "[The candidate has joined the call.]" }, ...turns.map((turn): ChatMessage => ({ role: turn.role === "interviewer" ? "assistant" : "user", content: turn.text }))];
 }

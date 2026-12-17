@@ -9,12 +9,9 @@ import { formatClock } from "@/lib/format";
 type Line = { seq: number; role: "interviewer" | "candidate"; text: string; tMs: number; round: string; source?: TurnSource };
 
 /**
- * The interview as it happened. A candidate's words are in the serif, tagged with the interview's language
- * (the serif gives way to the sans for ja, zh and ko); the interviewer's are sans. A turn says where it came
- * from only when that is not the usual way for this interview. Search hits are underlined on a desk tint;
- * the yellow wash is only for words the AI quoted as evidence. A quote's link lands on `#turn-N`, which is outlined.
- * Inside a recorded interview's review (RecordingReview), each time plays the recording from that turn, and the turn
- * being played is marked.
+ * Searchable interview transcript grouped by round. Underlines search hits, washes quoted evidence, and
+ * anchors each turn at `#turn-N`. Inside a recording review, each turn's time seeks the recording and the
+ * playing turn is marked.
  */
 export function Transcript({
   lines,
@@ -27,9 +24,9 @@ export function Transcript({
   lines: Line[];
   candidateName: string;
   interviewerLabel?: string;
-  /** BCP 47 code of the interview language, for `lang` on the candidate's words. */
+  /** BCP 47 code of the interview language, set as `lang` on the candidate's words. */
   lang?: string;
-  /** What an answer normally is in this interview: "voice", or "text" for an interview taken by typing before typed answers were retired. */
+  /** The usual source of an answer in this interview; a turn from another source is captioned. */
   defaultSource?: "voice" | "text";
   /** Verified quotes, by the turn they were found in. */
   evidence?: { seq: number; quote: string }[];
@@ -40,7 +37,11 @@ export function Transcript({
   const shown = useMemo(() => (q ? lines.filter((l) => l.text.toLowerCase().includes(q.toLowerCase())) : lines), [lines, q]);
   const quotesBySeq = useMemo(() => {
     const m = new Map<number, string[]>();
-    for (const e of evidence) m.set(e.seq, [...(m.get(e.seq) ?? []), e.quote]);
+    for (const e of evidence) {
+      const quotes = m.get(e.seq);
+      if (quotes) quotes.push(e.quote);
+      else m.set(e.seq, [e.quote]);
+    }
     return m;
   }, [evidence]);
   const barNote = transcriptBarNote(lines.map((l) => ({ role: l.role, source: l.source ?? null })));
@@ -70,6 +71,8 @@ export function Transcript({
         {shown.map((line, i) => {
           const newRound = i === 0 || shown[i - 1]!.round !== line.round;
           const candidate = line.role === "candidate";
+          const speaker = candidate ? candidateName : interviewerLabel;
+          const clock = formatClock(line.tMs);
           const caption = candidate ? provenanceCaption(line.source ?? null, defaultSource) : null;
           const spans = searchSpans(evidenceSpans(line.text, candidate ? quotesBySeq.get(line.seq) ?? [] : []), q);
           const start = playback?.starts.get(line.seq);
@@ -90,17 +93,17 @@ export function Transcript({
                     <button
                       type="button"
                       className="num -mx-1 self-start rounded-control px-1 pt-1 text-left font-mono text-caption text-accent-ink underline underline-offset-4 hover:bg-desk"
-                      aria-label={`Play the recording from ${formatClock(line.tMs)}, ${candidate ? candidateName : interviewerLabel}`}
+                      aria-label={`Play the recording from ${clock}, ${speaker}`}
                       onClick={() => playback.seek(start)}
                     >
-                      {formatClock(line.tMs)}
+                      {clock}
                     </button>
                   ) : (
-                    <span className="num pt-1 font-mono text-caption text-ink-3">{formatClock(line.tMs)}</span>
+                    <span className="num pt-1 font-mono text-caption text-ink-3">{clock}</span>
                   )}
                   <div className="min-w-0">
                     <p className="text-caption">
-                      <span className={candidate ? "font-semibold text-ink" : "font-semibold text-ink-3"}>{candidate ? candidateName : interviewerLabel}</span>
+                      <span className={candidate ? "font-semibold text-ink" : "font-semibold text-ink-3"}>{speaker}</span>
                       {caption && <span className="text-ink-2"> · {caption}</span>}
                     </p>
                     <p

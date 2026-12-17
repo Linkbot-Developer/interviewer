@@ -2,12 +2,13 @@ import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { loadCandidate } from "@/lib/db/load";
 import { applications, candidates, type Candidate } from "@/lib/db/schema";
-import { generateToken, hashToken } from "@/lib/invite";
+import { generateToken, hashToken, voidedTokenSql } from "@/lib/invite";
+import { DAY_MS } from "@/lib/time-units";
 
 // The link predicate as SQL fragments, shared by every path that resolves a link or a session, plus the link writes.
 
 /** Extra life of a token past the end of its stage window. */
-export const TOKEN_GRACE_MS = 24 * 60 * 60 * 1000;
+export const TOKEN_GRACE_MS = DAY_MS;
 
 /** The row's application is active, or the row has none. */
 export const applicationActive: SQL = sql`(${candidates.applicationId} IS NULL OR EXISTS (SELECT 1 FROM applications a WHERE a.id = ${candidates.applicationId} AND a.deleted_at IS NULL AND a.status = 'active'))`;
@@ -28,7 +29,7 @@ export const linkUsableSql = (now: Date): SQL =>
   and(isNull(candidates.deletedAt), isNull(candidates.tokenConsumedAt), sql`${candidates.tokenExpiresAt} > ${now.getTime()}`, stageOpenSql(now), noOtherStarted)!;
 
 /** The patch that kills a stage's link and marks it unsent: a token hash nobody holds and no issue mark. */
-export const voidedLink = () => ({ tokenHash: sql`lower(hex(randomblob(32)))`, linkIssuedAt: null });
+export const voidedLink = () => ({ tokenHash: voidedTokenSql, linkIssuedAt: null });
 
 async function predecessorDecision(db: Db, applicationId: string, stageIndex: number): Promise<Candidate["decision"] | undefined> {
   const [pred] = await db.select({ outcome: candidates.decision }).from(candidates).where(and(eq(candidates.applicationId, applicationId), eq(candidates.stageIndex, stageIndex - 1), isNull(candidates.cancelledAt)));
@@ -58,7 +59,7 @@ export const regenerableSql = (now: Date): SQL =>
   and(isNull(candidates.deletedAt), eq(candidates.status, "invited"), isNull(candidates.tokenConsumedAt), isNull(candidates.cancelledAt), applicationActive, predecessorProceeded, sql`(${candidates.closeAt} IS NULL OR ${candidates.closeAt} > ${now.getTime()})`)!;
 
 /** Token lifetime for a stage: the invite TTL, but never ending before the window closes plus a grace period. */
-export const stageTokenExpiry = (now: Date, ttlDays: number, closeAt: Date | null): Date => new Date(Math.max(now.getTime() + ttlDays * 86_400_000, closeAt ? closeAt.getTime() + TOKEN_GRACE_MS : 0));
+export const stageTokenExpiry = (now: Date, ttlDays: number, closeAt: Date | null): Date => new Date(Math.max(now.getTime() + ttlDays * DAY_MS, closeAt ? closeAt.getTime() + TOKEN_GRACE_MS : 0));
 
 type LinkRefusal =
   | { reason: "deleted" | "cancelled" | "used" | "expired" | "closed" | "busy" }

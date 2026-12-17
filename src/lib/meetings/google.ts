@@ -1,19 +1,15 @@
+// Google Calendar adapter. A Workspace service account with domain-wide delegation acts as the organizer's mailbox.
+
 import { createHash, createSign } from "node:crypto";
 import { z } from "zod";
-import { callProvider, tokenCache } from "./http";
+import { callProvider, readJson, safeCode, tokenCache } from "./http";
 import { CalendarError, type CalendarAdapter, type ScheduleInput, type ScheduledEvent } from "./types";
-
-// Google Calendar through a Workspace service account with domain-wide delegation:
-// every call impersonates the recruiter (the event organizer), so the invite comes
-// from their own mailbox and lives in their primary calendar.
 
 const PROVIDER = "google";
 const ENV_EMAIL = "GOOGLE_SERVICE_ACCOUNT_EMAIL";
 const ENV_KEY = "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY";
 
-// https://developers.google.com/identity/protocols/oauth2/service-account (token endpoint and aud)
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-// https://developers.google.com/workspace/calendar/api/v3/reference/events/insert (scopes accepted: calendar, calendar.events, ...)
 const SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
@@ -21,8 +17,8 @@ const has = (name: string) => Boolean(process.env[name]?.trim());
 
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
-/** One token cache per impersonated mailbox and scope: a delegated token is only valid for its `sub` and `scope`. */
 const caches = new Map<string, ReturnType<typeof tokenCache>>();
+/** The token cache for one impersonated mailbox and scope. */
 const cacheFor = (subject: string, scope: string) => {
   const key = `${scope} ${subject}`;
   let cache = caches.get(key);
@@ -30,17 +26,16 @@ const cacheFor = (subject: string, scope: string) => {
   return cache;
 };
 
+/** The service account email and PEM key, with literal "\n" sequences in the key turned into newlines. */
 function credentials(): { email: string; privateKey: string } {
   if (!has(ENV_EMAIL) || !has(ENV_KEY)) throw new CalendarError("Google Calendar is not configured.", PROVIDER);
   return {
     email: process.env[ENV_EMAIL]!.trim(),
-    // Env files and dashboards often store the PEM on one line with literal "\n" sequences.
     privateKey: process.env[ENV_KEY]!.trim().replace(/\\n/g, "\n"),
   };
 }
 
-// https://developers.google.com/identity/protocols/oauth2/service-account#authorizingrequests
-// JWT claims: iss, sub (user to impersonate), scope, aud, exp (at most 1 hour after iat), iat. Signed RS256.
+/** An RS256 JWT that asks for a token for `scope` on behalf of `subject`, valid for one hour. */
 function signedAssertion(subject: string, scope: string): string {
   const { email, privateKey } = credentials();
   const iat = Math.floor(Date.now() / 1000);
@@ -63,14 +58,13 @@ const errorBody = z.object({
   ]),
 });
 
-/** Google's short error code (e.g. `invalid_grant`, `duplicate`, `rateLimitExceeded`). Nothing else from the body is kept. */
+/** Google's short error code, such as `invalid_grant` or `rateLimitExceeded`. Nothing else from the body is kept. */
 async function providerCode(res: Response): Promise<string | undefined> {
   try {
     const parsed = errorBody.safeParse(await res.json());
     if (!parsed.success) return undefined;
     const { error } = parsed.data;
-    const code = typeof error === "string" ? error : (error.errors?.[0]?.reason ?? error.status);
-    return code && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : undefined;
+    return safeCode(typeof error === "string" ? error : (error.errors?.[0]?.reason ?? error.status));
   } catch {
     return undefined;
   }
@@ -93,22 +87,21 @@ async function accessToken(subject: string, scope: string): Promise<string> {
   if (!subject.trim()) throw new CalendarError("No organizer mailbox is set for this calendar event.", PROVIDER);
   return cacheFor(subject, scope).get(async () => {
     const assertion = signedAssertion(subject, scope);
-    // Token request: POST application/x-www-form-urlencoded with grant_type and assertion.
     const res = await callProvider(PROVIDER, TOKEN_URL, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
     });
     if (!res.ok) throw await failure(res, "sign in");
-    const parsed = tokenResponse.safeParse(await res.json().catch(() => null));
+    const parsed = tokenResponse.safeParse(await readJson(res));
     if (!parsed.success) throw new CalendarError("Google returned an unexpected sign-in answer.", PROVIDER, res.status);
     return { token: parsed.data.access_token, expiresInSec: parsed.data.expires_in ?? 3600 };
   });
 }
 
 /**
- * Calls a Google API as `subject` with a delegated token for `scope`; a 401 (token revoked or expired early)
- * gets one retry with a fresh token. Token or network failures throw CalendarError; API answers are returned as is.
+ * Calls a Google API as `subject` with a delegated token for `scope`, retrying once with a fresh token on a 401.
+ * Token or network failures throw CalendarError; API answers are returned as is.
  */
 export async function googleCall(subject: string, scope: string, method: string, url: string, body?: unknown): Promise<Response> {
   const send = async () =>
@@ -126,16 +119,16 @@ export async function googleCall(subject: string, scope: string, method: string,
   return send();
 }
 
-/** Google event ids allow only a-v and 0-9 (base32hex), 5-1024 chars; a lowercase hex sha256 fits. */
+/** A stable Google event id for an invite: lowercase hex fits Google's base32hex id alphabet. */
 const eventIdFor = (idempotencyKey: string) => createHash("sha256").update(idempotencyKey).digest("hex");
 
 const eventPath = (eventId: string) => `${EVENTS_URL}/${encodeURIComponent(eventId)}?sendUpdates=all`;
 
+/** Event fields shared by insert and patch. The join link goes in the location field. */
 function whenFields(input: ScheduleInput) {
   return {
     summary: input.title,
     description: input.description,
-    // The "meeting" is our own page, so the link goes in the location field; no Meet conferenceData is requested.
     location: input.joinUrl,
     start: { dateTime: input.start.toISOString(), timeZone: input.timeZone },
     end: { dateTime: input.end.toISOString(), timeZone: input.timeZone },
@@ -150,7 +143,6 @@ export const googleCalendar: CalendarAdapter = {
     return [ENV_EMAIL, ENV_KEY].filter((name) => !has(name));
   },
 
-  // https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
   async schedule(input) {
     const id = eventIdFor(input.idempotencyKey);
     const res = await googleCall(input.organizerEmail, SCOPE, "POST", `${EVENTS_URL}?sendUpdates=all`, {
@@ -160,19 +152,15 @@ export const googleCalendar: CalendarAdapter = {
       guestsCanInviteOthers: false,
       guestsCanSeeOtherGuests: false,
     });
-    // 409 "duplicate" (https://developers.google.com/workspace/calendar/api/guides/errors): this id already exists, so a retry.
     if (!res.ok && res.status !== 409) throw await failure(res, "create the invite");
     return { provider: "google", eventId: id, calendarId: input.organizerEmail };
   },
 
-  // https://developers.google.com/workspace/calendar/api/v3/reference/events/patch
   async update(event: ScheduledEvent, input) {
     const res = await googleCall(event.calendarId, SCOPE, "PATCH", eventPath(event.eventId), whenFields(input));
     if (!res.ok) throw await failure(res, "update the invite");
   },
 
-  // https://developers.google.com/workspace/calendar/api/v3/reference/events/delete
-  // 410 Gone is also what Google answers for an event that was already deleted (errors guide).
   async cancel(event: ScheduledEvent) {
     const res = await googleCall(event.calendarId, SCOPE, "DELETE", eventPath(event.eventId));
     if (!res.ok && res.status !== 404 && res.status !== 410) throw await failure(res, "cancel the invite");

@@ -1,16 +1,13 @@
 import { z } from "zod";
-import type { Guide } from "@/lib/guide/schema";
-import { allCompetencies } from "@/lib/guide/schema";
+import { allCompetencies, type Guide } from "@/lib/guide/schema";
 
 export const REPORT_HEADER = "Decision support for a human reviewer, not a hiring decision.";
 
-export const competencyScoreSchema = z
+const competencyScoreSchema = z
   .object({
     competencyId: z.string().min(1),
-    /** 1-5 against the rubric, or null when the transcript holds too little evidence. */
     score: z.number().int().min(1).max(5).nullable(),
     rationale: z.string().trim().min(5).max(900),
-    /** Verbatim quotes from the candidate's own words. */
     evidence: z.array(z.object({ quote: z.string().trim().min(3).max(600) })).max(2),
   })
   .refine((c) => c.score === null || c.evidence.length >= 1, {
@@ -26,7 +23,6 @@ export const reportSchema = z.object({
 });
 export type Report = z.infer<typeof reportSchema>;
 
-/** Plain shape requested from the model; limits are enforced by reportSchema afterwards. */
 export const reportDraftSchema = z.object({
   summary: z.string(),
   competencies: z.array(
@@ -40,11 +36,11 @@ export const reportDraftSchema = z.object({
   strengths: z.array(z.string()),
   gaps: z.array(z.string()),
 });
+export type ReportDraft = z.infer<typeof reportDraftSchema>;
 
-export const BANDS = ["strong", "solid", "mixed", "limited", "insufficient"] as const;
+const BANDS = ["strong", "solid", "mixed", "limited", "insufficient"] as const;
 export type Band = (typeof BANDS)[number];
 
-/** The band as the AI's fit for the role: a reading of the rubric scores, never a decision. */
 export const BAND_LABELS: Record<Band, { label: string; hint: string }> = {
   strong: { label: "Strong fit", hint: "Answers met the top of the rubric on most weighted competencies." },
   solid: { label: "Good fit", hint: "Answers met the rubric on most weighted competencies." },
@@ -58,7 +54,6 @@ export type DeliveryMetrics = {
   words: number;
   avgWordsPerAnswer: number;
   fillerPer100Words: number;
-  /** Only available for spoken answers with a measured duration. */
   wordsPerMinute: number | null;
 };
 
@@ -70,16 +65,12 @@ export type StoredReport = {
   gaps: string[];
   band: Band;
   weightedScore: number | null;
-  /** Share of total competency weight that received a score, 0-1. */
   coverage: number;
   delivery: DeliveryMetrics;
   heuristic: boolean;
 };
 
-/**
- * The recommendation band is arithmetic over the per-competency scores and the
- * guide's weights. Delivery metrics and integrity signals are not inputs.
- */
+/** Weights the competency scores by the guide: the share of weight scored, the weighted mean, and the band it falls in. */
 export function computeBand(scores: { competencyId: string; score: number | null }[], guide: Guide) {
   const weights = new Map(allCompetencies(guide).map((c) => [c.id, c.weight]));
   let total = 0;

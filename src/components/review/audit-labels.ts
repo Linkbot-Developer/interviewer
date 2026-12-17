@@ -1,10 +1,6 @@
+/** Words for stored audit entries: action labels, filter groups, details and actors. */
 import type { AuditAction } from "@/lib/audit";
 
-/**
- * One sentence per stored audit action (W-31). The key is the stored code and never changes; the
- * Record type fails the build when a new AuditAction has no label. Used by the audit page and the
- * Activity panel on the candidate page.
- */
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   login: "Signed in",
   login_failed: "Sign-in failed",
@@ -66,7 +62,6 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   recording_downloaded: "Recording downloaded",
 };
 
-/** Filter groups on the audit page. Every action belongs to exactly one, so a new action fails the build until it is placed. */
 export const AUDIT_GROUPS = {
   review: "Reviews and decisions",
   candidates: "Candidates and interviews",
@@ -75,7 +70,7 @@ export const AUDIT_GROUPS = {
   data: "Exports and deletion",
   settings: "Settings",
 } as const;
-export type AuditGroup = keyof typeof AUDIT_GROUPS;
+type AuditGroup = keyof typeof AUDIT_GROUPS;
 
 const GROUP_OF: Record<AuditAction, AuditGroup> = {
   login: "people", login_failed: "people", logout: "people", calendar_account_connected: "people", calendar_account_disconnected: "people",
@@ -93,18 +88,12 @@ const GROUP_OF: Record<AuditAction, AuditGroup> = {
   settings_updated: "settings", review_mode_changed: "settings",
 };
 
-/** The stored action codes in one filter group. */
 export const actionsInGroup = (group: AuditGroup): string[] => [
   ...(Object.keys(GROUP_OF) as AuditAction[]).filter((a) => GROUP_OF[a] === group),
   ...Object.keys(STAGE_AUDIT).filter((a) => STAGE_AUDIT[a]!.group === group),
 ];
 export const isAuditGroup = (v: unknown): v is AuditGroup => typeof v === "string" && Object.hasOwn(AUDIT_GROUPS, v);
 
-/**
- * Stage actions of multi-stage interviews. These codes are not in the AuditAction union yet; the server writes them
- * as plain text, so the page labels them by name here (and falls back to "Other activity" for anything else).
- * When the union gains them, move them into AUDIT_ACTION_LABELS and GROUP_OF.
- */
 const STAGE_AUDIT: Record<string, { label: string; group: AuditGroup }> = {
   stage_advanced: { label: "Stage advanced", group: "review" },
   stage_held: { label: "Stage put on hold", group: "review" },
@@ -120,21 +109,17 @@ const STAGE_AUDIT: Record<string, { label: string; group: AuditGroup }> = {
 
 const FALLBACK = "Other activity";
 
-/** The sentence for a stored action code. An unknown code (older or newer than this build) never shows raw. */
+/** The sentence for a stored action code, or "Other activity" for an unknown code. */
 export function auditLabel(action: string): string {
   if (Object.hasOwn(AUDIT_ACTION_LABELS, action)) return AUDIT_ACTION_LABELS[action as AuditAction];
   return Object.hasOwn(STAGE_AUDIT, action) ? STAGE_AUDIT[action]!.label : FALLBACK;
 }
 
-/** Audit rows of an erased candidate carry a keyed pseudonym that starts with "erased_". */
 export const isErasedId = (id: string | null | undefined): boolean => Boolean(id && id.startsWith("erased_"));
 
 const DECISION_WORDS: Record<string, string> = { none: "No decision", shortlist: "Shortlisted", hold: "On hold", reject: "Rejected", proceed: "Advanced" };
 
-/**
- * The detail line of an entry. Old reviewer_score_set rows hold "competency: score", which a second
- * rater must not read, so score actions show no detail. Decision codes become the words the chips use.
- */
+/** The detail line of an entry: none for score actions, and decision codes as words. */
 export function auditDetail(action: string, detail: string | null): string | null {
   if (!detail) return null;
   if (action === "reviewer_score_set" || action === "second_rating_saved") return null;
@@ -145,7 +130,7 @@ export function auditDetail(action: string, detail: string | null): string | nul
   return detail;
 }
 
-/** Who did it, in words. Actors are a recruiter's email or one of a few fixed codes; none shows raw. */
+/** Who did it, in words: a fixed actor code as a phrase, or a recruiter's email as is. */
 export function auditActor(actor: string): { text: string; source?: string } {
   if (actor === "candidate") return { text: "Candidate", source: "from the candidate's link" };
   if (actor === "system") return { text: "System" };
@@ -154,12 +139,12 @@ export function auditActor(actor: string): { text: string; source?: string } {
   return { text: actor };
 }
 
-/** The competency id inside a score entry's detail: new rows hold the id, old rows "id: score". Never the score. */
+/** The competency id in a score entry's detail, which holds "id" or "id: score". */
 export const competencyOf = (detail: string | null): string | null => (detail ? detail.split(":")[0]!.trim() || null : null);
 
-export type ActivityGroup<T> = { entry: T; count: number };
+type ActivityGroup<T> = { entry: T; count: number };
 
-/** Folds consecutive identical entries (same person, action and detail) into one with a count, newest first. */
+/** Folds consecutive identical entries (same person, action and detail) into one with a count. */
 export function groupActivity<T extends { actor: string; action: string; detail: string | null }>(entries: T[]): ActivityGroup<T>[] {
   const out: ActivityGroup<T>[] = [];
   for (const entry of entries) {

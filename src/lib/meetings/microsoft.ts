@@ -1,12 +1,8 @@
-// Outlook / Microsoft 365 calendar delivery through Microsoft Graph (app-only).
-// The event is a plain calendar event whose body carries the candidate's private
-// /i/<token> link; it is not a Teams meeting (isOnlineMeeting: false).
-// The app needs the Application permission Calendars.ReadWrite with admin consent.
-// Limit it to the recruiter mailboxes with an Exchange Online application access
-// policy / RBAC for Applications (see the Teams research report, S7).
+// Outlook / Microsoft 365 calendar delivery through Microsoft Graph (app-only): a plain calendar event whose body carries the candidate's private /i/<token> link.
 
 import { createHash } from "node:crypto";
-import { callProvider, tokenCache } from "./http";
+import { envValue } from "@/lib/env";
+import { callProvider, readJson, safeCode, tokenCache } from "./http";
 import { CalendarError, type CalendarAdapter, type ScheduleInput, type ScheduledEvent } from "./types";
 
 const PROVIDER = "microsoft" as const;
@@ -18,29 +14,15 @@ const LOCATION = "Online interview (link in the invitation)";
 const tokens = tokenCache();
 let tokenFor = "";
 
-function env(name: string): string {
-  return (process.env[name] ?? "").trim();
-}
-
 function base(name: string, fallback: string): string {
-  return (env(name) || fallback).replace(/\/+$/, "");
+  return (envValue(name) || fallback).replace(/\/+$/, "");
 }
 
 function missing(): string[] {
-  return REQUIRED.filter((name) => !env(name));
-}
-
-/** Provider codes are short identifiers; anything else could carry personal data. */
-function safeCode(value: unknown): string | undefined {
-  return typeof value === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(value) ? value : undefined;
-}
-
-async function readJson(res: Response): Promise<unknown> {
-  return res.json().catch(() => null);
+  return REQUIRED.filter((name) => !envValue(name));
 }
 
 function failure(message: string, status: number, body: unknown): CalendarError {
-  // OAuth errors are `{ error: "invalid_client" }`; Graph errors are `{ error: { code } }`.
   const err = (body as { error?: unknown } | null)?.error;
   const code = safeCode(typeof err === "object" && err !== null ? (err as { code?: unknown }).code : err);
   return new CalendarError(message, PROVIDER, status, code);
@@ -56,17 +38,15 @@ function graphMessage(status: number): string {
   return "Microsoft 365 could not complete the request.";
 }
 
-// https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow
-// POST {login}/{tenant}/oauth2/v2.0/token, form-encoded, scope "{resource}/.default".
 async function fetchToken(): Promise<{ token: string; expiresInSec: number }> {
   const login = base("MS_LOGIN_BASE", DEFAULT_LOGIN_BASE);
   const graph = base("MS_GRAPH_BASE", DEFAULT_GRAPH_BASE);
-  const res = await callProvider(PROVIDER, `${login}/${encodeURIComponent(env("MS_TENANT_ID"))}/oauth2/v2.0/token`, {
+  const res = await callProvider(PROVIDER, `${login}/${encodeURIComponent(envValue("MS_TENANT_ID"))}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      client_id: env("MS_CLIENT_ID"),
-      client_secret: env("MS_CLIENT_SECRET"),
+      client_id: envValue("MS_CLIENT_ID"),
+      client_secret: envValue("MS_CLIENT_SECRET"),
       scope: `${graph}/.default`,
       grant_type: "client_credentials",
     }),
@@ -85,8 +65,7 @@ async function accessToken(): Promise<string> {
   if (absent.length) {
     throw new CalendarError(`Microsoft 365 is not configured: set ${absent.join(", ")}.`, PROVIDER);
   }
-  // A different app registration must not reuse another one's token.
-  const key = [base("MS_LOGIN_BASE", DEFAULT_LOGIN_BASE), base("MS_GRAPH_BASE", DEFAULT_GRAPH_BASE), env("MS_TENANT_ID"), env("MS_CLIENT_ID")].join("|");
+  const key = [base("MS_LOGIN_BASE", DEFAULT_LOGIN_BASE), base("MS_GRAPH_BASE", DEFAULT_GRAPH_BASE), envValue("MS_TENANT_ID"), envValue("MS_CLIENT_ID")].join("|");
   if (key !== tokenFor) {
     tokens.clear();
     tokenFor = key;
@@ -94,14 +73,14 @@ async function accessToken(): Promise<string> {
   return tokens.get(fetchToken);
 }
 
-/** Absolute Graph v1.0 URL for a path (with query) on the configured cloud. Shared with the transcript source. */
+/** Absolute Graph v1.0 URL for a path (with query) on the configured cloud. */
 export function graphUrl(path: string): string {
   return `${base("MS_GRAPH_BASE", DEFAULT_GRAPH_BASE)}/v1.0${path}`;
 }
 
 /**
- * Graph call with the bearer token; a 401 (revoked or expired token) gets one retry with a fresh token.
- * Without a payload (GET) no body or content type is sent. Shared with the transcript source.
+ * Graph call with the bearer token; a 401 gets one retry with a fresh token.
+ * Without a payload no body or content type is sent.
  */
 export async function graph(path: string, method: string, payload?: unknown, headers: Record<string, string> = {}): Promise<Response> {
   const url = graphUrl(path);
@@ -121,7 +100,6 @@ export async function graph(path: string, method: string, payload?: unknown, hea
   return send();
 }
 
-/** Graph wants UTC wall-clock time without an offset; sending zone "UTC" avoids IANA/Windows zone mapping. */
 function utc(d: Date): { dateTime: string; timeZone: "UTC" } {
   return { dateTime: d.toISOString().slice(0, 19), timeZone: "UTC" };
 }
@@ -135,7 +113,7 @@ function timing(input: ScheduleInput) {
   return { start: utc(input.start), end: utc(input.end) };
 }
 
-/** A GUID-shaped value (RFC 4122 v5 layout) derived from the idempotency key, so the key itself is not sent. */
+/** A GUID-shaped value (RFC 4122 v5 layout) derived from the idempotency key. */
 function transactionId(idempotencyKey: string): string {
   const h = createHash("sha256").update(`interviewer:microsoft:${idempotencyKey}`).digest("hex");
   const variant = ((parseInt(h.charAt(16), 16) & 0x3) | 0x8).toString(16);
@@ -150,11 +128,6 @@ export const microsoftCalendar: CalendarAdapter = {
   label: "Outlook / Microsoft 365 Calendar",
   missing,
 
-  // https://learn.microsoft.com/en-us/graph/api/user-post-events?view=graph-rest-1.0
-  // POST /users/{id | userPrincipalName}/events -> 201 with the event. The server emails
-  // invitations to attendees (not configurable). transactionId is the documented optional
-  // value that "reduces unnecessary retries on the server"; the page does not say what a
-  // repeated id returns, so it lowers duplicate risk but is not a guarantee.
   async schedule(input) {
     const res = await graph(mailbox(input.organizerEmail) + "/events", "POST", {
       subject: input.title,
@@ -175,11 +148,6 @@ export const microsoftCalendar: CalendarAdapter = {
     return { provider: PROVIDER, eventId: id, calendarId: input.organizerEmail };
   },
 
-  // https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0
-  // PATCH /users/{id | userPrincipalName}/events/{id} -> 200. The page documents attendee
-  // notification only for `attendees` changes; for time, subject and body it says nothing,
-  // so whether attendees are re-notified must be checked on a live tenant. The "keep the
-  // meeting blob when changing body" warning does not apply: this event is not an online meeting.
   async update(event, input) {
     const res = await graph(eventPath(event), "PATCH", {
       subject: input.title,
@@ -189,10 +157,6 @@ export const microsoftCalendar: CalendarAdapter = {
     if (!res.ok) throw failure(graphMessage(res.status), res.status, await readJson(res));
   },
 
-  // https://learn.microsoft.com/en-us/graph/api/event-cancel?view=graph-rest-1.0
-  // POST /users/{id | userPrincipalName}/events/{id}/cancel with an optional `comment` ->
-  // 202. Organizer only; sends the cancellation to attendees and moves the event to
-  // Deleted Items. 404 means it is already gone, which is the state we want.
   async cancel(event) {
     const res = await graph(`${eventPath(event)}/cancel`, "POST", { comment: "Interview cancelled." });
     if (res.status === 404) return;

@@ -3,12 +3,12 @@ import type { Db } from "@/lib/db";
 import { loadCandidate } from "@/lib/db/load";
 import { applications, candidates, ratings, type Candidate } from "@/lib/db/schema";
 import type { Viewer } from "@/lib/review/visibility";
+import { DAY_MS } from "@/lib/time-units";
 import { stageTitle } from "./guide";
 import { effectiveState } from "./state";
 import { STALLED_DAYS, type ApplicationView, type NextAction, type PipelineRow, type PipelineStage, type StageContext, type StageDef, type StageState, type WaitingOn } from "./types";
 
 export { STALLED_DAYS };
-const DAY = 86_400_000;
 
 type App = typeof applications.$inferSelect;
 type Stage = PipelineStage & { isFinal: boolean };
@@ -31,7 +31,7 @@ function linkStateOf(row: Candidate, state: StageState, ended: boolean, now: Dat
 }
 
 const stalledDaysOf = (row: Candidate, now: Date): number =>
-  row.status === "completed" && !row.decision && !row.cancelledAt && row.completedAt ? Math.floor((now.getTime() - row.completedAt.getTime()) / DAY) : 0;
+  row.status === "completed" && !row.decision && !row.cancelledAt && row.completedAt ? Math.floor((now.getTime() - row.completedAt.getTime()) / DAY_MS) : 0;
 
 /** The stage list of one application, stopping after the first stage the viewer is blind to. States, dates and decisions only. */
 function stagesOf(app: App, rows: Candidate[], viewer: Viewer, rated: Set<string>, now: Date): { stages: Stage[]; blind: boolean } {

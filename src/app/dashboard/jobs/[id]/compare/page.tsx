@@ -28,24 +28,23 @@ export default async function ComparePage({ params }: { params: Promise<{ id: st
   const { columns, rows } = await comparison(db, job, viewer);
   await audit(db, { actor: who.email, action: "comparison_viewed", jobId: id });
 
-  // Quotes are shown in every mode. In Rate first the loader withholds the scorecard, so quote counts come from the review view, the one other way a page gets them.
-  const views = await Promise.all(rows.map((r) => (r.hasReport ? getReviewView(db, r.candidate.id, viewer) : Promise.resolve(null))));
+  const views = await Promise.all(rows.map((r) => (r.hasReport ? getReviewView(db, r.candidate.id, viewer) : null)));
   const assisted = rows.some((r) => r.aiVisible);
-  // A blind second rater must not learn the decision from this table.
   const blindIds = await blindDecisionIds(db, rows.map((r) => r.candidate), viewer);
 
   const data: CompareRowData[] = rows.map((r, i) => {
-    const view = views[i];
+    const quotesById = new Map(views[i]?.competencies.map((c) => [c.id, c.quotes]));
+    const decisionHidden = blindIds.has(r.candidate.id);
     return {
       id: r.candidate.id,
       name: r.candidate.name,
       completedAt: r.candidate.completedAt,
-      decision: blindIds.has(r.candidate.id) ? null : r.candidate.decision,
-      decisionHidden: blindIds.has(r.candidate.id),
+      decision: decisionHidden ? null : r.candidate.decision,
+      decisionHidden,
       scorecardFailed: r.candidate.reportStatus === "failed",
       demo: r.heuristic,
       cells: r.cells.map((cell) => {
-        const quotes = view?.competencies.find((c) => c.id === cell.competencyId)?.quotes;
+        const quotes = quotesById.get(cell.competencyId);
         return {
           competencyId: cell.competencyId,
           yourScore: cell.reviewer,
@@ -59,7 +58,6 @@ export default async function ComparePage({ params }: { params: Promise<{ id: st
 
   return (
     <PageShell width="wide">
-      {/* Reading page: no filled button. Export is a plain secondary action. */}
       <PageHeader
         title="Compare candidates"
         back={{ href: `/dashboard/jobs/${id}`, label: job.title }}

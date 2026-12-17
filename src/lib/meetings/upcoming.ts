@@ -1,5 +1,4 @@
-import { and, asc, gte, isNull, lte } from "drizzle-orm";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db";
 import { calendarEvents, candidates, jobs } from "@/lib/db/schema";
 import { logError } from "@/lib/log";
@@ -22,9 +21,32 @@ export type UpcomingRow = {
   jobTitle: string;
 };
 
-/** Scheduled interviews that have not ended (an hour of grace), soonest first. Erased and cancelled sessions are left out. */
-export async function upcomingInterviews(db: Db, o: { now?: Date; days?: number; limit?: number } = {}): Promise<UpcomingRow[]> {
+type Window = { now?: Date; days?: number };
+
+const upcomingWhere = (o: Window) => {
   const now = (o.now ?? new Date()).getTime();
+  return and(
+    isNull(calendarEvents.cancelledAt),
+    isNull(candidates.deletedAt),
+    isNull(candidates.cancelledAt),
+    gte(calendarEvents.endsAt, new Date(now - 3600_000)),
+    lte(calendarEvents.startsAt, new Date(now + (o.days ?? 60) * 24 * 3600_000)),
+  );
+};
+
+/** How many interviews upcomingInterviews would list, counted up to `cap`. */
+export async function countUpcoming(db: Db, o: Window & { cap: number }): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`min(count(*), ${o.cap})` })
+    .from(calendarEvents)
+    .innerJoin(candidates, eq(candidates.id, calendarEvents.candidateId))
+    .innerJoin(jobs, eq(jobs.id, candidates.jobId))
+    .where(upcomingWhere(o));
+  return Number(row?.n ?? 0);
+}
+
+/** Scheduled interviews that have not ended (an hour of grace), soonest first. Erased and cancelled sessions are left out. */
+export async function upcomingInterviews(db: Db, o: Window & { limit?: number } = {}): Promise<UpcomingRow[]> {
   return db
     .select({
       id: calendarEvents.id,
@@ -44,29 +66,20 @@ export async function upcomingInterviews(db: Db, o: { now?: Date; days?: number;
     .from(calendarEvents)
     .innerJoin(candidates, eq(candidates.id, calendarEvents.candidateId))
     .innerJoin(jobs, eq(jobs.id, candidates.jobId))
-    .where(
-      and(
-        isNull(calendarEvents.cancelledAt),
-        isNull(candidates.deletedAt),
-        isNull(candidates.cancelledAt),
-        gte(calendarEvents.endsAt, new Date(now - 3600_000)),
-        lte(calendarEvents.startsAt, new Date(now + (o.days ?? 60) * 24 * 3600_000)),
-      ),
-    )
+    .where(upcomingWhere(o))
     .orderBy(asc(calendarEvents.startsAt))
     .limit(o.limit ?? 50);
 }
 
-/** What the calendar says now, set against what we stored. */
 export type Live =
   | { state: "ok"; recruiter: Rsvp | null; candidate: Rsvp | null }
   | { state: "moved"; start: Date; end: Date; recruiter: Rsvp | null; candidate: Rsvp | null }
   | { state: "gone" }
   | { state: "unknown" };
 
-/** A move of a minute or more counts; seconds of rounding do not. */
 const MOVED_MS = 60_000;
 
+/** What the calendar says now, set against what we stored: a start a minute or more away counts as moved. */
 export function compare(row: Pick<UpcomingRow, "startsAt" | "endsAt">, status: EventStatus): Live {
   if (status.gone) return { state: "gone" };
   const { recruiter, candidate } = status;
@@ -76,23 +89,19 @@ export function compare(row: Pick<UpcomingRow, "startsAt" | "endsAt">, status: E
   return { state: "ok", recruiter, candidate };
 }
 
-/**
- * Asks each calendar how its event looks now, in parallel and capped. One failing call leaves that row "unknown";
- * it never breaks the page and never throws.
- */
+async function liveOf(row: UpcomingRow): Promise<Live> {
+  const adapter = CALENDARS[row.provider];
+  if (!adapter.inspect) return { state: "unknown" };
+  try {
+    return compare(row, await adapter.inspect({ provider: row.provider, eventId: row.eventId, calendarId: row.calendarId }));
+  } catch (e) {
+    logError("calendar.inspect", e);
+    return { state: "unknown" };
+  }
+}
+
+/** Asks the calendars of the first `cap` rows how each event looks now, in parallel. A failing call leaves that row "unknown"; never throws. */
 export async function inspectUpcoming(rows: UpcomingRow[], cap = 20): Promise<Map<string, Live>> {
-  const out = new Map<string, Live>();
-  await Promise.all(
-    rows.map(async (row, i) => {
-      const adapter = CALENDARS[row.provider];
-      if (i >= cap || !adapter.inspect) return void out.set(row.id, { state: "unknown" });
-      try {
-        out.set(row.id, compare(row, await adapter.inspect({ provider: row.provider, eventId: row.eventId, calendarId: row.calendarId })));
-      } catch (e) {
-        logError("calendar.inspect", e);
-        out.set(row.id, { state: "unknown" });
-      }
-    }),
-  );
-  return out;
+  const lives = await Promise.all(rows.map((row, i): Live | Promise<Live> => (i < cap ? liveOf(row) : { state: "unknown" })));
+  return new Map(rows.map((row, i) => [row.id, lives[i]!]));
 }

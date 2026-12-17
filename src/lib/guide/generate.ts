@@ -5,7 +5,7 @@ import { templateGuide } from "./mock";
 import { normalizeGuide } from "./normalize";
 import { guideDraftSchema, type Guide } from "./schema";
 
-export type JobInput = { title: string; description: string; seniority: string; lengthMinutes: number; language: string };
+type JobInput = { title: string; description: string; seniority: string; lengthMinutes: number; language: string };
 
 const SYSTEM = `You design structured job interviews for a recruitment agency. Your guide is used by an AI interviewer and later by a human recruiter who scores candidates against it.
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveGuide } from "@/app/dashboard/actions";
+import { saveGuide } from "@/app/dashboard/guide-actions";
 import { saveJobStages } from "@/app/dashboard/stages/actions";
 import { RoundStagePick, StageEditor } from "@/components/jobs/stages/stage-editor";
 import { stagePresets } from "@/components/jobs/stages/stage-plan";
@@ -18,11 +18,10 @@ import { Disclosure } from "@/components/ui/sheet";
 import { ActionBar } from "@/components/ui/action-bar";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { Guide, Round } from "@/lib/guide/schema";
+import { nowClock } from "@/lib/format";
 
 const MIN_ROUNDS = 3;
 const MAX_ROUNDS = 8;
-
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Edits a draft guide. Rounds are collapsed rows with a one-line summary. Nothing is saved until the
@@ -164,7 +163,7 @@ export function GuideEditor({
         setIssues(result.issues);
         if (result.ok) setSavedJson(snap(sent, stages));
         if (result.ok && publish) return router.replace(`/dashboard/jobs/${jobId}?published=1`);
-        setSave(result.ok ? { state: "saved", at: clock() } : { state: "error", text: "Not saved. Fix the problems listed above." });
+        setSave(result.ok ? { state: "saved", at: nowClock() } : { state: "error", text: "Not saved. Fix the problems listed above." });
       } catch {
         setSave({ state: "error", text: "Could not save. Check your connection and try again." });
       }

@@ -7,12 +7,9 @@ import { PageShell } from "@/components/ui/page-shell";
 import { Sheet } from "@/components/ui/sheet";
 import { ERROR_CANDIDATE } from "@/components/candidate/wording";
 
-// The error boundary has no agency or token to show, so this page uses the same sheet and the same one next step:
-// try again, and the reference to give the recruiter. The sentence is approved-wording section H.
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
   const digest = (error as { digest?: string })?.digest;
   useEffect(() => {
-    // The server has already logged the cause; the browser only gets a reference.
     console.error("Page failed to render", digest ?? "");
     document.title = "Something went wrong";
   }, [digest]);

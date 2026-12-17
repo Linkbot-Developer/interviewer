@@ -6,9 +6,9 @@ import { formatDay } from "@/lib/format";
 import type { Band } from "@/lib/report/schema";
 import { decisionKey, quoteLabel, type RecordedDecision } from "./compare-cells";
 
-export type CompareCell = {
+type CompareCell = {
   competencyId: string;
-  /** This reviewer's own score, or null when they have not rated it. */
+  /** Null when this reviewer has not rated it. */
   yourScore: number | null;
   quotes: { verified: number; unverified: number } | null;
   /** The AI's draft score. Present only when the job is Assisted. */
@@ -20,13 +20,13 @@ export type CompareRowData = {
   name: string;
   completedAt: Date | null;
   decision: RecordedDecision | null;
-  /** True for a blind second rater: no decision chip at all, not even "No decision yet". */
+  /** True for a blind second rater. */
   decisionHidden?: boolean;
   scorecardFailed: boolean;
-  /** Demo scoring, without a model. Shown even when AI figures are hidden. */
+  /** Scored without a model. */
   demo: boolean;
   cells: CompareCell[];
-  /** Present only when the job is Assisted: the AI-prepared summary and weighted score. */
+  /** The AI-prepared summary and weighted score. Present only when the job is Assisted. */
   ai?: { band: Band | null; weighted: number | null };
 };
 
@@ -48,11 +48,19 @@ function AiFigure({ value }: { value: number | null | undefined }) {
   return <span className="num block text-caption text-ink-2">{value === null ? "AI draft: not enough evidence" : `AI draft ${value}`}</span>;
 }
 
+function CellFigures({ cell }: { cell: CompareCell }) {
+  return (
+    <>
+      <YourScore score={cell.yourScore} />
+      {cell.quotes && <span className="block text-caption text-ink-2">{quoteLabel(cell.quotes)}</span>}
+      <AiFigure value={cell.aiFigure} />
+    </>
+  );
+}
+
 /**
- * One row per candidate, in the order given (alphabetical, never ranked: no sort, no totals). A cell is the
- * reviewer's own score and the count of quotes found word for word. AI figures and the AI-prepared summary
- * are drawn only when the rows carry them, which is only in an Assisted job. From 760px a table with a
- * sticky first column (at most 40vw, so a long name wraps); under that, one block per candidate.
+ * One row per candidate, in the order given. A cell is the reviewer's own score and the count of quotes found word for word.
+ * From 760px a table with a sticky first column; under that, one block per candidate.
  */
 export function CompareTable({ columns, rows }: { columns: Column[]; rows: CompareRowData[] }) {
   const withAi = rows.some((r) => r.ai);
@@ -104,9 +112,7 @@ export function CompareTable({ columns, rows }: { columns: Column[]; rows: Compa
                   </td>
                   {r.cells.map((cell) => (
                     <td key={cell.competencyId} className="px-3 py-3">
-                      <YourScore score={cell.yourScore} />
-                      {cell.quotes && <span className="block text-caption text-ink-2">{quoteLabel(cell.quotes)}</span>}
-                      <AiFigure value={cell.aiFigure} />
+                      <CellFigures cell={cell} />
                     </td>
                   ))}
                   {withAi && (
@@ -141,9 +147,7 @@ export function CompareTable({ columns, rows }: { columns: Column[]; rows: Compa
                 <div key={cell.competencyId} className="flex flex-wrap items-baseline justify-between gap-x-4">
                   <dt className="min-w-0 text-ink-2">{columns[i]?.name}</dt>
                   <dd className="text-right">
-                    <YourScore score={cell.yourScore} />
-                    {cell.quotes && <span className="block text-caption text-ink-2">{quoteLabel(cell.quotes)}</span>}
-                    <AiFigure value={cell.aiFigure} />
+                    <CellFigures cell={cell} />
                   </dd>
                 </div>
               ))}

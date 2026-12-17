@@ -8,7 +8,7 @@ import { requireRecruiter } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { appUrl, isProduction } from "@/lib/env";
 
-export type FeedResult = { ok: true; url: string } | { ok: false; error: string };
+type FeedResult = { ok: true; url: string } | { ok: false; error: string };
 
 /** Makes the signed-in person's calendar feed link, shown once. Any earlier link of theirs stops working. */
 export async function createFeedAction(): Promise<FeedResult> {

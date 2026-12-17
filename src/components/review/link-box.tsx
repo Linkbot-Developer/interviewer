@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { InviteResult } from "@/app/dashboard/actions";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
+import { useCopy } from "@/components/ui/use-copy";
 
 type Created = Extract<InviteResult, { ok: true }>;
 
@@ -11,15 +12,7 @@ type Created = Extract<InviteResult, { ok: true }>;
 export function LinkBox({ result }: { result: Created }) {
   const linkRef = useRef<HTMLInputElement>(null);
   useEffect(() => linkRef.current?.focus(), [result.link]);
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(result.link);
-      setCopy("copied");
-    } catch {
-      setCopy("failed");
-    }
-  };
+  const clip = useCopy();
   const expires = new Date(result.expiresAt).toLocaleDateString("en-GB", { dateStyle: "medium" });
   return (
     <div className="mt-3 rounded-sheet border border-edge bg-sheet p-3" role="status">
@@ -34,11 +27,11 @@ export function LinkBox({ result }: { result: Created }) {
           value={result.link}
           onFocus={(e) => e.currentTarget.select()}
         />
-        <Button type="button" variant="primary" icon={copy === "copied" ? "check" : "copy"} onClick={copyLink}>
-          {copy === "copied" ? "Copied" : "Copy"}
+        <Button type="button" variant="primary" icon={clip.state === "copied" ? "check" : "copy"} onClick={() => clip.copy(result.link)}>
+          {clip.state === "copied" ? "Copied" : "Copy"}
         </Button>
       </div>
-      {copy === "failed" && <p className="mt-2 text-body text-problem">Could not copy. Select the link and copy it yourself.</p>}
+      {clip.state === "failed" && <p className="mt-2 text-body text-problem">Could not copy. Select the link and copy it yourself.</p>}
       {result.calendar && (
         <div className="mt-2">
           <Note tier={result.calendar.ok ? "plain" : "attention"} role="status">{result.calendar.message}</Note>

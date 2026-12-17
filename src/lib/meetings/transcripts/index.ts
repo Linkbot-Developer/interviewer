@@ -5,4 +5,4 @@ import { microsoftTranscripts } from "./microsoft";
 import { zoomTranscripts } from "./zoom";
 
 export const TRANSCRIPT_SOURCES: Record<MeetingProvider, TranscriptSource> = { lark: larkTranscripts, microsoft: microsoftTranscripts, google: googleTranscripts, zoom: zoomTranscripts };
-export const MEETING_PROVIDERS: MeetingProvider[] = ["lark", "microsoft", "google", "zoom"];
+export const MEETING_PROVIDERS = Object.keys(TRANSCRIPT_SOURCES) as MeetingProvider[];

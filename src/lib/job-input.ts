@@ -12,9 +12,13 @@ export const jobInput = z.object({
 });
 export type JobDetails = z.infer<typeof jobInput>;
 
-/**
- * Which details may change. A draft has never been published, so nobody was invited against it: everything may change.
- * Once published, the running interview reads the description, level, length and language, so only the title (a label)
- * may change. To change the rest, the job is duplicated, the same way a published guide is corrected.
- */
+/** Which details may change: all of them on a draft, only the title once published. */
 export const editableDetails = (job: Pick<Job, "status">): readonly (keyof JobDetails)[] => (job.status === "draft" ? jobInput.keyof().options : ["title"]);
+
+export const jobDetails = (job: Job): JobDetails => ({
+  title: job.title,
+  description: job.description,
+  seniority: job.seniority as JobDetails["seniority"],
+  lengthMinutes: job.lengthMinutes,
+  language: job.language,
+});

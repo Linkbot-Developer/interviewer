@@ -19,17 +19,15 @@ export const ROUND_LABELS: Record<RoundType, string> = {
   wrap_up: "Wrap-up",
 };
 
-/** Rounds that never carry scored competencies. */
 export const UNSCORED_ROUNDS: RoundType[] = ["candidate_questions", "wrap_up"];
 
 const id = z.string().regex(/^[a-z0-9_]{1,40}$/, "lowercase letters, digits and underscores only");
 
-export const competencySchema = z.object({
+const competencySchema = z.object({
   id,
   name: z.string().trim().min(2).max(60),
   description: z.string().trim().min(5).max(300),
   weight: z.number().int().min(1).max(5),
-  /** Anchors for scores 1, 3 and 5 on the 1-5 scale. */
   rubric: z.object({
     low: z.string().trim().min(5).max(300),
     mid: z.string().trim().min(5).max(300),
@@ -37,17 +35,9 @@ export const competencySchema = z.object({
   }),
 });
 
-/**
- * How one question is asked. Every key is optional and nothing is filled in when a guide is parsed, so a guide saved
- * before these keys existed (or by an editor that drops them) reads back unchanged. The defaults live in
- * questionPlan(): a question with no rule is core and must-ask.
- */
-export const questionRuleSchema = z.object({
-  /** Asked word for word and in order. A question that is not core is optional: asked as written only if time allows. */
+const questionRuleSchema = z.object({
   core: z.boolean().optional(),
-  /** Asked even when the round's time is up. Only meaningful on a core question. */
   mustAsk: z.boolean().optional(),
-  /** Time planned for the question and its probes. Defaults to the round's time divided by its questions. */
   budgetSeconds: z.number().int().min(10).max(900).optional(),
 });
 export type QuestionRule = z.infer<typeof questionRuleSchema>;
@@ -55,16 +45,14 @@ export type QuestionRule = z.infer<typeof questionRuleSchema>;
 export const MAX_CORE_QUESTIONS_PER_ROUND = 5;
 export const DEFAULT_MAX_PROBES = 1;
 
-export const roundSchema = z.object({
+const roundSchema = z.object({
   id,
   type: z.enum(ROUND_TYPES),
   title: z.string().trim().min(2).max(80),
   goal: z.string().trim().min(5).max(400),
   minutes: z.number().int().min(1).max(45),
   questions: z.array(z.string().trim().min(5).max(400)).min(3).max(6),
-  /** Rules by exact question text, so they survive reordering and deleting questions. Rules for a text that is gone are ignored. */
   questionRules: z.record(z.string().max(400), questionRuleSchema).optional(),
-  /** Follow-up questions allowed after each core question. Default 1. */
   maxProbesPerQuestion: z.number().int().min(0).max(2).optional(),
   competencies: z.array(competencySchema).max(4),
 });
@@ -114,13 +102,16 @@ export type Competency = z.infer<typeof competencySchema>;
 
 export type PlannedQuestion = { text: string; core: boolean; mustAsk: boolean; budgetSeconds: number };
 
-/** Rounds whose questions are planned: the ones that score competencies. The others stay free-form. */
 export const isPlannedRound = (round: Pick<Round, "type">) => !UNSCORED_ROUNDS.includes(round.type);
 export const maxProbes = (round: Pick<Round, "maxProbesPerQuestion">) => round.maxProbesPerQuestion ?? DEFAULT_MAX_PROBES;
 
+/** Seconds per question when the round's minutes are split evenly, at least 10. */
+export const evenBudgetSeconds = (minutes: number, questionCount: number) =>
+  Math.max(10, Math.floor((minutes * 60) / Math.max(1, questionCount)));
+
 /** The round's questions with defaults applied on read: no rule means core and must-ask. */
 export function questionPlan(round: Pick<Round, "questions" | "minutes" | "questionRules">): PlannedQuestion[] {
-  const fallbackBudget = Math.max(10, Math.floor((round.minutes * 60) / Math.max(1, round.questions.length)));
+  const fallbackBudget = evenBudgetSeconds(round.minutes, round.questions.length);
   return round.questions.map((text) => {
     const rule = round.questionRules?.[text];
     const core = rule?.core ?? true;
@@ -130,7 +121,7 @@ export function questionPlan(round: Pick<Round, "questions" | "minutes" | "quest
 
 export const totalMinutes = (guide: Guide) => guide.rounds.reduce((sum, r) => sum + r.minutes, 0);
 
-const FIELD_NAMES: Record<string, string> = { title: "title", goal: "goal", minutes: "minutes", name: "name", description: "description", weight: "weight", low: "“score 1” description", mid: "“score 3” description", high: "“score 5” description" };
+const FIELD_NAMES: Record<string, string> = { low: "“score 1” description", mid: "“score 3” description", high: "“score 5” description" };
 
 /** ["rounds", 0, "questions", 2] -> "Round 1, question 3". */
 function describePath(path: PropertyKey[]): string {
@@ -141,9 +132,6 @@ function describePath(path: PropertyKey[]): string {
     if (key === "rounds" && typeof next === "number") parts.push(`Round ${next + 1}`), k++;
     else if (key === "questions" && typeof next === "number") parts.push(`question ${next + 1}`), k++;
     else if (key === "competencies" && typeof next === "number") parts.push(`competency ${next + 1}`), k++;
-    else if (key === "questions") parts.push("questions");
-    else if (key === "competencies") parts.push("competencies");
-    else if (key === "rounds") parts.push("rounds");
     else if (key === "rubric") continue;
     else if (typeof key === "string") parts.push(FIELD_NAMES[key] ?? key);
   }
@@ -190,7 +178,6 @@ export function guideIssues(input: unknown, lengthMinutes: number): string[] {
 export const allCompetencies = (guide: Guide) =>
   guide.rounds.flatMap((round) => round.competencies.map((c) => ({ ...c, roundId: round.id, roundTitle: round.title })));
 
-/** What the model is asked for: no ids and no hard limits, both are applied in code afterwards. */
 export const guideDraftSchema = z.object({
   rounds: z.array(
     z.object({

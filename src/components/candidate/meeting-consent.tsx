@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { Note } from "@/components/ui/note";
 import { postJson } from "@/lib/post-json";
 import { AddToCalendar } from "./add-to-calendar";
+import { ReloadNote } from "./reload-note";
 import { RichText } from "./rich";
 import { CandidateShell } from "./shell";
 import { StageBlock } from "./stage-view";
@@ -16,7 +16,7 @@ const SAVE_FAILED = "Your choice could not be saved. Check your connection and t
 
 type ConsentError = { message: string; stale: boolean };
 
-/** Posts the candidate's meeting transcript choice. `stale` marks a 409: the notice changed and the page must reload. */
+/** Posts the candidate's meeting transcript choice. `stale` marks a 409, sent when the notice has changed. */
 export async function sendMeetingChoice(body: { token: string; choice: "agree" | "decline"; noticeVersion: string }): Promise<{ ok: true; state?: string } | { ok: false; error: ConsentError }> {
   try {
     const res = await postJson("/api/meeting/consent", body);
@@ -59,7 +59,7 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
     setState(data.state === "agreed" ? "agreed" : "declined");
   };
 
-  const ctx: W.Ctx = { agency: config.agencyName, days: config.retentionDays, contact: config.privacyContact, provider: meeting.providerLabel };
+  const ctx = W.wordingCtx(config, { provider: meeting.providerLabel });
   const stages = Boolean(config.stage);
   const points = W.meetingPoints(ctx, meeting.needsRecording, config.processors.map((p) => p.name), stages);
   const stageEnded = stages && withdrawn;
@@ -128,16 +128,7 @@ export function MeetingConsent({ config, meeting, onDeleted, erase }: { config: 
         </div>
       )}
 
-      {error && (
-        <div className="mt-4 space-y-3">
-          <Note tier="problem">{error.message}</Note>
-          {error.stale && (
-            <Button type="button" variant="primary" onClick={() => window.location.reload()}>
-              Reload this page
-            </Button>
-          )}
-        </div>
-      )}
+      {error && <ReloadNote message={error.message} stale={error.stale} className="mt-4" />}
 
       {config.stage && erase && (
         <section aria-labelledby="your-data" className="mt-8">

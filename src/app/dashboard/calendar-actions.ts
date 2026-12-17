@@ -9,6 +9,7 @@ import { logError } from "@/lib/log";
 import { suggestSlots, conflictsWith } from "@/lib/meetings/availability";
 import { activeCalendar, CALENDARS, organizerEmail } from "@/lib/meetings/calendar";
 import { clearLarkPerson, getLarkPerson } from "@/lib/meetings/lark-identity";
+import { DAY_MS } from "@/lib/time-units";
 
 export type Availability =
   /** This calendar cannot tell, or none is connected: show nothing. */
@@ -17,8 +18,6 @@ export type Availability =
   /** Times are ISO strings. Only when the person is busy, never what with. */
   | { state: "busy"; conflicts: { start: string; end: string }[]; suggestions: string[] }
   | { state: "error"; message: string };
-
-const DAY = 24 * 3600_000;
 
 const zoneOk = (tz: unknown): string => {
   if (typeof tz !== "string" || tz.length === 0 || tz.length > 64) return "UTC";
@@ -37,7 +36,7 @@ const zoneOk = (tz: unknown): string => {
 export async function checkAvailabilityAction(input: { jobId: string; startsAt: string; timeFactor: number; timeZone: string }): Promise<Availability> {
   await requireRecruiter();
   const start = new Date(String(input?.startsAt ?? ""));
-  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 5 * 60_000 || start.getTime() > Date.now() + 365 * DAY) return { state: "unknown" };
+  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 5 * 60_000 || start.getTime() > Date.now() + 365 * DAY_MS) return { state: "unknown" };
   const factor = Number.isFinite(input.timeFactor) ? Math.min(300, Math.max(100, Math.round(input.timeFactor))) : 100;
   try {
     const db = await getDb();
@@ -52,7 +51,7 @@ export async function checkAvailabilityAction(input: { jobId: string; startsAt: 
     const end = new Date(start.getTime() + minutes * 60_000);
     const mine = provider === "lark" ? await getLarkPerson() : null;
     const who = mine ? { id: mine.id } : { email: organizerEmail() };
-    const busy = await adapter.busy(who, new Date(start.getTime() - DAY), new Date(start.getTime() + 8 * DAY));
+    const busy = await adapter.busy(who, new Date(start.getTime() - DAY_MS), new Date(start.getTime() + 8 * DAY_MS));
     const clash = conflictsWith(busy, start, end);
     if (clash.length === 0) return { state: "free" };
     const suggestions = suggestSlots({ busy, from: new Date(end.getTime()), days: 7, minutes, timeZone: zoneOk(input.timeZone) });

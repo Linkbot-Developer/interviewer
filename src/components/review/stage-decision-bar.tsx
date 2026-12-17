@@ -6,17 +6,18 @@ import { advanceStage, holdStage, rejectStage, shortlistStage } from "@/app/dash
 import { Button } from "@/components/ui/button";
 import { FieldError, Help } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
-import type { StageDecision, StageResult } from "@/lib/stages/types";
+import { nowClock } from "@/lib/format";
+import type { StageDecision } from "@/lib/stages/types";
 import { NextLinkSheet, type NextStage } from "./next-link-sheet";
 import { CHOICE_DECISION, CHOICE_LABEL, DECISION_CHOICE, STAGE_DECISION_WORD, rejectConsequence, stageChoices, undecidedLine, type StageChoice } from "./stage-parts";
 
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const STAGE_ACTIONS: Record<StageChoice, typeof advanceStage> = { advance: advanceStage, shortlist: shortlistStage, hold: holdStage, reject: rejectStage };
+
+const SAVE_ERROR = "Could not save the decision. Check your connection and try again.";
 
 /**
- * The decision bar of a multi-stage application: Advance (Shortlist on the last stage), Hold, Reject. Nothing is
- * preselected and only a click here writes a decision. Reject asks first, with its consequences written out; a
- * stage that ended on a technical event asks for an acknowledgement before Advance or Reject. After Advance the
- * "Send the next interview link" sheet opens, and sends nothing until the recruiter presses its button.
+ * The decision bar of a multi-stage application: Advance (Shortlist on the last stage), Hold and Reject. Reject, and
+ * Advance on an interrupted stage, ask for confirmation first. After Advance it opens the sheet that sends the next link.
  */
 export function StageDecisionBar({
   candidateId,
@@ -32,15 +33,13 @@ export function StageDecisionBar({
   candidateId: string;
   name: string;
   isFinal: boolean;
-  /** The server's saved decision for this stage (stored value; `proceed` reads "Advanced"). */
   decision: StageDecision | undefined;
   canDecide: boolean;
-  /** Stages after this one that would be cancelled by a reject. */
+  /** Stages after this one that a reject cancels. */
   laterStages: number;
-  /** The next stage, when there is one. */
   next: NextStage | null;
   canInvite: boolean;
-  /** What happened, in words, when the stage ended on a technical event; null otherwise. */
+  /** What happened, in words, when the stage ended on a technical event. */
   interrupted: string | null;
 }) {
   const [current, setCurrent] = useState<StageDecision | undefined>(decision);
@@ -48,7 +47,7 @@ export function StageDecisionBar({
   const [asking, setAsking] = useState<StageChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
-  const [madeId, setMadeId] = useState<string | null>(null); // the next stage's session, when Advance created it just now
+  const [madeId, setMadeId] = useState<string | null>(null);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const askRef = useRef<HTMLDivElement>(null);
@@ -57,29 +56,25 @@ export function StageDecisionBar({
     setError(null);
     startTransition(async () => {
       try {
-        const fn: (id: string, o?: { confirmed?: boolean; acknowledged?: boolean }) => Promise<StageResult> =
-          choice === "advance" ? advanceStage : choice === "shortlist" ? shortlistStage : choice === "hold" ? holdStage : rejectStage;
-        const r = await fn(candidateId, opts);
-        if (!r.ok) return setError(r.error ?? "Could not save the decision. Check your connection and try again.");
+        const r = await STAGE_ACTIONS[choice](candidateId, opts);
+        if (!r.ok) return setError(r.error ?? SAVE_ERROR);
         setCurrent(CHOICE_DECISION[choice]);
         setAsking(null);
-        setSaid(`${STAGE_DECISION_WORD[CHOICE_DECISION[choice]]}. Set by you at ${clock()}.${choice === "advance" && next ? ` Next: send the Stage ${next.n} link.` : ""}`);
+        setSaid(`${STAGE_DECISION_WORD[CHOICE_DECISION[choice]]}. Set by you at ${nowClock()}.${choice === "advance" && next ? ` Next: send the Stage ${next.n} link.` : ""}`);
         if (choice === "advance" && next) {
-          // A gated application makes the next stage's session when it is advanced; take its id from the answer, or reload to get it.
-          const made = (r as StageResult & { nextCandidateId?: string }).nextCandidateId ?? null;
+          const made = r.nextCandidateId ?? null;
           if (made) setMadeId(made);
           if (made || next.candidateId) setSheet(true);
           else router.refresh();
         }
       } catch {
-        setError("Could not save the decision. Check your connection and try again.");
+        setError(SAVE_ERROR);
       }
     });
   };
 
   const choose = (choice: StageChoice) => {
-    if (current === CHOICE_DECISION[choice]) return; // already the decision
-    if (current === "reject") return; // closed: no reinstate
+    if (current === CHOICE_DECISION[choice] || current === "reject") return;
     if (choice === "reject" || (interrupted && (choice === "advance" || choice === "shortlist"))) {
       setAsking(choice);
       setTimeout(() => askRef.current?.focus(), 0);
@@ -89,6 +84,8 @@ export function StageDecisionBar({
   };
 
   const closed = current === "reject";
+  const pressed = current && DECISION_CHOICE[current];
+  const nextId = next?.candidateId || madeId || "";
   const idle = current ? said ?? `${STAGE_DECISION_WORD[current]}.${closed ? " The application is closed." : ""}` : undecidedLine(isFinal, next?.n ?? null);
   const reason = closed ? "This application is closed. A rejected application cannot be reopened." : canDecide ? null : "You can decide once the interview has finished.";
 
@@ -106,19 +103,19 @@ export function StageDecisionBar({
               <Button
                 key={c}
                 type="button"
-                aria-pressed={current !== undefined && DECISION_CHOICE[current] === c}
+                aria-pressed={pressed === c}
                 disabled={!canDecide || (closed && c !== "reject")}
                 describedBy={reason ? "decide-why" : undefined}
                 onClick={() => choose(c)}
                 className={`min-w-0 sm:min-w-24 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-white aria-pressed:hover:bg-ink ${c === "reject" ? "sm:ml-3" : ""}`}
               >
-                {current !== undefined && DECISION_CHOICE[current] === c && <Icon name="check" size={16} />}
+                {pressed === c && <Icon name="check" size={16} />}
                 {CHOICE_LABEL[c]}
               </Button>
             ))}
           </div>
           {current === "proceed" && next && (
-            <Button type="button" variant="quiet" onClick={() => (next.candidateId || madeId ? setSheet(true) : router.refresh())}>Send the Stage {next.n} link</Button>
+            <Button type="button" variant="quiet" onClick={() => (nextId ? setSheet(true) : router.refresh())}>Send the Stage {next.n} link</Button>
           )}
         </div>
         {asking && (
@@ -133,14 +130,14 @@ export function StageDecisionBar({
                 loading={pending}
                 onClick={() => run(asking, { confirmed: asking === "reject" ? true : undefined, acknowledged: interrupted ? true : undefined })}
               >
-                {asking === "reject" ? `Reject ${name}` : `${CHOICE_LABEL[asking]}`}
+                {asking === "reject" ? `Reject ${name}` : CHOICE_LABEL[asking]}
               </Button>
               <Button type="button" variant="quiet" onClick={() => setAsking(null)}>Cancel</Button>
             </div>
           </div>
         )}
       </div>
-      {next && <NextLinkSheet open={sheet} onClose={() => setSheet(false)} name={name} next={{ ...next, candidateId: next.candidateId || madeId || "" }} canInvite={canInvite} />}
+      {next && <NextLinkSheet open={sheet} onClose={() => setSheet(false)} name={name} next={{ ...next, candidateId: nextId }} canInvite={canInvite} />}
     </div>
   );
 }

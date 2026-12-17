@@ -7,7 +7,7 @@ const INTERVAL_MS = 60 * 1000;
 
 const line = (level: string, scope: string, message: string) => console.error(JSON.stringify({ level, scope, message, at: new Date().toISOString() }));
 
-/** Configuration problems are reported at start-up, not by the first person to hit them. */
+/** Logs each missing or invalid setting at start-up. */
 function checkEnvironment() {
   const problems: string[] = [];
   for (const name of ["RECRUITER_EMAIL", "RECRUITER_PASSWORD_HASH", "SESSION_SECRET"]) if (!hasEnv(name)) problems.push(`${name} is not set`);
@@ -40,9 +40,7 @@ export async function register() {
       running = false;
     }
   };
-  // A process that died mid-turn leaves its turn locks behind. With a local
-  // database file there is only this process, so they are cleared at once and
-  // candidates can carry on straight away instead of waiting for the locks to expire.
+  // With a local database file, clears the turn locks a process that died mid-turn left behind.
   const url = process.env.DATABASE_URL?.trim() || process.env.TURSO_DATABASE_URL?.trim() || "file:./data/interviewer.db";
   if (url.startsWith("file:")) {
     try {
@@ -52,9 +50,7 @@ export async function register() {
       line("error", "startup.locks", "could not clear turn locks");
     }
   }
-  // Not on Vercel: an instance is frozen between requests, so a timer's run stops mid-way (a query left hanging, ffmpeg
-  // killed mid-piece) and logs "Failed query" or "run failed". There, maintenance runs inside requests instead: from
-  // traffic (lib/maintenance-trigger.ts) and from the daily cron.
+  // On Vercel, maintenance runs inside requests instead: from traffic (lib/maintenance-trigger.ts) and the daily cron.
   if (process.env.VERCEL === "1") return;
   holder.__interviewerMaintenance = setInterval(run, INTERVAL_MS);
   holder.__interviewerMaintenance.unref?.();

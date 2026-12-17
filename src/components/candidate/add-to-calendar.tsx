@@ -5,11 +5,7 @@ import { whenWords, zoneCity } from "./stage-time";
 import type { CalendarInfo } from "./types";
 import { useCandidateZone } from "./stage-view";
 
-/**
- * The planned time and two ways to put it in a calendar: Google Calendar opens a filled-in event, the file works in Apple
- * Calendar, Outlook and other calendar apps. The event carries this private link. `showTime` is false where the page
- * already says when (a stage's date block, a meeting's sentence).
- */
+/** The planned time, unless `showTime` is false, and links that add it to Google Calendar or download it as an .ics file. */
 export function AddToCalendar({ calendar, showTime = true }: { calendar: CalendarInfo; showTime?: boolean }) {
   const zone = useCandidateZone(undefined);
   const ms = Date.parse(calendar.startsAt);

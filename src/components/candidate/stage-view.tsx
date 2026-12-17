@@ -31,8 +31,9 @@ export function useStageWhen(config: CandidateConfig, ms: number | undefined): s
   return config.stage && ms !== undefined ? whenWords(ms, zone) : null;
 }
 
-export function StageDateBlock({ config, stage }: { config: CandidateConfig; stage: StageContext }) {
+export function StageDateBlock({ config }: { config: CandidateConfig }) {
   const t = useStageTimes(config);
+  const lengthMin = config.stage?.lengthMin;
   if (!t) return null;
   return (
     <div className="mt-6 space-y-1">
@@ -41,10 +42,10 @@ export function StageDateBlock({ config, stage }: { config: CandidateConfig; sta
         {t.zoneLine}
         {t.agencyLine ? ` ${t.agencyLine}` : ""}
       </p>
-      {(stage.lengthMin !== undefined || t.joinFrom) && (
+      {(lengthMin !== undefined || t.joinFrom) && (
         <p className="text-caption text-ink-2">
-          {stage.lengthMin !== undefined ? `About ${stage.lengthMin} minutes.` : ""}
-          {t.joinFrom ? `${stage.lengthMin !== undefined ? " " : ""}You can join from ${t.joinFrom}.` : ""}
+          {lengthMin !== undefined ? `About ${lengthMin} minutes.` : ""}
+          {t.joinFrom ? `${lengthMin !== undefined ? " " : ""}You can join from ${t.joinFrom}.` : ""}
         </p>
       )}
     </div>

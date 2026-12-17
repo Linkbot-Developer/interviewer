@@ -12,25 +12,20 @@ import { aiInviteInput, batchBlocker, blankRow, createBatch, type InviteRow } fr
 import { TimingFields } from "./timing-fields";
 
 const TIMING_SHORT = { anytime: "Any time", fixed: "Set time", pick: "Candidate picks" } as const;
+const MAX_ROWS = 20;
 
-/**
- * Invite several people to an AI interview in one go. Each row is one person with their own adjustment
- * (default none): extra time is per person, so there is no batch-wide setting.
- * "Create N links" calls the existing create-invite action once per row, in order. A row that fails stays
- * in the form with its reason; the rest are kept.
- */
+/** Invites several people to an AI interview, one link per row, created in order. Rows that fail stay in the form with their reason. */
 export function AiInviteRows({
   jobId,
   onCreated,
   create,
   withAdjustments = true,
 }: {
-  /** False when the call that creates the link cannot carry extra time. */
-  withAdjustments?: boolean;
   jobId: string;
   onCreated: (items: CreatedLinkData[], batch: { done: number; total: number }) => void;
-  /** Replaces the call that creates one link (a staged job creates the stage 1 link through inviteApplicant). Today's call when omitted. */
+  /** Replaces the call that creates one link. Timing fields show only when it is omitted. */
   create?: (row: InviteRow) => Promise<InviteResult>;
+  withAdjustments?: boolean;
 }) {
   const nextId = useRef(1);
   const newRow = () => blankRow(`p${nextId.current++}`);
@@ -41,7 +36,6 @@ export function AiInviteRows({
   const [pending, setPending] = useState(false);
   const withTiming = !create;
 
-  // Focus follows add, remove and a finished batch; the message in the status line says why.
   const focusId = useRef<string | null>(null);
   useEffect(() => {
     if (!focusId.current) return;
@@ -80,8 +74,7 @@ export function AiInviteRows({
     setSaid("");
     const { created, failed } = await createBatch(
       rows,
-      create ??
-        ((r) => createInviteAction(jobId, aiInviteInput(r, withTiming))),
+      create ?? ((r) => createInviteAction(jobId, aiInviteInput(r, withTiming))),
       (n, total) => setProgress({ n, total }),
     );
     setProgress(null);
@@ -104,6 +97,7 @@ export function AiInviteRows({
   };
 
   const many = rows.length > 1;
+  const full = rows.length >= MAX_ROWS;
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       <fieldset className="min-w-0 space-y-6">
@@ -146,16 +140,16 @@ export function AiInviteRows({
                 </Disclosure>
               )}
               {withAdjustments && (
-              <Disclosure
-                summary={
-                  <>
-                    Adjustments for {first} <span className="font-normal text-ink-3">(optional)</span>
-                  </>
-                }
-                meta={row.timeFactor !== 100 ? <StatusChip status="adjustment" label={`Extra time ${timeFactorLabel(row.timeFactor)}`} /> : undefined}
-              >
-                <AdjustmentFields idPrefix={`inv-${row.id}`} timeFactor={row.timeFactor} onTimeFactor={(timeFactor) => patch(row.id, { timeFactor })} />
-              </Disclosure>
+                <Disclosure
+                  summary={
+                    <>
+                      Adjustments for {first} <span className="font-normal text-ink-3">(optional)</span>
+                    </>
+                  }
+                  meta={row.timeFactor !== 100 ? <StatusChip status="adjustment" label={`Extra time ${timeFactorLabel(row.timeFactor)}`} /> : undefined}
+                >
+                  <AdjustmentFields idPrefix={`inv-${row.id}`} timeFactor={row.timeFactor} onTimeFactor={(timeFactor) => patch(row.id, { timeFactor })} />
+                </Disclosure>
               )}
               {errors[row.id] && <FieldError live>{errors[row.id]}</FieldError>}
               {many && (
@@ -168,14 +162,14 @@ export function AiInviteRows({
         })}
       </fieldset>
 
-      <Button type="button" size="sm" variant="quiet" onClick={add} disabled={rows.length >= 20} describedBy={rows.length >= 20 ? "invite-max" : undefined}>
+      <Button type="button" size="sm" variant="quiet" onClick={add} disabled={full} describedBy={full ? "invite-max" : undefined}>
         Add another person
       </Button>
-      {rows.length >= 20 && <Help id="invite-max">Create these links first, then add more people.</Help>}
+      {full && <Help id="invite-max">Create these links first, then add more people.</Help>}
 
       <div className="ui-dialog-sticky">
         <Button variant="primary" loading={pending} disabled={Boolean(blocker)} describedBy={blocker ? "invite-why" : undefined} className="w-full sm:w-auto">
-          {pending ? "Creating…" : rows.length > 1 ? `Create ${rows.length} links` : "Create link"}
+          {pending ? "Creating…" : many ? `Create ${rows.length} links` : "Create link"}
         </Button>
         {blocker && !pending && <Help id="invite-why">{blocker}</Help>}
         {many && <Help>Each person gets their own link. Links are created one at a time; if one fails, the others are kept and the failed row shows why.</Help>}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { FieldError, Help } from "@/components/ui/field";
+import { useCopy } from "@/components/ui/use-copy";
 import { createFeedAction, revokeFeedAction } from "./actions";
 
 /** Makes, replaces or turns off the signed-in person's calendar feed. The link is shown once, right after it is made. */
@@ -11,12 +12,12 @@ export function FeedControls({ activeSince }: { activeSince: string | null }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const clip = useCopy();
 
   const make = async () => {
     setBusy(true);
     setError(null);
-    setCopy("idle");
+    clip.reset();
     try {
       const r = await createFeedAction();
       if (r.ok) setUrl(r.url);
@@ -25,14 +26,6 @@ export function FeedControls({ activeSince }: { activeSince: string | null }) {
       setError("No reply from the server. Try again.");
     } finally {
       setBusy(false);
-    }
-  };
-  const copyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(url!);
-      setCopy("copied");
-    } catch {
-      setCopy("failed");
     }
   };
 
@@ -46,11 +39,11 @@ export function FeedControls({ activeSince }: { activeSince: string | null }) {
           <p className="font-medium">Your feed link. Shown once: copy it into your calendar now.</p>
           <div className="flex flex-wrap gap-2">
             <input readOnly aria-label="Calendar feed link" className="ui-field min-w-0 flex-1 font-mono text-caption" value={url} onFocus={(e) => e.currentTarget.select()} />
-            <Button type="button" variant="primary" icon={copy === "copied" ? "check" : "copy"} onClick={copyUrl}>
-              {copy === "copied" ? "Copied" : "Copy"}
+            <Button type="button" variant="primary" icon={clip.state === "copied" ? "check" : "copy"} onClick={() => clip.copy(url)}>
+              {clip.state === "copied" ? "Copied" : "Copy"}
             </Button>
           </div>
-          {copy === "failed" && <FieldError live>Could not copy. Select the link and copy it yourself.</FieldError>}
+          {clip.state === "failed" && <FieldError live>Could not copy. Select the link and copy it yourself.</FieldError>}
           <Help>Anyone with this link sees the list, so keep it to yourself. Calendar apps refresh it every few hours.</Help>
         </div>
       ) : (

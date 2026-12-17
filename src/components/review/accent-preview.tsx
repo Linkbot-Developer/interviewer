@@ -2,7 +2,7 @@ import { accentStyle, deriveAccent } from "@/components/ui/accent";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** What a typed accent colour becomes: a preview of a candidate button and link, and one sentence when it was adjusted. */
+/** A preview of a typed accent colour on a candidate button and link, with a sentence on how it was adjusted. */
 export function AccentPreview({ accent, agencyName }: { accent: string; agencyName: string }) {
   const valid = HEX.test(accent);
   const tokens = deriveAccent(accent);

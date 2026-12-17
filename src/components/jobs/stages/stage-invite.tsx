@@ -15,10 +15,9 @@ import { asMode, MODE_OPTIONS, modeLabel, stageHeading, stageKindLine } from "./
 
 export const ADJUST_HINT = "Applies to the AI stages. Meeting stages are not adjusted.";
 
-/** One key per person: the row and the email both name them, so changing the email on a row never reuses another person's key. */
 export const gatedKey = (open: string, r: Pick<InviteRow, "id" | "email">) => `${open}:${r.id}:${r.email.trim().toLowerCase()}`;
 
-/** "Format for this invitation: Unlock stages one by one · job default" with a quiet Change that opens the three cards. */
+/** Shows the invitation's format, with a Change toggle that opens the mode cards. */
 export function FormatChoice({ jobMode, mode, onChange }: { jobMode: StageMode; mode: StageMode; onChange: (m: StageMode) => void }) {
   const [open, setOpen] = useState(false);
   return (
@@ -39,18 +38,14 @@ export function FormatChoice({ jobMode, mode, onChange }: { jobMode: StageMode; 
           variant="cards"
           value={mode}
           onChange={(v) => onChange(asMode(v))}
-          options={MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label, description: o.description }))}
+          options={MODE_OPTIONS}
         />
       )}
     </div>
   );
 }
 
-/**
- * Unlock stages one by one: only the stage 1 link is created now, for one person or several. Each later stage is unlocked when you advance the
- * person, and you send that link yourself. Stage 1 is created with the same call for every person, and a repeat submit with the same key
- * returns the same application.
- */
+/** Creates the stage 1 link of a gated invite for each person; later stages stay locked until the person is advanced. */
 export function GatedInvite({
   jobId,
   stages,
@@ -64,9 +59,10 @@ export function GatedInvite({
 }) {
   const first = stages[0]!;
   const create = async (r: InviteRow): Promise<InviteResult> => {
+    const name = r.name.trim();
     try {
-      const res = await inviteApplicant(jobId, { name: r.name.trim(), email: r.email.trim(), mode: "gated", stages, timeFactor: r.timeFactor, idempotencyKey: gatedKey(idempotencyKey, r) });
-      if (res.ok && res.firstLink) return { ok: true, link: res.firstLink, name: r.name.trim(), expiresAt: 0, duplicateOf: res.duplicateOf };
+      const res = await inviteApplicant(jobId, { name, email: r.email.trim(), mode: "gated", stages, timeFactor: r.timeFactor, idempotencyKey: gatedKey(idempotencyKey, r) });
+      if (res.ok && res.firstLink) return { ok: true, link: res.firstLink, name, expiresAt: 0, duplicateOf: res.duplicateOf };
       return { ok: false, error: res.error ?? "The invitation could not be created." };
     } catch {
       return { ok: false, error: NETWORK_ERROR };

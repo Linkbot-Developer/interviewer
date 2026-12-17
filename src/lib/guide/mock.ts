@@ -1,9 +1,6 @@
 import { normalizeGuide } from "./normalize";
 import type { Guide, GuideDraft } from "./schema";
 
-// Template guide used when no text model is configured. It reads the job
-// description only for skill keywords, so the result is generic but usable.
-
 const SKILLS = [
   "React", "TypeScript", "JavaScript", "Next.js", "Vue", "Angular", "CSS", "HTML", "accessibility", "performance",
   "testing", "design systems", "GraphQL", "REST", "Node.js", "Python", "Java", "Go", "SQL", "AWS", "Docker",
@@ -11,7 +8,8 @@ const SKILLS = [
   "sales", "negotiation", "customer support", "budgeting", "forecasting", "recruiting", "copywriting", "SEO",
 ];
 
-export function extractSkills(description: string, max = 4): string[] {
+/** The first four known skills named in the description, matched case-insensitively at a word start. */
+function extractSkills(description: string): string[] {
   const text = description.toLowerCase();
   const found = SKILLS.filter((skill) => {
     const at = text.indexOf(skill.toLowerCase());
@@ -19,9 +17,10 @@ export function extractSkills(description: string, max = 4): string[] {
     const before = text[at - 1];
     return before === undefined || !/[a-z0-9]/.test(before);
   });
-  return found.slice(0, max);
+  return found.slice(0, 4);
 }
 
+/** A generic guide for when no text model is configured, filled in with skill keywords from the job description. */
 export function templateGuide(job: { title: string; description: string; seniority: string; lengthMinutes: number }): Guide {
   const skills = extractSkills(job.description);
   const main = skills[0] ?? "the core skills of this role";

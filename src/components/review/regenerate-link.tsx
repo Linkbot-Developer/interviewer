@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { LinkBox } from "./link-box";
 
-/** "New link" for an invite that is unused or expired. Moved here from invite-panel.tsx; same action, same behaviour. */
+/** Makes a new link for an invite that is unused or expired, and shows it. */
 export function RegenerateLink({ candidateId }: { candidateId: string }) {
   const [result, setResult] = useState<InviteResult | null>(null);
   const [pending, startTransition] = useTransition();

@@ -1,11 +1,9 @@
-import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+// Server-only queries for the dashboard's "To review" and "Interrupted" lists and the candidate page's "Next to review".
+
+import { and, asc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { candidates, jobs } from "@/lib/db/schema";
-
-// Read-only queries for the dashboard's "To review" and "Interrupted" lists, and for the candidate
-// page's "Next to review". Server only (it opens the database). Lives here, not in dashboard/page.tsx,
-// because a Next page may not export extra names. Nothing here reads a score or a scorecard: only the
-// report's state on the candidate row.
+import type { MeetingProvider } from "@/lib/meetings/transcript-types";
 
 export type QueueItem = {
   candidateId: string;
@@ -14,19 +12,18 @@ export type QueueItem = {
   jobId: string;
   jobTitle: string;
   kind: "ai" | "meeting";
-  /** Meeting platform for a human-led interview. */
-  provider: "lark" | "microsoft" | "google" | "zoom" | null;
-  /** How an AI interview was taken. */
+  provider: MeetingProvider | null;
   mode: "voice" | "text" | null;
   /** When the interview finished (ms). For an interview waiting on its transcript: when the candidate agreed. */
   completedAt: number;
   /** "ready", "failed", or "pending" while the scorecard is being prepared. */
   reportState: string;
-  /** Which stage this session is, when its application has stages. Number and title only, never a total. */
   stage?: { n: number; title: string } | null;
 };
 
-const row = {
+export type Interrupted = { jobId: string; title: string; count: number };
+
+const queueColumns = {
   candidateId: candidates.id,
   name: candidates.name,
   email: candidates.email,
@@ -40,71 +37,26 @@ const row = {
   reportStatus: candidates.reportStatus,
 };
 
-type Row = {
-  candidateId: string;
-  name: string;
-  email: string;
-  jobId: string;
-  jobTitle: string;
-  kind: "ai" | "meeting";
-  provider: QueueItem["provider"];
-  mode: QueueItem["mode"];
-  completedAt: Date | null;
-  consentAt: Date | null;
-  reportStatus: string;
-};
-
-const toItem = (r: Row): QueueItem => ({
-  candidateId: r.candidateId,
-  name: r.name,
-  email: r.email,
-  jobId: r.jobId,
-  jobTitle: r.jobTitle,
-  kind: r.kind,
-  provider: r.provider,
-  mode: r.mode,
-  completedAt: (r.completedAt ?? r.consentAt ?? new Date(0)).getTime(),
-  reportState: r.reportStatus === "ready" || r.reportStatus === "failed" ? r.reportStatus : "pending",
-});
-
-/** An interview cut off by a lost connection is listed as "Interrupted" instead: it can be reopened. */
 const notInterrupted = or(isNull(candidates.endedReason), ne(candidates.endedReason, "connection_lost"));
 
-/** Completed interviews with no decision yet, across jobs, oldest first. */
+/** Completed interviews with no decision yet, across jobs, oldest first. Interrupted ones are left out. */
 export async function getReviewQueue(): Promise<QueueItem[]> {
   const db = await getDb();
   const rows = await db
-    .select(row)
+    .select(queueColumns)
     .from(candidates)
     .innerJoin(jobs, eq(jobs.id, candidates.jobId))
     .where(and(eq(candidates.status, "completed"), isNull(candidates.decision), isNull(candidates.deletedAt), notInterrupted))
     .orderBy(asc(candidates.completedAt), asc(candidates.id));
-  return rows.map(toItem);
-}
-
-/** Human-led candidates who agreed to transcript use and whose transcript has not been imported yet, oldest first. */
-export async function getImportWaiting(): Promise<QueueItem[]> {
-  const db = await getDb();
-  const rows = await db
-    .select(row)
-    .from(candidates)
-    .innerJoin(jobs, eq(jobs.id, candidates.jobId))
-    .where(
-      and(
-        eq(candidates.kind, "meeting"),
-        ne(candidates.status, "completed"),
-        isNotNull(candidates.consentAt),
-        isNull(candidates.consentDeclinedAt),
-        isNull(candidates.transcriptImportedAt),
-        isNull(candidates.deletedAt),
-      ),
-    )
-    .orderBy(asc(candidates.consentAt), asc(candidates.id));
-  return rows.map(toItem);
+  return rows.map(({ consentAt, reportStatus, ...r }) => ({
+    ...r,
+    completedAt: (r.completedAt ?? consentAt ?? new Date(0)).getTime(),
+    reportState: reportStatus === "ready" || reportStatus === "failed" ? reportStatus : "pending",
+  }));
 }
 
 /** Interviews cut off by a lost connection with no decision yet, counted per job. */
-export async function getInterrupted(): Promise<{ jobId: string; title: string; count: number }[]> {
+export async function getInterrupted(): Promise<Interrupted[]> {
   const db = await getDb();
   const rows = await db
     .select({ jobId: candidates.jobId, title: jobs.title, count: sql<number>`count(*)` })

@@ -8,25 +8,13 @@ import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { DialogSheet } from "@/components/ui/dialog-sheet";
 import { Field, FieldError } from "@/components/ui/field";
-import { Icon } from "@/components/ui/icon";
 import { AdjustmentFields } from "./adjustment-fields";
-import { TimingEditor, draftFrom, type StoredTiming } from "./timing-fields";
+import { SavedMessage } from "./saved-message";
+import { draftFrom, type StoredTiming } from "./timing-draft";
+import { TimingEditor } from "./timing-fields";
 
-function Saved({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex items-start gap-1.5">
-      <Icon name="check" size={14} />
-      {children}
-    </span>
-  );
-}
-
-/**
- * "Edit" for an invite nobody has used: one dialog with the person's settings, one level below the row. Name and email; extra time
- * (AI interviews, when `timeFactor` is given); a new link; then withdraw, the destructive action, last. The server refuses each change
- * once the interview has started.
- */
-export function EditInvite({ candidateId, name, email, timeFactor: initialFactor, timing }: { candidateId: string; name: string; email: string; timeFactor?: number; /** Present while the interview's timing and link expiry can change. */ timing?: StoredTiming | null }) {
+/** The Edit dialog for an unused invite: name and email, extra time when `timeFactor` is given, timing when `timing` is given, a new link, and withdraw. */
+export function EditInvite({ candidateId, name, email, timeFactor: initialFactor, timing }: { candidateId: string; name: string; email: string; timeFactor?: number; timing?: StoredTiming | null }) {
   const [open, setOpen] = useState(false);
   const [result, dispatch, pending] = useActionState<UpdateInviteeResult | null, FormData>(updateInvitee, null);
   const [timeFactor, setTimeFactor] = useState(initialFactor ?? 100);
@@ -68,7 +56,7 @@ export function EditInvite({ candidateId, name, email, timeFactor: initialFactor
             <div role="status" className="text-caption text-ink-2">
               {result?.ok && (
                 <>
-                  <Saved>{result.message}</Saved>
+                  <SavedMessage align="start">{result.message}</SavedMessage>
                   {result.link && <LinkBox result={result.link} />}
                 </>
               )}
@@ -88,10 +76,10 @@ export function EditInvite({ candidateId, name, email, timeFactor: initialFactor
               </div>
               <p role="status" className="text-caption text-ink-2">
                 {adjusted?.ok && (
-                  <Saved>
+                  <SavedMessage align="start">
                     {adjusted.message}
                     {adjusted.calendarNeedsResend && " The calendar invitation still shows the old length; send a new one."}
-                  </Saved>
+                  </SavedMessage>
                 )}
               </p>
             </form>

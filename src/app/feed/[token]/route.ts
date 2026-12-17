@@ -4,10 +4,7 @@ import { getDb } from "@/lib/db";
 import { appUrl } from "@/lib/env";
 import { icsCalendar } from "@/lib/ics";
 
-/**
- * A recruiter's private calendar subscription (Google Calendar "From URL", Apple Calendar "New subscription"). The token
- * is the only credential: calendar apps cannot sign in. It lists names, jobs and review links, never candidates' links.
- */
+/** Serves the recruiter's interview agenda for the next 90 days as an .ics calendar subscription, authorized by the feed token. */
 export async function GET(request: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const db = await getDb();

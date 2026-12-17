@@ -9,9 +9,7 @@ const body = z.discriminatedUnion("kind", [
     kind: z.literal("answer"),
     text: z.string().trim().min(1).max(6000),
     durationMs: z.number().int().min(0).max(30 * 60 * 1000).optional(),
-    /** Interviews are spoken: a typed answer ("text") is refused here, whatever the candidate's invite says. */
     source: z.literal("voice"),
-    /** From /api/stt. Without a valid one, a "voice" answer is stored as "device". */
     receipt: z.string().max(1024).optional(),
     replyTo: z.number().int().min(1).max(100_000).optional(),
   }),
@@ -32,10 +30,7 @@ export async function POST(request: Request) {
       headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
     });
   } catch (error) {
-    // One status for every receipt failure (stale, used, expired, altered): the browser already treats 409 as
-    // "ask the server where the interview stands", and the message does not say which check failed.
-    if (error instanceof ReceiptRejected) return Response.json({ error: error.message }, { status: 409 });
-    if (error instanceof TurnConflict) return Response.json({ error: error.message }, { status: 409 });
+    if (error instanceof ReceiptRejected || error instanceof TurnConflict) return Response.json({ error: error.message }, { status: 409 });
     logError("turn", error);
     return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }

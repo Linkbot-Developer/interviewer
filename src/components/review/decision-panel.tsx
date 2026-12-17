@@ -5,21 +5,15 @@ import { setDecision } from "@/app/dashboard/actions";
 import { Button } from "@/components/ui/button";
 import { FieldError, Help } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
+import { nowClock } from "@/lib/format";
 
-/** The stored decision, including `proceed` ("Advanced") that a stage decision can leave on a session. This bar only ever writes the three below. */
-export type Decision = "shortlist" | "hold" | "reject" | "proceed";
-/** What this bar can write. */
+type Decision = "shortlist" | "hold" | "reject" | "proceed";
 type Choice = Exclude<Decision, "proceed">;
 
 const WORD: Record<Decision, string> = { shortlist: "Shortlisted", hold: "On hold", reject: "Rejected", proceed: "Advanced" };
 const UNDO_MS = 10_000;
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/**
- * Shortlist, Hold, Reject as toggle buttons. Nothing is ever pre-selected. The result is announced with the
- * time on the reader's own clock ("Shortlisted. Set by you at 14:35"), with an Undo for 10 seconds; Clear goes
- * back to "No decision yet". Only a click here writes a decision.
- */
+/** Shortlist, Hold and Reject toggles that announce the saved decision with the time, offer Undo for 10 seconds, and Clear. */
 export function DecisionControls({
   candidateId,
   decision,
@@ -30,10 +24,10 @@ export function DecisionControls({
 }: {
   candidateId: string;
   decision: Decision | null;
-  /** Who set the saved decision, and when (already formatted on the server), for a decision made before this visit. */
   setBy: string | null;
+  /** When the saved decision was set, formatted on the server. */
   setOn: string;
-  /** The signed-in person's email, so "Set by you" can say you. */
+  /** The signed-in person's email. */
   me: string;
   canDecide: boolean;
 }) {
@@ -43,11 +37,8 @@ export function DecisionControls({
   const [error, setError] = useState(false);
   const [pending, startTransition] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // What was just sent. It is announced only once the server's own copy (the `decision` prop) shows it,
-  // because the action returns nothing when it writes nothing (interview not finished, or erased meanwhile).
   const awaiting = useRef<{ next: Choice | null; prev: Decision | null; announce: (at: string) => string; allowUndo: boolean } | null>(null);
 
-  // The server's value is the truth once a save has finished.
   useEffect(() => {
     if (pending) return;
     setCurrent(decision);
@@ -55,14 +46,13 @@ export function DecisionControls({
     if (!a) return;
     if (decision === a.next) {
       awaiting.current = null;
-      setSaid(a.announce(clock()));
+      setSaid(a.announce(nowClock()));
       if (a.allowUndo) {
         setUndo({ prev: a.prev });
         timer.current = setTimeout(() => setUndo(null), UNDO_MS);
       } else setUndo(null);
       return;
     }
-    // Not there yet: give the page a moment to arrive, then say it was not saved.
     const t = setTimeout(() => {
       if (awaiting.current !== a) return;
       awaiting.current = null;
@@ -91,11 +81,10 @@ export function DecisionControls({
   };
 
   const choose = (d: Choice) => {
-    if (current === d) return; // already the decision; "Clear decision" is the way back
+    if (current === d) return;
     apply(d, current, (at) => `${WORD[d]}. Set by you at ${at}.`, true);
   };
 
-  // Undo can only go back to something this bar can write: a session that was Advanced has no way back here.
   const undoTo: Choice | null | undefined = undo && undo.prev !== "proceed" ? undo.prev : undefined;
   const idle = current === null ? "No decision yet" : said ?? `${WORD[current]}. Set by ${setBy === me ? "you" : setBy ?? "someone"} on ${setOn}.`;
   const reason = canDecide ? null : "You can decide once the interview has finished.";

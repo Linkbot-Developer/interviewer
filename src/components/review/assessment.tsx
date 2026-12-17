@@ -10,31 +10,21 @@ import { AiTag, ScoreSquares } from "./ai-parts";
 import { EvidenceLegend } from "./evidence-quote";
 import { ScoreRow, type ScoreRowProps } from "./score-row";
 
-/**
- * Where the stored AI assessment stands. none: never asked for, so nothing was spent. pending: a run is writing it.
- * failed: the last run failed, with the reason in words; an earlier assessment, if any, is kept.
- */
 export type ReportState = { state: "none" } | { state: "pending" } | { state: "ready" } | { state: "failed"; reason: string };
 
-export type AssessmentPanelProps = {
+type AssessmentPanelProps = {
   candidateId: string;
   view: Pick<ReviewView, "aiVisible" | "hasReport" | "heuristic" | "overall" | "unrated" | "quotesWithheld" | "preparedAt">;
-  /** A blind second rating is open for this viewer: no AI assessment, no quotes. */
+  /** A blind second rating is open for this viewer. */
   blind: boolean;
-  /** The reviewer opened the AI assessment (the page's ?ai=1). It shows only when they may see it and one is stored. */
+  /** The reviewer opened the AI assessment (the page's ?ai=1). */
   open: boolean;
   report: ReportState;
-  /** One per competency, in guide order. `ai` and quotes are set on a row only while the AI assessment is open. */
+  /** One per competency, in guide order. */
   rows: ScoreRowProps[];
 };
 
-/**
- * The assessment of one interview: the reviewer's own score for each competency, and the AI's assessment, closed until the
- * reviewer opens it. Opening it is what asks the AI to write it, once; after that everyone opens the stored one. Open, it puts
- * the AI's fit, summary, strengths and concerns on top, and its score, rationale and quotes in each competency beside the
- * reviewer's. In Rate first it cannot be opened until the reviewer has scored every competency. It supports a human decision
- * and never makes one.
- */
+/** The reviewer's score for each competency, and the AI assessment on top once the reviewer opens it. */
 export function AssessmentPanel({ candidateId, view, blind, open, report, rows }: AssessmentPanelProps) {
   const total = rows.length;
   const scored = rows.filter((r) => !view.unrated.includes(r.id)).length;
@@ -76,7 +66,7 @@ export function AssessmentPanel({ candidateId, view, blind, open, report, rows }
 
 const WHAT_IT_HOLDS = "Its reading of the fit for the role, a summary, strengths and concerns, and a score with quotes for each competency.";
 
-/** The AI assessment, closed. Nothing the AI wrote is on the page; the button opens a stored one, or asks for one. */
+/** The AI assessment, closed: its status and a button that opens the stored one or asks for one. */
 function Closed({ candidateId, report, hasReport, preparedAt }: { candidateId: string; report: ReportState; hasReport: boolean; preparedAt: Date | null }) {
   const failed = report.state === "failed" && !hasReport ? report.reason : null;
   const status = hasReport
@@ -115,7 +105,7 @@ function Closed({ candidateId, report, hasReport, preparedAt }: { candidateId: s
   );
 }
 
-/** The AI's overall view. Its fit is the band: arithmetic over the competency scores and the guide's weights. */
+/** The AI assessment, open: its fit band, weighted score, summary, strengths and concerns. */
 function Overall({ candidateId, overall, preparedAt, heuristic, failed }: { candidateId: string; overall: AiOverall; preparedAt: Date | null; heuristic: boolean; failed: string | null }) {
   const { label, hint } = BAND_LABELS[overall.band];
   const partial = overall.coverage < 1;
@@ -190,7 +180,7 @@ function Points({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-/** Rate first, before every competency has the reviewer's score: the AI's assessment cannot be opened, so it cannot shape theirs. */
+/** The AI assessment while it is locked until the reviewer has scored every competency, with their progress. */
 function Locked({ scored, total }: { scored: number; total: number }) {
   return (
     <section className="ui-section" aria-labelledby="ai-closed">

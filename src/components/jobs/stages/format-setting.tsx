@@ -6,14 +6,11 @@ import { Button } from "@/components/ui/button";
 import { FieldError, Help } from "@/components/ui/field";
 import { SaveStatus } from "@/components/ui/save-status";
 import { Segmented } from "@/components/ui/segmented";
+import { nowClock } from "@/lib/format";
 import type { StageDef, StageMode } from "@/lib/stages/types";
 import { asMode, MODE_OPTIONS, stageHeading, stageKindLine } from "./stage-plan";
 
-/**
- * The job's default format for NEW invitations ("Interview format" in Job settings). People already invited keep the format they were
- * invited with, and the stage plan stays locked with the guide: only the mode is saved. Explicit Save, like Review mode.
- * A job with no stages has nothing to choose, so it says how to get some instead.
- */
+/** Picks and saves the job's default interview format for new invitations; the stage plan itself stays as stored. */
 export function FormatSetting({ jobId, mode: saved, stages }: { jobId: string; mode: StageMode; stages: StageDef[] | null }) {
   const [mode, setMode] = useState<StageMode>(saved);
   const [current, setCurrent] = useState<StageMode>(saved);
@@ -34,11 +31,10 @@ export function FormatSetting({ jobId, mode: saved, stages }: { jobId: string; m
     startTransition(async () => {
       setState({ s: "saving" });
       try {
-        // Mode only: the plan is sent back as it is stored, so nothing about the stages changes.
         const r = await saveJobStages(jobId, mode, stages);
         if (r.ok) {
           setCurrent(mode);
-          setState({ s: "saved", at: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) });
+          setState({ s: "saved", at: nowClock() });
         } else setState({ s: "error", text: r.error ?? "Could not save." });
       } catch {
         setState({ s: "error", text: "Could not save. Check your connection and try again." });
@@ -53,7 +49,7 @@ export function FormatSetting({ jobId, mode: saved, stages }: { jobId: string; m
         variant="cards"
         value={mode}
         onChange={(v) => setMode(asMode(v))}
-        options={MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label, description: o.description }))}
+        options={MODE_OPTIONS}
       />
       <p className="text-caption max-w-prose text-ink-2">New invitations start with this format. People already invited keep the format they were invited with. You can also change it for one invitation.</p>
       <div className="flex flex-wrap items-center gap-3">

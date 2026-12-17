@@ -2,6 +2,7 @@ import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { integrityEvents } from "@/lib/db/schema";
 import { readJson } from "@/lib/http";
+import { typedAmount } from "@/lib/integrity";
 import { activeMs, getCandidateSession } from "@/lib/interview/session";
 
 const body = z.object({
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   if (parsed.data.type === "typed_text") {
     const typed = parsed.data.count ?? parsed.data.detail?.length ?? 0;
     if (typed === 0) return Response.json({ ok: true });
-    detail = `${typed} ${typed === 1 ? "character" : "characters"} typed`;
+    detail = typedAmount(typed);
   }
   await db.insert(integrityEvents).values({
     candidateId: candidate.id,

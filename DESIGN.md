@@ -337,7 +337,7 @@ Every interactive component has default, hover, focus, active, disabled, loading
 ### Sheet and section
 - Sheet: white, 16px radius, no border, no shadow, 24px padding (16px phone, not full bleed). Sections inside: a `text-title3` heading and a hairline above. A disclosure (details) has a 56px summary row with a chevron and the enter animation.
 - **DialogSheet:** a native `<dialog>` (focus trap, Esc, backdrop click, focus restored to the opener), 20px radius, floating shadow, a bottom sheet under 640px. One thing at a time: the Users page's "Add person" and the job page's Invite live in one.
-- **ActionBar:** the translucent sticky bar at the foot of a long page; a status line at the left, the primary action at the right; one per screen.
+- **ActionBar:** the translucent sticky bar at the foot of a long page; a status line at the left, the primary action at the right; one per screen. In the recruiter app it runs under the gutters to both window edges, its content keeps to the page columns, and at the end of the page it sits on the window's bottom edge (`<main>` drops its bottom padding when it holds one).
 
 ### Page header
 - `PageHeader`: optional back link ("Back to Settings", chevron, 44px), the title in Title 2, an optional subtitle in body Ink 2, and at most one primary action at the right (under the title on phones).

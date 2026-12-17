@@ -50,7 +50,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <SetupNotes {...setupInput(cfg?.privacyContact)} />
       </div>
       {/* The layout pads the page, so a PageShell inside it adds none (--shell-pad). */}
-      <main id="content" style={{ "--shell-pad": "0px" } as React.CSSProperties} className="ui-gutter w-full pt-6 pb-24">
+      <main id="content" style={{ "--shell-pad": "0px" } as React.CSSProperties} className="ui-gutter w-full pt-6 pb-24 has-[.ui-actionbar]:pb-0">
         {children}
       </main>
     </div>
